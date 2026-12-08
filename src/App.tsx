@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { io, type Socket } from 'socket.io-client';
+import { io } from 'socket.io-client';
+import { P2PRoomClient } from './utils/p2pRoomClient';
 import {
   TURN_DURATION_MS,
   chooseBestBotMove,
@@ -88,7 +89,7 @@ export function App() {
   const [passkeyPrompt, setPasskeyPrompt] = useState<{ code: string; error?: string } | null>(null);
   const [passkeyModalInput, setPasskeyModalInput] = useState('');
 
-  const socketRef = useRef<Socket | null>(null);
+  const socketRef = useRef<ReturnType<typeof io> | P2PRoomClient | null>(null);
   const localTurnTimerRef = useRef<number | null>(null);
   const localBotTimerRef = useRef<number | null>(null);
   const stepIntervalRef = useRef<number | null>(null);
@@ -182,17 +183,27 @@ export function App() {
     []
   );
 
-  // Socket.IO connection for Online & Play With Friends
+  // Socket.IO (when Node server is present) or PeerJS P2P (on static GitHub Pages)
   const ensureSocket = useCallback(() => {
     if (socketRef.current) return socketRef.current;
 
-    const socket = io({
-      transports: ['websocket', 'polling'],
-    });
+    const isStaticPages =
+      typeof window !== 'undefined' &&
+      (window.location.hostname.endsWith('github.io') || window.location.protocol === 'file:');
+
+    const socket = isStaticPages
+      ? new P2PRoomClient()
+      : io({
+          transports: ['websocket', 'polling'],
+        });
     socketRef.current = socket;
 
     socket.on('connect_error', () => {
-      setConnectionError('Unable to reach multiplayer server. Start server with `npm run dev` or play offline modes.');
+      setConnectionError(
+        isStaticPages
+          ? 'Peer connection interrupted. Check your internet connection or ask the host to recreate the room.'
+          : 'Unable to reach multiplayer server. Start server with `npm run dev` or play offline modes.'
+      );
     });
 
     socket.on('connect', () => {

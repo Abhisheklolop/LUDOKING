@@ -36,7 +36,7 @@ export const WaitingRoomModal: React.FC<WaitingRoomModalProps> = ({
     }
   }, [localVideoStream]);
 
-  const inviteUrl = `${window.location.origin}?room=${room.code}`;
+  const inviteUrl = `${window.location.origin}${window.location.pathname}?room=${room.code}`;
 
   const copyCode = () => {
     navigator.clipboard?.writeText(room.code);

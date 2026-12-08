@@ -1,9 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { Socket } from 'socket.io-client';
 import type { PlayerInfo } from '../types/game';
 
+interface SocketLike {
+  on: (event: string, fn: (...args: any[]) => void) => unknown;
+  off: (event: string, fn: (...args: any[]) => void) => unknown;
+  emit: (event: string, payload?: any, ack?: (res: any) => void) => unknown;
+}
+
 interface UseVoiceChatArgs {
-  socket: Socket | null;
+  socket: SocketLike | null;
   roomCode: string | null;
   players: PlayerInfo[];
   myPlayerId: string;

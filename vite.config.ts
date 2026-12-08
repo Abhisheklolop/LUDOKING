@@ -2,9 +2,26 @@ import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 
 export default defineConfig({
-  plugins: [react()],
+  base: './',
+  plugins: [
+    react(),
+    {
+      name: 'dev-entry-app-html',
+      configureServer(server) {
+        server.middlewares.use((req, _res, next) => {
+          if (req.url === '/' || req.url?.startsWith('/?')) {
+            req.url = '/app.html' + (req.url.includes('?') ? req.url.slice(req.url.indexOf('?')) : '');
+          }
+          next();
+        });
+      },
+    },
+  ],
   build: {
     sourcemap: false,
+    rollupOptions: {
+      input: 'app.html',
+    },
   },
   server: {
     port: 5173,
