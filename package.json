@@ -1,0 +1,39 @@
+{
+  "name": "ludo-king-online",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Online multiplayer Ludo game with friends, 15s turn timer, step-by-step token animation, pop emoji gifts, live chat, and WebRTC voice mic.",
+  "scripts": {
+    "dev": "concurrently -n server,client -c cyan,yellow \"node server/index.js\" \"vite\"",
+    "dev:server": "node server/index.js",
+    "dev:client": "vite",
+    "build": "vite build",
+    "start": "node server/index.js",
+    "test": "node --test tests/*.test.js"
+  },
+  "overrides": {
+    "rollup": "npm:@rollup/wasm-node@^4.28.0"
+  },
+  "dependencies": {
+    "cors": "^2.8.5",
+    "express": "^4.21.2",
+    "helmet": "^8.3.1",
+    "lucide-react": "^0.468.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "socket.io": "^4.8.1",
+    "socket.io-client": "^4.8.1"
+  },
+  "devDependencies": {
+    "@types/react": "^18.3.1",
+    "@types/react-dom": "^18.3.1",
+    "@vitejs/plugin-react": "^4.3.4",
+    "autoprefixer": "^10.4.20",
+    "concurrently": "^9.1.0",
+    "postcss": "^8.4.49",
+    "tailwindcss": "^3.4.16",
+    "typescript": "^5.7.2",
+    "vite": "^6.0.3"
+  }
+}

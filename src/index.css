@@ -1,0 +1,113 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html, body, #root {
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    font-family: 'Plus Jakarta Sans', system-ui, sans-serif;
+  }
+}
+
+.ludo-royal-bg {
+  background:
+    radial-gradient(circle at 20% 15%, rgba(56, 189, 248, 0.24) 0%, transparent 45%),
+    radial-gradient(circle at 80% 80%, rgba(37, 99, 235, 0.35) 0%, transparent 50%),
+    linear-gradient(160deg, #0b3d91 0%, #07296d 45%, #04194a 100%);
+  position: relative;
+}
+
+.ludo-royal-pattern::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  opacity: 0.08;
+  pointer-events: none;
+  background-image:
+    linear-gradient(45deg, #ffffff 1px, transparent 1px),
+    linear-gradient(-45deg, #ffffff 1px, transparent 1px),
+    radial-gradient(circle, #fbbf24 1.5px, transparent 1.5px);
+  background-size: 64px 64px, 64px 64px, 32px 32px;
+}
+
+.ludo-gold-btn {
+  background: linear-gradient(180deg, #1d5ed8 0%, #0b3286 58%, #07215c 100%);
+  border: 3px solid #f5b724;
+  box-shadow:
+    inset 0 2px 1px rgba(255, 255, 255, 0.35),
+    inset 0 -3px 6px rgba(0, 0, 0, 0.45),
+    0 6px 0 #8a5600,
+    0 10px 22px rgba(0, 0, 0, 0.45);
+  transition: transform 0.14s ease, box-shadow 0.14s ease, filter 0.14s ease;
+}
+
+.ludo-gold-btn:hover {
+  filter: brightness(1.08);
+  transform: translateY(-2px);
+}
+
+.ludo-gold-btn:active {
+  transform: translateY(3px);
+  box-shadow:
+    inset 0 2px 1px rgba(255, 255, 255, 0.25),
+    0 3px 0 #8a5600,
+    0 5px 10px rgba(0, 0, 0, 0.4);
+}
+
+.ludo-gold-frame {
+  border: 3px solid #f7c331;
+  box-shadow:
+    0 0 0 2px #7c4a00,
+    0 14px 35px rgba(0, 0, 0, 0.55),
+    inset 0 1px 0 rgba(255, 255, 255, 0.4);
+}
+
+.ludo-pod-frame {
+  background: linear-gradient(180deg, #1248a8 0%, #082766 100%);
+  border: 2.5px solid #f3b82b;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.28),
+    0 6px 14px rgba(0, 0, 0, 0.45);
+}
+
+.ludo-pod-active {
+  border-color: #fde047;
+  box-shadow:
+    0 0 0 2px rgba(253, 224, 71, 0.45),
+    0 0 24px rgba(250, 204, 21, 0.55),
+    0 8px 18px rgba(0, 0, 0, 0.55);
+}
+
+.speech-bubble-tail::after {
+  content: '';
+  position: absolute;
+  bottom: -6px;
+  left: 16px;
+  width: 10px;
+  height: 10px;
+  background: white;
+  transform: rotate(45deg);
+  border-right: 1px solid #cbd5e1;
+  border-bottom: 1px solid #cbd5e1;
+}
+
+@keyframes pulseRing {
+  0% {
+    transform: scale(0.95);
+    opacity: 0.85;
+  }
+  70% {
+    transform: scale(1.26);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(1.26);
+    opacity: 0;
+  }
+}
+
+.animate-pulse-ring {
+  animation: pulseRing 1.2s cubic-bezier(0.24, 0, 0.38, 1) infinite;
+}

@@ -1,0 +1,1021 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { io, type Socket } from 'socket.io-client';
+import {
+  TURN_DURATION_MS,
+  chooseBestBotMove,
+  createInitialTokens,
+  getActiveColorsForCount,
+  getMovableTokenIds,
+  getNextTurnColor,
+  getStepPath,
+  getTokenGridPos,
+  resolveMove,
+} from '../shared/ludoCore.js';
+import type {
+  ChatMessage,
+  GiftEvent,
+  PlayerColor,
+  RoomState,
+  StepAnimationState,
+} from './types/game';
+import {
+  getTodayKey,
+  loadProfile,
+  saveProfile,
+  type PlayerProfile,
+} from './utils/retentionStore';
+import { soundEngine } from './utils/soundEngine';
+import { useVoiceChat } from './hooks/useVoiceChat';
+import { LobbyScreen } from './components/LobbyScreen';
+import { WaitingRoomModal } from './components/WaitingRoomModal';
+import { GameArena } from './components/GameArena';
+import {
+  DailyRewardModal,
+  SettingsModal,
+  StatsModal,
+  ThemeShopModal,
+} from './components/RetentionModals';
+
+const STEP_MS = 145;
+const SEAT_TOKENS_KEY = 'ludo_seat_tokens_v1';
+
+function getStoredSeatToken(code: string): string | undefined {
+  try {
+    const raw = sessionStorage.getItem(SEAT_TOKENS_KEY);
+    if (!raw) return undefined;
+    const map = JSON.parse(raw);
+    return map[code.toUpperCase()];
+  } catch {
+    return undefined;
+  }
+}
+
+function storeSeatToken(code: string, seatToken?: string) {
+  if (!seatToken) return;
+  try {
+    const raw = sessionStorage.getItem(SEAT_TOKENS_KEY);
+    const map = raw ? JSON.parse(raw) : {};
+    map[code.toUpperCase()] = seatToken;
+    sessionStorage.setItem(SEAT_TOKENS_KEY, JSON.stringify(map));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function App() {
+  const [profile, setProfile] = useState<PlayerProfile>(() => loadProfile());
+  const [room, setRoom] = useState<RoomState | null>(null);
+  const [isRolling, setIsRolling] = useState(false);
+  const [stepAnim, setStepAnim] = useState<StepAnimationState | null>(null);
+  const [activeGifts, setActiveGifts] = useState<Record<PlayerColor, GiftEvent | null>>({
+    blue: null,
+    red: null,
+    green: null,
+    yellow: null,
+  });
+  const [speechBubbles, setSpeechBubbles] = useState<Record<PlayerColor, string | null>>({
+    blue: null,
+    red: null,
+    green: null,
+    yellow: null,
+  });
+  const [bannerToast, setBannerToast] = useState<string | null>(null);
+  const [captureFlashCell, setCaptureFlashCell] = useState<{ row: number; col: number; key: number } | null>(null);
+  const [connectionError, setConnectionError] = useState<string | null>(null);
+
+  const [modal, setModal] = useState<'none' | 'daily' | 'shop' | 'stats' | 'settings'>('none');
+  const [verifiedVideoPasskey, setVerifiedVideoPasskey] = useState<string | null>(null);
+  const [passkeyPrompt, setPasskeyPrompt] = useState<{ code: string; error?: string } | null>(null);
+  const [passkeyModalInput, setPasskeyModalInput] = useState('');
+
+  const socketRef = useRef<Socket | null>(null);
+  const localTurnTimerRef = useRef<number | null>(null);
+  const localBotTimerRef = useRef<number | null>(null);
+  const stepIntervalRef = useRef<number | null>(null);
+  const roomRef = useRef<RoomState | null>(null);
+  const matchRewardRecordedRef = useRef(false);
+  const hasAutoJoinedRef = useRef(false);
+
+  roomRef.current = room;
+
+  useEffect(() => {
+    soundEngine.enabled = profile.soundEnabled;
+  }, [profile.soundEnabled]);
+
+  const updateProfile = useCallback((patch: Partial<PlayerProfile>) => {
+    setProfile((prev) => {
+      const next = { ...prev, ...patch };
+      saveProfile(next);
+      return next;
+    });
+  }, []);
+
+  const showToast = useCallback((msg: string, duration = 2200) => {
+    setBannerToast(msg);
+    window.setTimeout(() => {
+      setBannerToast((curr) => (curr === msg ? null : curr));
+    }, duration);
+  }, []);
+
+  const triggerGiftPop = useCallback((gift: GiftEvent) => {
+    soundEngine.playGiftPop();
+    setActiveGifts((prev) => ({ ...prev, [gift.toColor]: gift }));
+    window.setTimeout(() => {
+      setActiveGifts((prev) =>
+        prev[gift.toColor]?.id === gift.id ? { ...prev, [gift.toColor]: null } : prev
+      );
+    }, 2150);
+  }, []);
+
+  const triggerSpeechBubble = useCallback((color: PlayerColor | undefined, text: string) => {
+    if (!color) return;
+    setSpeechBubbles((prev) => ({ ...prev, [color]: text }));
+    window.setTimeout(() => {
+      setSpeechBubbles((prev) => (prev[color] === text ? { ...prev, [color]: null } : prev));
+    }, 3400);
+  }, []);
+
+  // Step-by-step box-by-box cork animator
+  const runStepAnimation = useCallback(
+    (
+      color: PlayerColor,
+      tokenIndex: number,
+      stepPath: number[],
+      onComplete?: () => void
+    ) => {
+      if (stepIntervalRef.current) {
+        window.clearInterval(stepIntervalRef.current);
+        stepIntervalRef.current = null;
+      }
+      if (!stepPath || stepPath.length === 0) {
+        onComplete?.();
+        return;
+      }
+
+      let idx = 0;
+      setStepAnim({ color, tokenIndex, stepPath, currentStepIdx: 0 });
+      soundEngine.playStepHop(0);
+
+      if (stepPath.length === 1) {
+        window.setTimeout(() => {
+          setStepAnim(null);
+          onComplete?.();
+        }, STEP_MS);
+        return;
+      }
+
+      stepIntervalRef.current = window.setInterval(() => {
+        idx += 1;
+        if (idx >= stepPath.length) {
+          if (stepIntervalRef.current) {
+            window.clearInterval(stepIntervalRef.current);
+            stepIntervalRef.current = null;
+          }
+          setStepAnim(null);
+          onComplete?.();
+          return;
+        }
+        soundEngine.playStepHop(idx);
+        setStepAnim({ color, tokenIndex, stepPath, currentStepIdx: idx });
+      }, STEP_MS);
+    },
+    []
+  );
+
+  // Socket.IO connection for Online & Play With Friends
+  const ensureSocket = useCallback(() => {
+    if (socketRef.current) return socketRef.current;
+
+    const socket = io({
+      transports: ['websocket', 'polling'],
+    });
+    socketRef.current = socket;
+
+    socket.on('connect_error', () => {
+      setConnectionError('Unable to reach multiplayer server. Start server with `npm run dev` or play offline modes.');
+    });
+
+    socket.on('connect', () => {
+      setConnectionError(null);
+    });
+
+    socket.on('room_state', (serverRoom: RoomState) => {
+      setRoom(serverRoom);
+    });
+
+    socket.on('dice_rolled', ({ value }: { color: PlayerColor; value: number }) => {
+      setIsRolling(true);
+      soundEngine.playDiceRoll();
+      if (value === 6) {
+        updateProfile({ sixesRolled: loadProfile().sixesRolled + 1 });
+      }
+      window.setTimeout(() => setIsRolling(false), 380);
+    });
+
+    socket.on(
+      'token_moved',
+      (evt: {
+        color: PlayerColor;
+        tokenIndex: number;
+        stepPath: number[];
+        captures: Array<{ color: PlayerColor; tokenIndex: number; trackIndex: number }>;
+        reachedHome: boolean;
+        toProgress: number;
+      }) => {
+        runStepAnimation(evt.color, evt.tokenIndex, evt.stepPath, () => {
+          if (evt.captures && evt.captures.length > 0) {
+            soundEngine.playCapture();
+            const pos = getTokenGridPos(evt.color, evt.tokenIndex, evt.toProgress);
+            setCaptureFlashCell({ row: pos.row, col: pos.col, key: Date.now() });
+            showToast('CUT! Bonus Roll! 💥');
+          } else if (evt.reachedHome) {
+            soundEngine.playHomeReached();
+            showToast('HOME! Bonus Roll! 👑');
+          }
+        });
+      }
+    );
+
+    socket.on('turn_timed_out', (evt: { timedOutName: string; nextName: string }) => {
+      soundEngine.playTimeout();
+      showToast(`⏱️ Time's up for ${evt.timedOutName}! Turn passed to ${evt.nextName}`, 2600);
+    });
+
+    socket.on('chat_message', (msg: ChatMessage) => {
+      if (!msg.system) {
+        soundEngine.playChatPing();
+        triggerSpeechBubble(msg.color, msg.text);
+      }
+      setRoom((curr) => {
+        if (!curr) return curr;
+        if (curr.chatHistory.some((m) => m.id === msg.id)) return curr;
+        return { ...curr, chatHistory: [...curr.chatHistory.slice(-79), msg] };
+      });
+    });
+
+    socket.on('gift_popped', (gift: GiftEvent) => {
+      triggerGiftPop(gift);
+    });
+
+    socket.on(
+      'peer_mic_update',
+      (upd: { playerId: string; isMicOn: boolean; isSpeaking: boolean }) => {
+        setRoom((curr) => {
+          if (!curr) return curr;
+          return {
+            ...curr,
+            players: curr.players.map((p) =>
+              p.playerId === upd.playerId
+                ? { ...p, isMicOn: upd.isMicOn, isSpeaking: upd.isSpeaking }
+                : p
+            ),
+          };
+        });
+      }
+    );
+
+    socket.on(
+      'peer_camera_update',
+      (upd: { playerId: string; isCameraOn: boolean }) => {
+        setRoom((curr) => {
+          if (!curr) return curr;
+          return {
+            ...curr,
+            players: curr.players.map((p) =>
+              p.playerId === upd.playerId ? { ...p, isCameraOn: upd.isCameraOn } : p
+            ),
+          };
+        });
+      }
+    );
+
+    return socket;
+  }, [runStepAnimation, showToast, triggerGiftPop, triggerSpeechBubble, updateProfile]);
+
+  // Auto-join room from ?room=CODE invite URL once on mount
+  useEffect(() => {
+    if (hasAutoJoinedRef.current) return;
+    const params = new URLSearchParams(window.location.search);
+    const inviteCode = params.get('room');
+    if (inviteCode) {
+      hasAutoJoinedRef.current = true;
+      const s = ensureSocket();
+      s.emit(
+        'join_room',
+        {
+          code: inviteCode,
+          playerId: profile.playerId,
+          seatToken: getStoredSeatToken(inviteCode),
+          name: profile.name,
+          avatar: profile.avatar,
+          country: profile.country,
+          coins: profile.coins,
+        },
+        (res: { ok: boolean; room?: RoomState; seatToken?: string; error?: string; requiresPasskey?: boolean }) => {
+          if (res?.ok && res.room) {
+            storeSeatToken(res.room.code, res.seatToken);
+            setRoom(res.room);
+          } else if (res?.requiresPasskey) {
+            setPasskeyPrompt({ code: inviteCode.toUpperCase(), error: res.error });
+          } else if (res?.error) {
+            setConnectionError(res.error);
+          }
+        }
+      );
+    }
+  }, [ensureSocket, profile.avatar, profile.coins, profile.country, profile.name, profile.playerId]);
+
+  const isOnlineRoom = Boolean(room && (room.mode === 'online' || room.mode === 'friends'));
+  const isVideoRoom = Boolean(room && room.roomType === 'video');
+
+  const voice = useVoiceChat({
+    socket: socketRef.current,
+    roomCode: room?.code || null,
+    players: room?.players || [],
+    myPlayerId: profile.playerId,
+    enabledMode: isOnlineRoom,
+    videoRoomEnabled: isVideoRoom,
+  });
+
+  // Auto-start camera in Video Call Rooms if enabled in Settings
+  const autoCamStartedRoomRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (isVideoRoom && room?.code && profile.cameraPreferredOn && autoCamStartedRoomRef.current !== room.code) {
+      autoCamStartedRoomRef.current = room.code;
+      voice.startCamera();
+    }
+    if (!isVideoRoom) {
+      autoCamStartedRoomRef.current = null;
+    }
+  }, [isVideoRoom, profile.cameraPreferredOn, room?.code, voice]);
+
+  // Record XP/Coins/Win streak once when a match finishes
+  useEffect(() => {
+    if (room?.status === 'finished' && !matchRewardRecordedRef.current) {
+      matchRewardRecordedRef.current = true;
+      soundEngine.playWinFanfare();
+      const mySeat = room.players.find((p) => p.playerId === profile.playerId);
+      const myRank = mySeat ? room.rankings.indexOf(mySeat.color) : -1;
+      const won = myRank === 0;
+      const coinGain = won ? 500 : myRank === 1 ? 150 : 50;
+      const nextStreak = won ? profile.winStreak + 1 : 0;
+      updateProfile({
+        coins: profile.coins + coinGain,
+        xp: profile.xp + (won ? 120 : 45),
+        matchesPlayed: profile.matchesPlayed + 1,
+        wins: profile.wins + (won ? 1 : 0),
+        winStreak: nextStreak,
+        bestStreak: Math.max(profile.bestStreak, nextStreak),
+      });
+    } else if (room?.status === 'playing') {
+      matchRewardRecordedRef.current = false;
+    }
+  }, [
+    profile.bestStreak,
+    profile.coins,
+    profile.matchesPlayed,
+    profile.playerId,
+    profile.winStreak,
+    profile.wins,
+    profile.xp,
+    room,
+    updateProfile,
+  ]);
+
+  /* ---------------- LOCAL ENGINE (VS Computer & Pass N Play) ---------------- */
+  const clearLocalTimers = useCallback(() => {
+    if (localTurnTimerRef.current) {
+      window.clearTimeout(localTurnTimerRef.current);
+      localTurnTimerRef.current = null;
+    }
+    if (localBotTimerRef.current) {
+      window.clearTimeout(localBotTimerRef.current);
+      localBotTimerRef.current = null;
+    }
+  }, []);
+
+  const startLocalTurnTimer = useCallback(
+    (nextRoom: RoomState) => {
+      clearLocalTimers();
+      if (nextRoom.status !== 'playing') return;
+
+      // 15-second turn timer for local modes too!
+      localTurnTimerRef.current = window.setTimeout(() => {
+        const curr = roomRef.current;
+        if (!curr || curr.status !== 'playing' || curr.phase === 'ANIMATING') return;
+        const timedOutPlayer = curr.players.find((p) => p.color === curr.turnColor);
+        const nextColor = getNextTurnColor(curr.activeColors, curr.turnColor, curr.rankings);
+        const nextPlayer = curr.players.find((p) => p.color === nextColor);
+
+        soundEngine.playTimeout();
+        showToast(
+          `⏱️ Time's up for ${timedOutPlayer?.name || curr.turnColor}! Chance moved to ${nextPlayer?.name || nextColor}`,
+          2500
+        );
+
+        const updated: RoomState = {
+          ...curr,
+          turnColor: nextColor,
+          phase: 'ROLL',
+          diceValue: null,
+          consecutiveSixes: 0,
+          turnDeadline: Date.now() + TURN_DURATION_MS,
+          serverNow: Date.now(),
+        };
+        setRoom(updated);
+        startLocalTurnTimer(updated);
+      }, TURN_DURATION_MS);
+
+      const activeP = nextRoom.players.find((p) => p.color === nextRoom.turnColor);
+      if (activeP?.isBot) {
+        localBotTimerRef.current = window.setTimeout(() => {
+          const curr = roomRef.current;
+          if (!curr || curr.status !== 'playing' || curr.turnColor !== activeP.color) return;
+          if (curr.phase === 'ROLL') {
+            handleLocalRoll();
+          } else if (curr.phase === 'MOVE' && curr.diceValue) {
+            const best = chooseBestBotMove({
+              activeColors: curr.activeColors,
+              tokens: curr.tokens,
+              color: activeP.color,
+              diceValue: curr.diceValue,
+            });
+            if (best !== null) handleLocalMove(best);
+          }
+        }, 780);
+      }
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [clearLocalTimers, showToast]
+  );
+
+  const handleLocalMove = useCallback(
+    (tokenIndex: number) => {
+      const curr = roomRef.current;
+      if (!curr || curr.status !== 'playing' || curr.phase !== 'MOVE' || !curr.diceValue) return;
+      const movable = getMovableTokenIds(curr.tokens[curr.turnColor], curr.diceValue);
+      if (!movable.includes(tokenIndex)) return;
+
+      clearLocalTimers();
+
+      const transition = resolveMove({
+        activeColors: curr.activeColors,
+        tokens: curr.tokens,
+        color: curr.turnColor,
+        tokenIndex,
+        diceValue: curr.diceValue,
+        consecutiveSixes: curr.consecutiveSixes,
+        rankings: curr.rankings,
+      });
+
+      const animatingState: RoomState = {
+        ...curr,
+        phase: 'ANIMATING',
+      };
+      setRoom(animatingState);
+
+      runStepAnimation(curr.turnColor, tokenIndex, transition.stepPath, () => {
+        if (transition.captures.length > 0) {
+          soundEngine.playCapture();
+          const pos = getTokenGridPos(curr.turnColor, tokenIndex, transition.toProgress);
+          setCaptureFlashCell({ row: pos.row, col: pos.col, key: Date.now() });
+          showToast('CUT! Bonus Roll! 💥');
+          if (curr.players.find((p) => p.color === curr.turnColor)?.playerId === profile.playerId) {
+            updateProfile({ captures: loadProfile().captures + transition.captures.length });
+          }
+        } else if (transition.reachedHome) {
+          soundEngine.playHomeReached();
+          showToast('HOME! Bonus Roll! 👑');
+        }
+
+        const nextState: RoomState = {
+          ...curr,
+          tokens: transition.tokens as unknown as Record<PlayerColor, number[]>,
+          rankings: transition.rankings,
+          status: transition.gameOver ? 'finished' : 'playing',
+          turnColor: transition.nextTurnColor,
+          phase: 'ROLL',
+          diceValue: null,
+          consecutiveSixes: transition.nextConsecutiveSixes,
+          turnDeadline: transition.gameOver ? null : Date.now() + TURN_DURATION_MS,
+          serverNow: Date.now(),
+        };
+        setRoom(nextState);
+        if (!transition.gameOver) {
+          startLocalTurnTimer(nextState);
+        }
+      });
+    },
+    [clearLocalTimers, profile.playerId, runStepAnimation, showToast, startLocalTurnTimer, updateProfile]
+  );
+
+  const handleLocalRoll = useCallback(() => {
+    const curr = roomRef.current;
+    if (!curr || curr.status !== 'playing' || curr.phase !== 'ROLL') return;
+
+    clearLocalTimers();
+    setIsRolling(true);
+    soundEngine.playDiceRoll();
+
+    const roll = Math.floor(Math.random() * 6) + 1;
+    const nextSixes = roll === 6 ? curr.consecutiveSixes + 1 : 0;
+
+    if (roll === 6) {
+      updateProfile({ sixesRolled: loadProfile().sixesRolled + 1 });
+    }
+
+    window.setTimeout(() => {
+      setIsRolling(false);
+      const latest = roomRef.current;
+      if (!latest || latest.status !== 'playing') return;
+
+      if (nextSixes >= 3) {
+        showToast('Triple 6! Turn forfeited 😅', 1800);
+        const nextColor = getNextTurnColor(latest.activeColors, latest.turnColor, latest.rankings);
+        const after: RoomState = {
+          ...latest,
+          diceValue: roll,
+          consecutiveSixes: 0,
+          turnColor: nextColor,
+          phase: 'ROLL',
+          turnDeadline: Date.now() + TURN_DURATION_MS,
+          serverNow: Date.now(),
+        };
+        setRoom(after);
+        startLocalTurnTimer(after);
+        return;
+      }
+
+      const movable = getMovableTokenIds(latest.tokens[latest.turnColor], roll);
+      if (movable.length === 0) {
+        const nextColor = getNextTurnColor(latest.activeColors, latest.turnColor, latest.rankings);
+        const after: RoomState = {
+          ...latest,
+          diceValue: roll,
+          phase: 'ANIMATING',
+        };
+        setRoom(after);
+        window.setTimeout(() => {
+          const nextState: RoomState = {
+            ...after,
+            turnColor: nextColor,
+            phase: 'ROLL',
+            diceValue: null,
+            consecutiveSixes: 0,
+            turnDeadline: Date.now() + TURN_DURATION_MS,
+            serverNow: Date.now(),
+          };
+          setRoom(nextState);
+          startLocalTurnTimer(nextState);
+        }, 700);
+        return;
+      }
+
+      const moveState: RoomState = {
+        ...latest,
+        diceValue: roll,
+        consecutiveSixes: nextSixes,
+        phase: 'MOVE',
+        turnDeadline: Date.now() + TURN_DURATION_MS,
+        serverNow: Date.now(),
+      };
+      setRoom(moveState);
+
+      const activeP = latest.players.find((p) => p.color === latest.turnColor);
+      if (movable.length === 1 && (profile.autoMoveSingle || activeP?.isBot)) {
+        window.setTimeout(() => handleLocalMove(movable[0]), 380);
+      } else {
+        startLocalTurnTimer(moveState);
+      }
+    }, 380);
+  }, [clearLocalTimers, handleLocalMove, profile.autoMoveSingle, showToast, startLocalTurnTimer, updateProfile]);
+
+  /* ---------------- MODE LAUNCHERS ---------------- */
+  const startLocalMode = (mode: 'computer' | 'passplay', count: 2 | 3 | 4) => {
+    clearLocalTimers();
+    const activeColors = getActiveColorsForCount(count) as PlayerColor[];
+    const botNames = ['Arjun Bot', 'Priya Bot', 'Kabir Bot'];
+    const botAvatars = ['🦁', '🦊', '🐼'];
+
+    const players = activeColors.map((color, idx) => {
+      if (idx === 0) {
+        return {
+          playerId: profile.playerId,
+          socketId: null,
+          name: profile.name,
+          avatar: profile.avatar,
+          country: profile.country,
+          coins: profile.coins,
+          color,
+          isBot: false,
+          isHost: true,
+          connected: true,
+          isMicOn: false,
+          isSpeaking: false,
+        };
+      }
+      const isBot = mode === 'computer';
+      return {
+        playerId: `local_${idx}`,
+        socketId: null,
+        name: isBot ? botNames[(idx - 1) % botNames.length] : `Friend ${idx + 1}`,
+        avatar: isBot ? botAvatars[(idx - 1) % botAvatars.length] : ['😄', '😎', '🌟'][idx % 3],
+        country: 'IN',
+        coins: 2400 + idx * 800,
+        color,
+        isBot,
+        isHost: false,
+        connected: true,
+        isMicOn: false,
+        isSpeaking: false,
+      };
+    });
+
+    const newRoom: RoomState = {
+      code: mode === 'computer' ? 'VS-BOT' : 'PASSPLAY',
+      mode,
+      maxPlayers: count,
+      status: 'playing',
+      activeColors,
+      players,
+      tokens: createInitialTokens(activeColors) as unknown as Record<PlayerColor, number[]>,
+      turnColor: activeColors[0],
+      phase: 'ROLL',
+      diceValue: null,
+      consecutiveSixes: 0,
+      rankings: [],
+      turnDeadline: Date.now() + TURN_DURATION_MS,
+      serverNow: Date.now(),
+      chatHistory: [
+        {
+          id: 'sys_welcome',
+          system: true,
+          text:
+            mode === 'computer'
+              ? 'Match started vs Smart Bots! 15s turn timer is active.'
+              : 'Pass N Play started! Hand the device on each turn.',
+          timestamp: Date.now(),
+        },
+      ],
+    };
+
+    setRoom(newRoom);
+    startLocalTurnTimer(newRoom);
+  };
+
+  const handlePlayOnline = (playerCount: 2 | 4) => {
+    const s = ensureSocket();
+    s.emit(
+      'find_online_match',
+      {
+        playerId: profile.playerId,
+        name: profile.name,
+        avatar: profile.avatar,
+        country: profile.country,
+        coins: profile.coins,
+        maxPlayers: playerCount,
+      },
+      (res: { ok: boolean; room?: RoomState; seatToken?: string; error?: string }) => {
+        if (res?.ok && res.room) {
+          storeSeatToken(res.room.code, res.seatToken);
+          setRoom(res.room);
+        } else if (res?.error) setConnectionError(res.error);
+      }
+    );
+  };
+
+  const handleCreateFriendRoom = (
+    playerCount: 2 | 3 | 4,
+    roomType: 'standard' | 'video' = 'standard',
+    passkey?: string
+  ) => {
+    const s = ensureSocket();
+    setConnectionError(null);
+    s.emit(
+      'create_room',
+      {
+        playerId: profile.playerId,
+        name: profile.name,
+        avatar: profile.avatar,
+        country: profile.country,
+        coins: profile.coins,
+        maxPlayers: playerCount,
+        mode: 'friends',
+        roomType,
+        passkey,
+      },
+      (res: { ok: boolean; room?: RoomState; seatToken?: string; error?: string }) => {
+        if (res?.ok && res.room) {
+          storeSeatToken(res.room.code, res.seatToken);
+          setRoom(res.room);
+        } else if (res?.error) setConnectionError(res.error);
+      }
+    );
+  };
+
+  const handleJoinFriendRoom = (code: string, passkey?: string) => {
+    const s = ensureSocket();
+    setConnectionError(null);
+    s.emit(
+      'join_room',
+      {
+        code,
+        playerId: profile.playerId,
+        seatToken: getStoredSeatToken(code),
+        name: profile.name,
+        avatar: profile.avatar,
+        country: profile.country,
+        coins: profile.coins,
+        passkey,
+      },
+      (res: { ok: boolean; room?: RoomState; seatToken?: string; error?: string; requiresPasskey?: boolean }) => {
+        if (res?.ok && res.room) {
+          storeSeatToken(res.room.code, res.seatToken);
+          setPasskeyPrompt(null);
+          setPasskeyModalInput('');
+          setRoom(res.room);
+        } else if (res?.requiresPasskey) {
+          setPasskeyPrompt({ code: code.toUpperCase(), error: res.error });
+        } else if (res?.error) {
+          setConnectionError(res.error);
+        }
+      }
+    );
+  };
+
+  const handleVerifyVideoPasskey = (passkey: string) =>
+    new Promise<{ ok: boolean; error?: string }>((resolve) => {
+      const s = ensureSocket();
+      s.emit('verify_video_passkey', { passkey }, (res: { ok: boolean; error?: string }) => {
+        if (res?.ok) {
+          setVerifiedVideoPasskey(passkey);
+          resolve({ ok: true });
+        } else {
+          resolve({ ok: false, error: res?.error || 'Incorrect passkey.' });
+        }
+      });
+    });
+
+  const handleLeaveRoom = () => {
+    clearLocalTimers();
+    voice.stopMic();
+    if (isOnlineRoom && room && socketRef.current) {
+      socketRef.current.emit('leave_room', { code: room.code });
+    }
+    setRoom(null);
+  };
+
+  const today = getTodayKey();
+  const canClaimDaily = profile.lastDailyClaimDate !== today;
+  const canSpinToday = profile.lastSpinDate !== today;
+
+  // Render Waiting Lobby for Online / Play With Friends
+  if (room && room.status === 'waiting') {
+    const me = room.players.find((p) => p.playerId === profile.playerId);
+    return (
+      <WaitingRoomModal
+        room={room}
+        isHost={Boolean(me?.isHost)}
+        isMicOn={voice.isMicOn}
+        isCameraOn={voice.isCameraOn}
+        localVideoStream={voice.localVideoStream}
+        onToggleMic={voice.toggleMic}
+        onToggleCamera={voice.toggleCamera}
+        onStartMatch={(fillWithBots) => {
+          socketRef.current?.emit('start_match', { code: room.code, fillWithBots });
+        }}
+        onLeave={handleLeaveRoom}
+      />
+    );
+  }
+
+  // Render Active Game Arena
+  if (room) {
+    return (
+      <>
+        <GameArena
+          room={room}
+          myPlayerId={profile.playerId}
+          profile={profile}
+          isRolling={isRolling}
+          stepAnim={stepAnim}
+          activeGifts={activeGifts}
+          speechBubbles={speechBubbles}
+          bannerToast={bannerToast}
+          captureFlashCell={captureFlashCell}
+          onRollDice={() => {
+            if (isOnlineRoom) {
+              socketRef.current?.emit('roll_dice', { code: room.code });
+            } else {
+              handleLocalRoll();
+            }
+          }}
+          onSelectToken={(tokenIndex) => {
+            if (isOnlineRoom) {
+              socketRef.current?.emit('move_token', { code: room.code, tokenIndex });
+            } else {
+              handleLocalMove(tokenIndex);
+            }
+          }}
+          onSendChat={(text, quickChat) => {
+            if (isOnlineRoom) {
+              socketRef.current?.emit('send_chat', { code: room.code, text, quickChat });
+            } else {
+              const sender =
+                room.mode === 'passplay'
+                  ? room.players.find((p) => p.color === room.turnColor)
+                  : room.players[0];
+              const msg: ChatMessage = {
+                id: `local_${Date.now()}`,
+                senderId: sender?.playerId,
+                senderName: sender?.name || profile.name,
+                color: sender?.color || 'blue',
+                avatar: sender?.avatar || profile.avatar,
+                text,
+                quickChat,
+                timestamp: Date.now(),
+              };
+              soundEngine.playChatPing();
+              triggerSpeechBubble(msg.color, text);
+              setRoom((curr) =>
+                curr ? { ...curr, chatHistory: [...curr.chatHistory, msg] } : curr
+              );
+            }
+          }}
+          onSendGift={(toColor, emoji, label) => {
+            if (isOnlineRoom) {
+              socketRef.current?.emit('send_gift', { code: room.code, toColor, emoji, label });
+            } else {
+              triggerGiftPop({
+                id: `gift_${Date.now()}`,
+                fromColor: room.turnColor,
+                fromName: profile.name,
+                toColor,
+                emoji,
+                label,
+                timestamp: Date.now(),
+              });
+            }
+          }}
+          onRematch={() => {
+            if (isOnlineRoom) {
+              socketRef.current?.emit('request_rematch', { code: room.code });
+            } else {
+              startLocalMode(room.mode === 'computer' ? 'computer' : 'passplay', room.maxPlayers as 2 | 3 | 4);
+            }
+          }}
+          onExit={handleLeaveRoom}
+          isMicOn={voice.isMicOn}
+          isCameraOn={voice.isCameraOn}
+          isSpeakerMuted={voice.isSpeakerMuted}
+          onToggleMic={voice.toggleMic}
+          onToggleCamera={voice.toggleCamera}
+          onToggleSpeaker={() => voice.setIsSpeakerMuted((m) => !m)}
+          micError={voice.micError}
+          cameraError={voice.cameraError}
+          localVideoStream={voice.localVideoStream}
+          remoteVideoStreams={voice.remoteVideoStreams}
+          voiceSupported={isOnlineRoom}
+          soundEnabled={profile.soundEnabled}
+          onToggleSound={() => updateProfile({ soundEnabled: !profile.soundEnabled })}
+          onOpenSettings={() => setModal('settings')}
+        />
+
+        {modal === 'settings' && (
+          <SettingsModal
+            profile={profile}
+            onUpdateProfile={updateProfile}
+            inMatch
+            onClose={() => setModal('none')}
+          />
+        )}
+      </>
+    );
+  }
+
+  return (
+    <>
+      <LobbyScreen
+        profile={profile}
+        onUpdateProfile={updateProfile}
+        onPlayOnline={handlePlayOnline}
+        onCreateFriendRoom={handleCreateFriendRoom}
+        onJoinFriendRoom={handleJoinFriendRoom}
+        onStartComputer={(cnt) => startLocalMode('computer', cnt)}
+        onStartPassPlay={(cnt) => startLocalMode('passplay', cnt)}
+        onOpenDailyModal={() => setModal('daily')}
+        onOpenShopModal={() => setModal('shop')}
+        onOpenStatsModal={() => setModal('stats')}
+        onOpenSettingsModal={() => setModal('settings')}
+        canClaimDaily={canClaimDaily}
+        canSpinToday={canSpinToday}
+        connectionError={connectionError}
+      />
+
+      {modal === 'daily' && (
+        <DailyRewardModal
+          profile={profile}
+          onClaimDaily={(amt) =>
+            updateProfile({
+              coins: profile.coins + amt,
+              dailyClaimDay: (profile.dailyClaimDay + 1) % 7,
+              lastDailyClaimDate: today,
+            })
+          }
+          onSpinReward={(amt) =>
+            updateProfile({
+              coins: profile.coins + amt,
+              lastSpinDate: today,
+            })
+          }
+          onClose={() => setModal('none')}
+        />
+      )}
+
+      {modal === 'shop' && (
+        <ThemeShopModal
+          profile={profile}
+          onUnlockOrEquip={(themeId, price) => {
+            if (profile.unlockedThemes.includes(themeId)) {
+              updateProfile({ boardTheme: themeId });
+            } else if (profile.coins >= price) {
+              updateProfile({
+                coins: profile.coins - price,
+                unlockedThemes: [...profile.unlockedThemes, themeId],
+                boardTheme: themeId,
+              });
+            }
+          }}
+          onClose={() => setModal('none')}
+        />
+      )}
+
+      {modal === 'stats' && (
+        <StatsModal profile={profile} onClose={() => setModal('none')} />
+      )}
+
+      {modal === 'settings' && (
+        <SettingsModal
+          profile={profile}
+          onUpdateProfile={updateProfile}
+          verifiedVideoPasskey={verifiedVideoPasskey}
+          onVerifyVideoPasskey={handleVerifyVideoPasskey}
+          onLockVideoPasskey={() => setVerifiedVideoPasskey(null)}
+          onCreateVideoRoom={(passkey, cnt) => handleCreateFriendRoom(cnt, 'video', passkey)}
+          onJoinVideoRoom={(code, passkey) => handleJoinFriendRoom(code, passkey)}
+          onClose={() => setModal('none')}
+        />
+      )}
+
+      {/* Passkey Prompt when joining a Video Call Room via Room Code or Invite Link */}
+      {passkeyPrompt && (
+        <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              handleJoinFriendRoom(passkeyPrompt.code, passkeyModalInput.trim());
+            }}
+            className="w-full max-w-xs rounded-3xl ludo-pod-frame p-6 relative space-y-3"
+          >
+            <button
+              type="button"
+              onClick={() => {
+                setPasskeyPrompt(null);
+                setPasskeyModalInput('');
+              }}
+              className="absolute top-4 right-4 w-7 h-7 rounded-full bg-blue-950 text-blue-200 hover:text-white font-bold text-xs"
+            >
+              ✕
+            </button>
+            <h3 className="font-display text-xl font-extrabold text-amber-300">
+              🔒 Video Room Passkey
+            </h3>
+            <p className="text-xs text-blue-100/80">
+              Room <span className="font-extrabold text-white">{passkeyPrompt.code}</span> has live video enabled. Enter the passkey to join:
+            </p>
+            <input
+              type="password"
+              autoFocus
+              maxLength={12}
+              value={passkeyModalInput}
+              onChange={(e) => setPasskeyModalInput(e.target.value)}
+              placeholder="Enter Passkey"
+              className="w-full px-3.5 py-2.5 rounded-xl bg-blue-950 border-2 border-sky-400/50 text-white font-extrabold tracking-widest text-sm focus:outline-none focus:border-amber-300"
+            />
+            {passkeyPrompt.error && (
+              <div className="text-xs font-bold text-red-300">{passkeyPrompt.error}</div>
+            )}
+            <button
+              type="submit"
+              className="w-full py-2.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-extrabold text-sm"
+            >
+              Join Video Call Room
+            </button>
+          </form>
+        </div>
+      )}
+    </>
+  );
+}
+
+export default App;

@@ -1,0 +1,227 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { Check, Copy, Link2, Lock, Mic, MicOff, Play, Users, Video, VideoOff, LogOut } from 'lucide-react';
+import { COLOR_META } from '../../shared/ludoCore.js';
+import type { RoomState } from '../types/game';
+
+interface WaitingRoomModalProps {
+  room: RoomState;
+  isHost: boolean;
+  isMicOn: boolean;
+  isCameraOn?: boolean;
+  localVideoStream?: MediaStream | null;
+  onToggleMic: () => void;
+  onToggleCamera?: () => void;
+  onStartMatch: (fillWithBots: boolean) => void;
+  onLeave: () => void;
+}
+
+export const WaitingRoomModal: React.FC<WaitingRoomModalProps> = ({
+  room,
+  isHost,
+  isMicOn,
+  isCameraOn = false,
+  localVideoStream,
+  onToggleMic,
+  onToggleCamera,
+  onStartMatch,
+  onLeave,
+}) => {
+  const [copiedCode, setCopiedCode] = useState(false);
+  const [copiedLink, setCopiedLink] = useState(false);
+  const previewVideoRef = useRef<HTMLVideoElement | null>(null);
+
+  useEffect(() => {
+    if (previewVideoRef.current) {
+      previewVideoRef.current.srcObject = localVideoStream || null;
+    }
+  }, [localVideoStream]);
+
+  const inviteUrl = `${window.location.origin}?room=${room.code}`;
+
+  const copyCode = () => {
+    navigator.clipboard?.writeText(room.code);
+    setCopiedCode(true);
+    setTimeout(() => setCopiedCode(false), 1800);
+  };
+
+  const copyLink = () => {
+    navigator.clipboard?.writeText(inviteUrl);
+    setCopiedLink(true);
+    setTimeout(() => setCopiedLink(false), 1800);
+  };
+
+  return (
+    <div className="min-h-screen w-full ludo-royal-bg ludo-royal-pattern flex items-center justify-center p-4">
+      <div className="w-full max-w-lg rounded-3xl ludo-pod-frame p-6 relative">
+        <div className="flex items-center justify-between mb-4">
+          <div className="flex items-center gap-2">
+            {room.roomType === 'video' ? (
+              <Video className="w-6 h-6 text-sky-300" />
+            ) : (
+              <Users className="w-6 h-6 text-amber-300" />
+            )}
+            <div>
+              <h2 className="font-display text-2xl font-extrabold text-white">
+                {room.roomType === 'video'
+                  ? 'Video Call Room'
+                  : room.mode === 'online'
+                    ? 'Online Matchmaking'
+                    : 'Friends Room Lobby'}
+              </h2>
+              {room.roomType === 'video' && (
+                <div className="text-[11px] font-bold text-amber-300 flex items-center gap-1">
+                  <Lock className="w-3 h-3" /> Passkey Protected
+                </div>
+              )}
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onLeave}
+            className="px-3 py-1.5 rounded-xl bg-red-500/80 hover:bg-red-500 text-white text-xs font-bold flex items-center gap-1"
+          >
+            <LogOut className="w-3.5 h-3.5" /> Leave
+          </button>
+        </div>
+
+        {/* Room Code & Share Invite */}
+        <div className="rounded-2xl bg-blue-950/80 border border-amber-400/40 p-4 mb-5 flex flex-col sm:flex-row items-center justify-between gap-3">
+          <div>
+            <div className="text-[11px] uppercase tracking-wider text-blue-200 font-bold">
+              Room Code (Share with Friends)
+            </div>
+            <div className="font-display text-3xl font-extrabold tracking-[0.2em] text-amber-300 mt-0.5">
+              {room.code}
+            </div>
+          </div>
+          <div className="flex gap-2">
+            <button
+              type="button"
+              onClick={copyCode}
+              className="px-3 py-2 rounded-xl bg-blue-800 hover:bg-blue-700 border border-blue-400/40 text-xs font-bold flex items-center gap-1.5"
+            >
+              {copiedCode ? <Check className="w-3.5 h-3.5 text-emerald-300" /> : <Copy className="w-3.5 h-3.5" />}
+              {copiedCode ? 'Copied' : 'Copy Code'}
+            </button>
+            <button
+              type="button"
+              onClick={copyLink}
+              className="px-3 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-extrabold flex items-center gap-1.5"
+            >
+              {copiedLink ? <Check className="w-3.5 h-3.5" /> : <Link2 className="w-3.5 h-3.5" />}
+              {copiedLink ? 'Link Copied' : 'Invite Link'}
+            </button>
+          </div>
+        </div>
+
+        {/* Seats Grid */}
+        <div className="grid grid-cols-2 gap-3 mb-5">
+          {room.activeColors.map((color, idx) => {
+            const p = room.players[idx];
+            const meta = COLOR_META[color];
+            return (
+              <div
+                key={color}
+                className="rounded-2xl p-3 border-2 bg-blue-950/60 flex items-center gap-3"
+                style={{ borderColor: p ? meta.hex : 'rgba(148,163,184,0.25)' }}
+              >
+                <div
+                  className="w-10 h-10 rounded-full flex items-center justify-center text-xl border-2 shrink-0"
+                  style={{ borderColor: meta.hex, backgroundColor: '#0b2a6b' }}
+                >
+                  {p ? p.avatar : '⏳'}
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="text-sm font-extrabold text-white truncate">
+                    {p ? p.name : 'Waiting for friend...'}
+                  </div>
+                  <div className="text-[11px] font-bold flex items-center gap-1.5" style={{ color: meta.lightHex }}>
+                    <span>{meta.name}</span>
+                    {p?.isHost && <span className="text-amber-300">• Host</span>}
+                    {p?.isMicOn && <span className="text-emerald-300">• 🎙️</span>}
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+
+        {/* Live Local Camera Preview for Video Call Rooms */}
+        {room.roomType === 'video' && localVideoStream && isCameraOn && (
+          <div className="mb-4 rounded-2xl overflow-hidden border-2 border-sky-400/60 bg-slate-950 h-36 relative flex items-center justify-center">
+            <video
+              ref={previewVideoRef}
+              autoPlay
+              playsInline
+              muted
+              className="w-full h-full object-cover scale-x-[-1]"
+            />
+            <span className="absolute bottom-2 left-2 px-2 py-0.5 rounded-full bg-slate-950/75 text-[10px] font-bold text-sky-300">
+              Your Camera Preview
+            </span>
+          </div>
+        )}
+
+        {/* Mic & Camera Pre-Check + Start Actions */}
+        <div className="flex flex-col sm:flex-row gap-2.5 flex-wrap">
+          <button
+            type="button"
+            onClick={onToggleMic}
+            className={`px-4 py-3 rounded-2xl font-extrabold text-sm flex items-center justify-center gap-2 border-2 transition ${
+              isMicOn
+                ? 'bg-emerald-500 border-emerald-300 text-slate-950'
+                : 'bg-blue-950 border-blue-400/40 text-white hover:border-amber-300'
+            }`}
+          >
+            {isMicOn ? <Mic className="w-4 h-4" /> : <MicOff className="w-4 h-4" />}
+            {isMicOn ? 'Mic Ready' : 'Test Mic'}
+          </button>
+
+          {room.roomType === 'video' && onToggleCamera && (
+            <button
+              type="button"
+              onClick={onToggleCamera}
+              className={`px-4 py-3 rounded-2xl font-extrabold text-sm flex items-center justify-center gap-2 border-2 transition ${
+                isCameraOn
+                  ? 'bg-sky-400 border-sky-200 text-slate-950'
+                  : 'bg-blue-950 border-blue-400/40 text-white hover:border-sky-300'
+              }`}
+            >
+              {isCameraOn ? <Video className="w-4 h-4" /> : <VideoOff className="w-4 h-4" />}
+              {isCameraOn ? 'Cam ON' : 'Cam OFF'}
+            </button>
+          )}
+
+          {isHost || room.mode === 'online' ? (
+            <div className="flex-1 flex gap-2">
+              {room.players.length >= 2 && (
+                <button
+                  type="button"
+                  onClick={() => onStartMatch(false)}
+                  className="flex-1 py-3 px-4 rounded-2xl bg-gradient-to-b from-amber-300 to-amber-500 border-2 border-yellow-100 text-slate-950 font-extrabold text-sm flex items-center justify-center gap-1.5 shadow-lg hover:brightness-105"
+                >
+                  <Play className="w-4 h-4 fill-current" />
+                  Start ({room.players.length}P)
+                </button>
+              )}
+              {room.players.length < room.maxPlayers && (
+                <button
+                  type="button"
+                  onClick={() => onStartMatch(true)}
+                  className="flex-1 py-3 px-4 rounded-2xl bg-gradient-to-b from-emerald-400 to-emerald-600 border-2 border-amber-300 text-slate-950 font-extrabold text-sm flex items-center justify-center gap-1.5 shadow-lg hover:brightness-105"
+                >
+                  <Play className="w-4 h-4 fill-current" />
+                  Start + Bots
+                </button>
+              )}
+            </div>
+          ) : (
+            <div className="flex-1 py-3 px-4 rounded-2xl bg-blue-950/60 border border-blue-400/20 text-center text-xs font-bold text-blue-200 flex items-center justify-center">
+              Waiting for host to start the match...
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};
