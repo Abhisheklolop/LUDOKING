@@ -8,6 +8,8 @@ interface WaitingRoomModalProps {
   isHost: boolean;
   isMicOn: boolean;
   isCameraOn?: boolean;
+  micError?: string | null;
+  cameraError?: string | null;
   localVideoStream?: MediaStream | null;
   onToggleMic: () => void;
   onToggleCamera?: () => void;
@@ -20,6 +22,8 @@ export const WaitingRoomModal: React.FC<WaitingRoomModalProps> = ({
   isHost,
   isMicOn,
   isCameraOn = false,
+  micError,
+  cameraError,
   localVideoStream,
   onToggleMic,
   onToggleCamera,
@@ -159,6 +163,13 @@ export const WaitingRoomModal: React.FC<WaitingRoomModalProps> = ({
             <span className="absolute bottom-2 left-2 px-2 py-0.5 rounded-full bg-slate-950/75 text-[10px] font-bold text-sky-300">
               Your Camera Preview
             </span>
+          </div>
+        )}
+
+        {/* Mic / Camera Permission Warning */}
+        {(micError || cameraError) && (
+          <div className="mb-3 px-3 py-2 rounded-xl bg-red-500/20 border border-red-400/50 text-xs font-bold text-red-200">
+            {micError || cameraError}
           </div>
         )}
 

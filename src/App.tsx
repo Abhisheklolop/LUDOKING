@@ -792,6 +792,8 @@ export function App() {
         isHost={Boolean(me?.isHost)}
         isMicOn={voice.isMicOn}
         isCameraOn={voice.isCameraOn}
+        micError={voice.micError}
+        cameraError={voice.cameraError}
         localVideoStream={voice.localVideoStream}
         onToggleMic={voice.toggleMic}
         onToggleCamera={voice.toggleCamera}

@@ -21,6 +21,9 @@ const ICE_SERVERS: RTCConfiguration = {
   iceServers: [
     { urls: 'stun:stun.l.google.com:19302' },
     { urls: 'stun:stun1.l.google.com:19302' },
+    { urls: 'stun:stun2.l.google.com:19302' },
+    { urls: 'stun:stun3.l.google.com:19302' },
+    { urls: 'stun:stun.cloudflare.com:3478' },
   ],
 };
 
@@ -92,7 +95,7 @@ export function useVoiceChat({
   }, []);
 
   const attachLocalTracks = useCallback((remoteSocketId: string, pc: RTCPeerConnection) => {
-    let addedNewTrack = false;
+    let needsOffer = false;
     const audioTrack = localStreamRef.current?.getAudioTracks()[0] || null;
     if (audioTrack && localStreamRef.current) {
       const existingAudioSender = audioSendersRef.current.get(remoteSocketId);
@@ -100,10 +103,15 @@ export function useVoiceChat({
         if (existingAudioSender.track !== audioTrack) {
           existingAudioSender.replaceTrack(audioTrack).catch(() => {});
         }
+        const trans = pc.getTransceivers().find((t) => t.sender === existingAudioSender);
+        if (trans && (trans.direction === 'recvonly' || trans.direction === 'inactive')) {
+          trans.direction = 'sendrecv';
+          needsOffer = true;
+        }
       } else {
         const sender = pc.addTrack(audioTrack, localStreamRef.current);
         audioSendersRef.current.set(remoteSocketId, sender);
-        addedNewTrack = true;
+        needsOffer = true;
       }
     }
 
@@ -114,13 +122,18 @@ export function useVoiceChat({
         if (existingVideoSender.track !== videoTrack) {
           existingVideoSender.replaceTrack(videoTrack).catch(() => {});
         }
+        const trans = pc.getTransceivers().find((t) => t.sender === existingVideoSender);
+        if (trans && (trans.direction === 'recvonly' || trans.direction === 'inactive')) {
+          trans.direction = 'sendrecv';
+          needsOffer = true;
+        }
       } else {
         const sender = pc.addTrack(videoTrack, localVideoStreamRef.current);
         videoSendersRef.current.set(remoteSocketId, sender);
-        addedNewTrack = true;
+        needsOffer = true;
       }
     }
-    return addedNewTrack;
+    return needsOffer;
   }, []);
 
   const sendOfferToPeer = useCallback(
@@ -151,13 +164,11 @@ export function useVoiceChat({
     (remoteSocketId: string) => {
       const existing = peersRef.current.get(remoteSocketId);
       if (existing) {
-        attachLocalTracks(remoteSocketId, existing);
         return existing;
       }
 
       const pc = new RTCPeerConnection(ICE_SERVERS);
       peersRef.current.set(remoteSocketId, pc);
-      attachLocalTracks(remoteSocketId, pc);
 
       pc.onicecandidate = (e) => {
         if (e.candidate && socket && roomCode) {
@@ -255,6 +266,18 @@ export function useVoiceChat({
     });
   }, [isSpeakerMuted]);
 
+  // Unlock mobile/browser remote <audio> playback on any user interaction while in a room
+  useEffect(() => {
+    if (!enabledMode) return;
+    const onGesture = () => unlockRemoteAudio();
+    window.addEventListener('pointerdown', onGesture, { passive: true });
+    window.addEventListener('keydown', onGesture, { passive: true });
+    return () => {
+      window.removeEventListener('pointerdown', onGesture);
+      window.removeEventListener('keydown', onGesture);
+    };
+  }, [enabledMode, unlockRemoteAudio]);
+
   // WebRTC socket signaling listeners with Polite Peer glare handling + ICE queue
   useEffect(() => {
     if (!socket || !enabledMode) return;
@@ -290,6 +313,8 @@ export function useVoiceChat({
         }
         await pc.setRemoteDescription(new RTCSessionDescription(sdp));
         await flushIceQueue(fromSocketId, pc);
+        // Attach our active audio/video tracks before answering so bidirectional media works
+        attachLocalTracks(fromSocketId, pc);
         const answer = await pc.createAnswer();
         await pc.setLocalDescription(answer);
         const answerSdp = serializeSdp(pc.localDescription);
@@ -355,7 +380,7 @@ export function useVoiceChat({
       socket.off('webrtc_answer', handleAnswer);
       socket.off('webrtc_ice', handleIce);
     };
-  }, [createPeerConnection, enabledMode, roomCode, socket]);
+  }, [attachLocalTracks, createPeerConnection, enabledMode, roomCode, socket]);
 
   const stopMic = useCallback(() => {
     if (analyserIntervalRef.current) {
@@ -532,10 +557,12 @@ export function useVoiceChat({
     activeSocketIds.forEach(async (remoteSocketId) => {
       if (!peersRef.current.has(remoteSocketId)) {
         const pc = createPeerConnection(remoteSocketId);
+        attachLocalTracks(remoteSocketId, pc);
         await sendOfferToPeer(remoteSocketId, pc);
       }
     });
   }, [
+    attachLocalTracks,
     cleanupPeer,
     createPeerConnection,
     enabledMode,
