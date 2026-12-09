@@ -22,4 +22,12 @@ if (fs.existsSync(distAssets)) {
   fs.cpSync(distAssets, rootAssets, { recursive: true });
 }
 
-console.log('Synced static GitHub Pages bundle to root index.html and assets/');
+for (const publicFile of ['logo.jpg', 'manifest.webmanifest']) {
+  const src = path.join(distDir, publicFile);
+  const dest = path.join(root, publicFile);
+  if (fs.existsSync(src)) {
+    fs.copyFileSync(src, dest);
+  }
+}
+
+console.log('Synced static GitHub Pages bundle, logo.jpg, and manifest to root!');

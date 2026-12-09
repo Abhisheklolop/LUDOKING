@@ -180,52 +180,15 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
       {/* Main Hero Area: Left Crowned Logo + Pawns | Right 2x2 Gold-Bordered Mode Tiles (matching Image 1) */}
       <main className="relative z-10 max-w-6xl w-full mx-auto px-4 py-6 flex flex-col lg:flex-row items-center justify-center gap-8 lg:gap-14">
         {/* Left Logo Showcase */}
-        <div className="flex flex-col items-center text-center max-w-sm">
-          <div className="relative mb-2">
-            <Crown className="w-16 h-16 sm:w-20 sm:h-20 text-amber-400 fill-amber-300 drop-shadow-[0_6px_16px_rgba(251,191,36,0.65)] -rotate-12 -mb-4 mx-auto" />
-            <div className="flex items-center gap-1.5 sm:gap-2">
-              {[
-                { ch: 'L', bg: '#2563eb' },
-                { ch: 'U', bg: '#ef233c' },
-                { ch: 'D', bg: '#16a34a' },
-                { ch: 'O', bg: '#eab308' },
-              ].map((item) => (
-                <div
-                  key={item.ch}
-                  className="w-12 h-12 sm:w-16 sm:h-16 rounded-full bg-white border-4 border-amber-300 shadow-[0_6px_18px_rgba(0,0,0,0.45)] flex items-center justify-center"
-                >
-                  <span
-                    className="font-display text-3xl sm:text-4xl font-extrabold"
-                    style={{ color: item.bg }}
-                  >
-                    {item.ch}
-                  </span>
-                </div>
-              ))}
-            </div>
-            <div className="mt-1 tracking-[0.28em] font-display text-xl sm:text-2xl font-extrabold text-amber-300 drop-shadow-[0_2px_6px_rgba(0,0,0,0.6)]">
-              KING ROYALE
-            </div>
-          </div>
-
-          {/* Mini 3D-style Board & 4 Pawns Illustration */}
-          <div className="relative mt-4 flex items-end justify-center gap-3 px-6 py-4 rounded-3xl bg-blue-950/45 border border-blue-300/20 shadow-2xl">
-            {(['#2563eb', '#ef233c', '#16a34a', '#eab308'] as const).map((hex, i) => (
-              <svg
-                key={hex}
-                viewBox="0 0 40 52"
-                className={`w-10 h-12 sm:w-12 sm:h-14 drop-shadow-[0_8px_10px_rgba(0,0,0,0.55)] ${
-                  i === 1 || i === 2 ? '-translate-y-2' : ''
-                }`}
-              >
-                <ellipse cx="20" cy="46" rx="13" ry="4.5" fill={hex} stroke="#0f172a" strokeWidth="2" />
-                <path d="M12 43 L16 20 L24 20 L28 43 Z" fill={hex} stroke="#0f172a" strokeWidth="2" />
-                <circle cx="20" cy="14" r="9" fill={hex} stroke="#0f172a" strokeWidth="2" />
-                <circle cx="17" cy="11" r="2.5" fill="rgba(255,255,255,0.55)" />
-              </svg>
-            ))}
-            <div className="absolute -top-3 right-5 px-2.5 py-0.5 rounded-full bg-amber-400 text-slate-950 text-[10px] font-extrabold shadow">
-              🎙️ Voice + 15s Timer
+        <div className="flex flex-col items-center text-center max-w-xs sm:max-w-sm">
+          <div className="relative rounded-3xl p-1.5 ludo-gold-frame bg-blue-950/60 shadow-2xl">
+            <img
+              src="./logo.jpg"
+              alt="Ludo King Royale"
+              className="w-56 h-56 sm:w-72 sm:h-72 object-cover rounded-2xl block"
+            />
+            <div className="absolute -bottom-3 left-1/2 -translate-x-1/2 whitespace-nowrap px-3 py-1 rounded-full bg-amber-400 text-slate-950 text-[11px] font-extrabold shadow-lg border border-yellow-100">
+              🎙️ Voice + Video + 15s Timer
             </div>
           </div>
         </div>

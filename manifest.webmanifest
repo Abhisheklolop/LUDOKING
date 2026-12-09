@@ -1,0 +1,16 @@
+{
+  "name": "Ludo King Royale",
+  "short_name": "Ludo Royale",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#04194a",
+  "theme_color": "#08245e",
+  "icons": [
+    {
+      "src": "./logo.jpg",
+      "sizes": "1024x1024",
+      "type": "image/jpeg",
+      "purpose": "any"
+    }
+  ]
+}
