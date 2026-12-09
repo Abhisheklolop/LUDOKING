@@ -354,10 +354,10 @@ export const GameArena: React.FC<GameArenaProps> = ({
 
       {/* Main Arena Column (fitted to 100dvh so complete match is visible on phone screens) */}
       <main className="relative w-full max-w-[490px] flex-1 min-h-0 flex flex-col items-center justify-center gap-1.5 sm:gap-2.5 my-0.5 sm:my-1">
-        {/* Toast Banner (Captures, Home, Timeouts, Triple 6) */}
-        {(bannerToast || cameraError) && (
+        {/* Toast Banner (Captures, Home, Timeouts, Triple 6, Mic/Cam warnings) */}
+        {(bannerToast || cameraError || micError) && (
           <div className="absolute top-12 z-40 px-4 py-1.5 rounded-full bg-slate-950/90 border-2 border-amber-300 text-amber-300 font-extrabold text-xs sm:text-sm shadow-2xl animate-bounce pointer-events-none">
-            {bannerToast || cameraError}
+            {bannerToast || cameraError || micError}
           </div>
         )}
 

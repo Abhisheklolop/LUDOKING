@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { PlayerInfo } from '../types/game';
 
 interface SocketLike {
+  id?: string;
   on: (event: string, fn: (...args: any[]) => void) => unknown;
   off: (event: string, fn: (...args: any[]) => void) => unknown;
   emit: (event: string, payload?: any, ack?: (res: any) => void) => unknown;
@@ -23,6 +24,11 @@ const ICE_SERVERS: RTCConfiguration = {
   ],
 };
 
+function serializeSdp(desc: RTCSessionDescription | null): RTCSessionDescriptionInit | null {
+  if (!desc) return null;
+  return { type: desc.type, sdp: desc.sdp };
+}
+
 export function useVoiceChat({
   socket,
   roomCode,
@@ -43,9 +49,22 @@ export function useVoiceChat({
   const localStreamRef = useRef<MediaStream | null>(null);
   const localVideoStreamRef = useRef<MediaStream | null>(null);
   const peersRef = useRef<Map<string, RTCPeerConnection>>(new Map());
+  const audioSendersRef = useRef<Map<string, RTCRtpSender>>(new Map());
+  const videoSendersRef = useRef<Map<string, RTCRtpSender>>(new Map());
+  const makingOfferRef = useRef<Map<string, boolean>>(new Map());
+  const pendingIceRef = useRef<Map<string, RTCIceCandidateInit[]>>(new Map());
   const audioElsRef = useRef<Map<string, HTMLAudioElement>>(new Map());
   const analyserIntervalRef = useRef<number | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
+  const isSpeakerMutedRef = useRef(isSpeakerMuted);
+  isSpeakerMutedRef.current = isSpeakerMuted;
+
+  const unlockRemoteAudio = useCallback(() => {
+    audioElsRef.current.forEach((el) => {
+      el.muted = isSpeakerMutedRef.current;
+      el.play().catch(() => {});
+    });
+  }, []);
 
   const cleanupPeer = useCallback((remoteSocketId: string) => {
     const pc = peersRef.current.get(remoteSocketId);
@@ -53,6 +72,11 @@ export function useVoiceChat({
       pc.close();
       peersRef.current.delete(remoteSocketId);
     }
+    audioSendersRef.current.delete(remoteSocketId);
+    videoSendersRef.current.delete(remoteSocketId);
+    makingOfferRef.current.delete(remoteSocketId);
+    pendingIceRef.current.delete(remoteSocketId);
+
     const audioEl = audioElsRef.current.get(remoteSocketId);
     if (audioEl) {
       audioEl.srcObject = null;
@@ -67,41 +91,87 @@ export function useVoiceChat({
     });
   }, []);
 
-  const attachLocalTracks = useCallback((pc: RTCPeerConnection) => {
-    const senders = pc.getSenders();
-    if (localStreamRef.current) {
-      localStreamRef.current.getTracks().forEach((track) => {
-        if (!senders.some((s) => s.track === track)) {
-          pc.addTrack(track, localStreamRef.current!);
+  const attachLocalTracks = useCallback((remoteSocketId: string, pc: RTCPeerConnection) => {
+    let addedNewTrack = false;
+    const audioTrack = localStreamRef.current?.getAudioTracks()[0] || null;
+    if (audioTrack && localStreamRef.current) {
+      const existingAudioSender = audioSendersRef.current.get(remoteSocketId);
+      if (existingAudioSender) {
+        if (existingAudioSender.track !== audioTrack) {
+          existingAudioSender.replaceTrack(audioTrack).catch(() => {});
         }
-      });
+      } else {
+        const sender = pc.addTrack(audioTrack, localStreamRef.current);
+        audioSendersRef.current.set(remoteSocketId, sender);
+        addedNewTrack = true;
+      }
     }
-    if (localVideoStreamRef.current) {
-      localVideoStreamRef.current.getTracks().forEach((track) => {
-        if (!senders.some((s) => s.track === track)) {
-          pc.addTrack(track, localVideoStreamRef.current!);
+
+    const videoTrack = localVideoStreamRef.current?.getVideoTracks()[0] || null;
+    if (videoTrack && localVideoStreamRef.current) {
+      const existingVideoSender = videoSendersRef.current.get(remoteSocketId);
+      if (existingVideoSender) {
+        if (existingVideoSender.track !== videoTrack) {
+          existingVideoSender.replaceTrack(videoTrack).catch(() => {});
         }
-      });
+      } else {
+        const sender = pc.addTrack(videoTrack, localVideoStreamRef.current);
+        videoSendersRef.current.set(remoteSocketId, sender);
+        addedNewTrack = true;
+      }
     }
+    return addedNewTrack;
   }, []);
+
+  const sendOfferToPeer = useCallback(
+    async (remoteSocketId: string, pc: RTCPeerConnection) => {
+      if (!socket || !roomCode) return;
+      try {
+        makingOfferRef.current.set(remoteSocketId, true);
+        const offer = await pc.createOffer();
+        await pc.setLocalDescription(offer);
+        const sdp = serializeSdp(pc.localDescription);
+        if (sdp) {
+          socket.emit('webrtc_offer', {
+            targetSocketId: remoteSocketId,
+            sdp,
+            code: roomCode,
+          });
+        }
+      } catch {
+        // ignore transient offer error
+      } finally {
+        makingOfferRef.current.set(remoteSocketId, false);
+      }
+    },
+    [roomCode, socket]
+  );
 
   const createPeerConnection = useCallback(
     (remoteSocketId: string) => {
-      if (peersRef.current.has(remoteSocketId)) {
-        const existing = peersRef.current.get(remoteSocketId)!;
-        attachLocalTracks(existing);
+      const existing = peersRef.current.get(remoteSocketId);
+      if (existing) {
+        attachLocalTracks(remoteSocketId, existing);
         return existing;
       }
 
       const pc = new RTCPeerConnection(ICE_SERVERS);
       peersRef.current.set(remoteSocketId, pc);
-      attachLocalTracks(pc);
+      attachLocalTracks(remoteSocketId, pc);
 
       pc.onicecandidate = (e) => {
         if (e.candidate && socket && roomCode) {
+          const candidateJson =
+            typeof e.candidate.toJSON === 'function'
+              ? e.candidate.toJSON()
+              : {
+                  candidate: e.candidate.candidate,
+                  sdpMid: e.candidate.sdpMid,
+                  sdpMLineIndex: e.candidate.sdpMLineIndex,
+                };
           socket.emit('webrtc_ice', {
             targetSocketId: remoteSocketId,
-            candidate: e.candidate,
+            candidate: candidateJson,
             code: roomCode,
           });
         }
@@ -109,7 +179,6 @@ export function useVoiceChat({
 
       pc.ontrack = (e) => {
         const track = e.track;
-        const stream = e.streams?.[0] || new MediaStream([track]);
         if (track.kind === 'audio') {
           let audioEl = audioElsRef.current.get(remoteSocketId);
           if (!audioEl) {
@@ -119,14 +188,26 @@ export function useVoiceChat({
             document.body.appendChild(audioEl);
             audioElsRef.current.set(remoteSocketId, audioEl);
           }
-          audioEl.srcObject = stream;
-          audioEl.muted = isSpeakerMuted;
+          audioEl.srcObject = new MediaStream([track]);
+          audioEl.muted = isSpeakerMutedRef.current;
+          audioEl.volume = 1;
           audioEl.play().catch(() => {});
+          track.onunmute = () => {
+            if (audioEl) {
+              audioEl.srcObject = new MediaStream([track]);
+              audioEl.muted = isSpeakerMutedRef.current;
+              audioEl.play().catch(() => {});
+            }
+          };
         } else if (track.kind === 'video') {
-          setRemoteVideoStreams((prev) => ({
-            ...prev,
-            [remoteSocketId]: new MediaStream([track]),
-          }));
+          const updateRemoteStream = () => {
+            setRemoteVideoStreams((prev) => ({
+              ...prev,
+              [remoteSocketId]: new MediaStream([track]),
+            }));
+          };
+          updateRemoteStream();
+          track.onunmute = updateRemoteStream;
           track.onended = () => {
             setRemoteVideoStreams((prev) => {
               const next = { ...prev };
@@ -145,7 +226,7 @@ export function useVoiceChat({
 
       return pc;
     },
-    [attachLocalTracks, cleanupPeer, isSpeakerMuted, roomCode, socket]
+    [attachLocalTracks, cleanupPeer, roomCode, socket]
   );
 
   const renegotiateAllPeers = useCallback(async () => {
@@ -155,64 +236,110 @@ export function useVoiceChat({
     );
     for (const peer of remotePeers) {
       const remoteSocketId = peer.socketId!;
-      try {
-        const pc = createPeerConnection(remoteSocketId);
-        const offer = await pc.createOffer();
-        await pc.setLocalDescription(offer);
-        socket.emit('webrtc_offer', {
-          targetSocketId: remoteSocketId,
-          sdp: pc.localDescription,
-          code: roomCode,
-        });
-      } catch {
-        // ignore transient offer error
+      const hadPeer = peersRef.current.has(remoteSocketId);
+      const pc = createPeerConnection(remoteSocketId);
+      const addedNewTrack = attachLocalTracks(remoteSocketId, pc);
+      if (!hadPeer || addedNewTrack) {
+        await sendOfferToPeer(remoteSocketId, pc);
       }
     }
-  }, [createPeerConnection, enabledMode, myPlayerId, players, roomCode, socket]);
+  }, [attachLocalTracks, createPeerConnection, enabledMode, myPlayerId, players, roomCode, sendOfferToPeer, socket]);
 
   // Sync speaker mute across remote audio elements
   useEffect(() => {
     audioElsRef.current.forEach((el) => {
       el.muted = isSpeakerMuted;
+      if (!isSpeakerMuted) {
+        el.play().catch(() => {});
+      }
     });
   }, [isSpeakerMuted]);
 
-  // WebRTC socket signaling listeners
+  // WebRTC socket signaling listeners with Polite Peer glare handling + ICE queue
   useEffect(() => {
     if (!socket || !enabledMode) return;
 
-    const handleOffer = async ({ fromSocketId, sdp }: { fromSocketId: string; sdp: RTCSessionDescriptionInit }) => {
+    const flushIceQueue = async (remoteSocketId: string, pc: RTCPeerConnection) => {
+      const queued = pendingIceRef.current.get(remoteSocketId);
+      if (!queued || queued.length === 0) return;
+      pendingIceRef.current.delete(remoteSocketId);
+      for (const c of queued) {
+        try {
+          await pc.addIceCandidate(new RTCIceCandidate(c));
+        } catch {
+          // ignore stale candidate
+        }
+      }
+    };
+
+    const handleOffer = async ({
+      fromSocketId,
+      sdp,
+    }: {
+      fromSocketId: string;
+      sdp: RTCSessionDescriptionInit;
+    }) => {
+      if (!fromSocketId || !sdp || !sdp.type) return;
       try {
         const pc = createPeerConnection(fromSocketId);
+        const isPolite = (socket.id || '') < fromSocketId;
+        const offerCollision = makingOfferRef.current.get(fromSocketId) || pc.signalingState !== 'stable';
+        if (offerCollision) {
+          if (!isPolite) return;
+          await pc.setLocalDescription({ type: 'rollback' });
+        }
         await pc.setRemoteDescription(new RTCSessionDescription(sdp));
+        await flushIceQueue(fromSocketId, pc);
         const answer = await pc.createAnswer();
         await pc.setLocalDescription(answer);
-        socket.emit('webrtc_answer', {
-          targetSocketId: fromSocketId,
-          sdp: pc.localDescription,
-          code: roomCode,
-        });
+        const answerSdp = serializeSdp(pc.localDescription);
+        if (answerSdp) {
+          socket.emit('webrtc_answer', {
+            targetSocketId: fromSocketId,
+            sdp: answerSdp,
+            code: roomCode,
+          });
+        }
       } catch {
         // ignore transient signaling error
       }
     };
 
-    const handleAnswer = async ({ fromSocketId, sdp }: { fromSocketId: string; sdp: RTCSessionDescriptionInit }) => {
+    const handleAnswer = async ({
+      fromSocketId,
+      sdp,
+    }: {
+      fromSocketId: string;
+      sdp: RTCSessionDescriptionInit;
+    }) => {
+      if (!fromSocketId || !sdp || !sdp.type) return;
       try {
         const pc = peersRef.current.get(fromSocketId);
-        if (pc) {
+        if (pc && pc.signalingState === 'have-local-offer') {
           await pc.setRemoteDescription(new RTCSessionDescription(sdp));
+          await flushIceQueue(fromSocketId, pc);
         }
       } catch {
         // ignore
       }
     };
 
-    const handleIce = async ({ fromSocketId, candidate }: { fromSocketId: string; candidate: RTCIceCandidateInit }) => {
+    const handleIce = async ({
+      fromSocketId,
+      candidate,
+    }: {
+      fromSocketId: string;
+      candidate: RTCIceCandidateInit;
+    }) => {
+      if (!fromSocketId || !candidate || !candidate.candidate) return;
       try {
         const pc = peersRef.current.get(fromSocketId);
-        if (pc && candidate) {
+        if (pc && pc.remoteDescription) {
           await pc.addIceCandidate(new RTCIceCandidate(candidate));
+        } else {
+          const list = pendingIceRef.current.get(fromSocketId) || [];
+          list.push(candidate);
+          pendingIceRef.current.set(fromSocketId, list);
         }
       } catch {
         // ignore
@@ -243,6 +370,9 @@ export function useVoiceChat({
       localStreamRef.current.getTracks().forEach((t) => t.stop());
       localStreamRef.current = null;
     }
+    audioSendersRef.current.forEach((sender) => {
+      sender.replaceTrack(null).catch(() => {});
+    });
     setIsMicOn(false);
     setIsSpeaking(false);
     if (socket && roomCode) {
@@ -252,6 +382,7 @@ export function useVoiceChat({
 
   const startMic = useCallback(async () => {
     setMicError(null);
+    unlockRemoteAudio();
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
       setMicError('Microphone requires HTTPS or localhost in your browser.');
       return;
@@ -271,9 +402,14 @@ export function useVoiceChat({
         socket.emit('mic_state', { code: roomCode, isMicOn: true, isSpeaking: false });
       }
 
-      const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       if (AudioCtx) {
         const ctx = new AudioCtx();
+        if (ctx.state === 'suspended') {
+          ctx.resume().catch(() => {});
+        }
         audioCtxRef.current = ctx;
         const source = ctx.createMediaStreamSource(stream);
         const analyser = ctx.createAnalyser();
@@ -287,7 +423,7 @@ export function useVoiceChat({
           let sum = 0;
           for (let i = 0; i < data.length; i += 1) sum += data[i];
           const avg = sum / data.length;
-          const nowSpeaking = avg > 18;
+          const nowSpeaking = avg > 14;
           if (nowSpeaking !== prevSpeaking) {
             prevSpeaking = nowSpeaking;
             setIsSpeaking(nowSpeaking);
@@ -303,29 +439,30 @@ export function useVoiceChat({
       setMicError('Mic permission denied. Allow microphone access in browser settings.');
       setIsMicOn(false);
     }
-  }, [renegotiateAllPeers, roomCode, socket]);
+  }, [renegotiateAllPeers, roomCode, socket, unlockRemoteAudio]);
 
   const stopCamera = useCallback(() => {
-    if (localVideoStreamRef.current) {
-      localVideoStreamRef.current.getTracks().forEach((t) => t.stop());
-      localVideoStreamRef.current = null;
-    }
-    peersRef.current.forEach((pc) => {
-      pc.getSenders().forEach((sender) => {
-        if (sender.track && sender.track.kind === 'video') {
-          sender.replaceTrack(null).catch(() => {});
-        }
+    try {
+      if (localVideoStreamRef.current) {
+        localVideoStreamRef.current.getTracks().forEach((t) => t.stop());
+        localVideoStreamRef.current = null;
+      }
+      videoSendersRef.current.forEach((sender) => {
+        sender.replaceTrack(null).catch(() => {});
       });
-    });
-    setLocalVideoStream(null);
-    setIsCameraOn(false);
-    if (socket && roomCode && videoRoomEnabled) {
-      socket.emit('camera_state', { code: roomCode, isCameraOn: false });
+      setLocalVideoStream(null);
+      setIsCameraOn(false);
+      if (socket && roomCode && videoRoomEnabled) {
+        socket.emit('camera_state', { code: roomCode, isCameraOn: false });
+      }
+    } catch {
+      setIsCameraOn(false);
     }
   }, [roomCode, socket, videoRoomEnabled]);
 
   const startCamera = useCallback(async () => {
     setCameraError(null);
+    unlockRemoteAudio();
     if (!videoRoomEnabled) return;
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
       setCameraError('Camera requires HTTPS or localhost in your browser.');
@@ -340,33 +477,23 @@ export function useVoiceChat({
           facingMode: 'user',
         },
       });
+      if (localVideoStreamRef.current) {
+        localVideoStreamRef.current.getTracks().forEach((t) => t.stop());
+      }
       localVideoStreamRef.current = stream;
       setLocalVideoStream(stream);
       setIsCameraOn(true);
 
-      // Replace existing video sender track if already negotiated, otherwise renegotiate
-      const newTrack = stream.getVideoTracks()[0];
-      let needsNegotiation = peersRef.current.size === 0;
-      peersRef.current.forEach((pc) => {
-        const videoSender = pc.getSenders().find((s) => s.track?.kind === 'video' || (!s.track && pc.getTransceivers().some((t) => t.sender === s && t.receiver.track?.kind === 'video')));
-        if (videoSender && newTrack) {
-          videoSender.replaceTrack(newTrack).catch(() => {});
-        } else {
-          needsNegotiation = true;
-        }
-      });
-
       if (socket && roomCode) {
         socket.emit('camera_state', { code: roomCode, isCameraOn: true });
       }
-      if (needsNegotiation || peersRef.current.size > 0) {
-        await renegotiateAllPeers();
-      }
+
+      await renegotiateAllPeers();
     } catch {
       setCameraError('Camera permission denied or no camera detected.');
       setIsCameraOn(false);
     }
-  }, [renegotiateAllPeers, roomCode, socket, videoRoomEnabled]);
+  }, [renegotiateAllPeers, roomCode, socket, unlockRemoteAudio, videoRoomEnabled]);
 
   const toggleMic = useCallback(() => {
     if (isMicOn) stopMic();
@@ -384,35 +511,57 @@ export function useVoiceChat({
     Array.from(peersRef.current.keys()).forEach((id) => cleanupPeer(id));
   }, [cleanupPeer, stopCamera, stopMic]);
 
-  // Connect newly joined remote peers whenever mic or camera is live
+  const stopAllMediaRef = useRef(stopAllMedia);
+  stopAllMediaRef.current = stopAllMedia;
+
+  // Clean up stale peers whose socketId left/changed, and connect newly joined peers while mic or camera is live
   useEffect(() => {
-    if ((!isMicOn && !isCameraOn) || !socket || !roomCode || !enabledMode) return;
-    const remotePeers = players.filter(
-      (p) => !p.isBot && p.connected && p.playerId !== myPlayerId && p.socketId
+    const activeSocketIds = new Set(
+      players
+        .filter((p) => !p.isBot && p.connected && p.playerId !== myPlayerId && p.socketId)
+        .map((p) => p.socketId!)
     );
-    remotePeers.forEach(async (peer) => {
-      const remoteSocketId = peer.socketId!;
-      if (peersRef.current.has(remoteSocketId)) return;
-      try {
-        const pc = createPeerConnection(remoteSocketId);
-        const offer = await pc.createOffer();
-        await pc.setLocalDescription(offer);
-        socket.emit('webrtc_offer', {
-          targetSocketId: remoteSocketId,
-          sdp: pc.localDescription,
-          code: roomCode,
-        });
-      } catch {
-        // ignore transient offer failure
+
+    Array.from(peersRef.current.keys()).forEach((existingId) => {
+      if (!activeSocketIds.has(existingId)) {
+        cleanupPeer(existingId);
       }
     });
-  }, [createPeerConnection, enabledMode, isCameraOn, isMicOn, myPlayerId, players, roomCode, socket]);
+
+    if ((!isMicOn && !isCameraOn) || !socket || !roomCode || !enabledMode) return;
+    activeSocketIds.forEach(async (remoteSocketId) => {
+      if (!peersRef.current.has(remoteSocketId)) {
+        const pc = createPeerConnection(remoteSocketId);
+        await sendOfferToPeer(remoteSocketId, pc);
+      }
+    });
+  }, [
+    cleanupPeer,
+    createPeerConnection,
+    enabledMode,
+    isCameraOn,
+    isMicOn,
+    myPlayerId,
+    players,
+    roomCode,
+    sendOfferToPeer,
+    socket,
+  ]);
+
+  // Stop media ONLY when leaving a room (roomCode becomes null) or on true unmount
+  const prevRoomCodeRef = useRef<string | null>(roomCode);
+  useEffect(() => {
+    if (prevRoomCodeRef.current && !roomCode) {
+      stopAllMediaRef.current();
+    }
+    prevRoomCodeRef.current = roomCode;
+  }, [roomCode]);
 
   useEffect(() => {
     return () => {
-      stopAllMedia();
+      stopAllMediaRef.current();
     };
-  }, [stopAllMedia]);
+  }, []);
 
   return {
     isMicOn,

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Crown,
   Gift,
@@ -15,7 +15,7 @@ import {
   Video,
 } from 'lucide-react';
 import type { PlayerProfile } from '../utils/retentionStore';
-import { getRankFromXp } from '../utils/retentionStore';
+import { formatCountdown, getRankFromXp, getSpinRemainingMs } from '../utils/retentionStore';
 
 interface LobbyScreenProps {
   profile: PlayerProfile;
@@ -58,7 +58,15 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
   const [roomType, setRoomType] = useState<'standard' | 'video'>('standard');
   const [videoPasskey, setVideoPasskey] = useState('');
   const [editingProfile, setEditingProfile] = useState(false);
+  const [nowMs, setNowMs] = useState(() => Date.now());
 
+  useEffect(() => {
+    const id = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  const spinRemainingMs = getSpinRemainingMs(profile.lastSpinAt, nowMs);
+  const spinReady = spinRemainingMs === 0;
   const rank = getRankFromXp(profile.xp);
 
   return (
@@ -107,11 +115,16 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
           <button
             type="button"
             onClick={onOpenDailyModal}
-            className="relative px-3.5 py-2 rounded-2xl bg-gradient-to-b from-emerald-400 to-emerald-600 border-2 border-amber-300 text-slate-950 font-extrabold text-xs sm:text-sm flex items-center gap-1.5 shadow-lg hover:scale-105 transition"
+            className="relative px-3.5 py-1.5 rounded-2xl bg-gradient-to-b from-emerald-400 to-emerald-600 border-2 border-amber-300 text-slate-950 font-extrabold text-xs sm:text-sm flex flex-col items-center leading-tight shadow-lg hover:scale-105 transition"
           >
-            <Gift className="w-4 h-4" />
-            <span>Daily Spin</span>
-            {(canClaimDaily || canSpinToday) && (
+            <span className="flex items-center gap-1.5">
+              <Gift className="w-4 h-4" />
+              <span>Daily Spin</span>
+            </span>
+            <span className="text-[10px] font-black tracking-wide text-slate-900/90">
+              {spinReady ? 'READY NOW!' : `⏱ ${formatCountdown(spinRemainingMs)}`}
+            </span>
+            {(canClaimDaily || spinReady) && (
               <span className="absolute -top-1.5 -right-1.5 w-3.5 h-3.5 rounded-full bg-red-500 border-2 border-white animate-ping" />
             )}
           </button>

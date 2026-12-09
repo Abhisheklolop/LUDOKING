@@ -15,6 +15,7 @@ export interface PlayerProfile {
   dailyClaimDay: number;
   lastDailyClaimDate: string | null;
   lastSpinDate: string | null;
+  lastSpinAt: number | null;
   boardTheme: 'classic' | 'emerald' | 'midnight' | 'gold';
   unlockedThemes: string[];
   soundEnabled: boolean;
@@ -60,6 +61,20 @@ export const BOARD_THEMES = [
 ];
 
 export const DAILY_REWARDS = [250, 400, 600, 850, 1200, 1600, 3000];
+export const SPIN_COOLDOWN_MS = 12 * 60 * 60 * 1000; // 12 hours
+
+export function getSpinRemainingMs(lastSpinAt: number | null, now = Date.now()): number {
+  if (!lastSpinAt || !Number.isFinite(lastSpinAt)) return 0;
+  return Math.max(0, lastSpinAt + SPIN_COOLDOWN_MS - now);
+}
+
+export function formatCountdown(ms: number): string {
+  const totalSec = Math.max(0, Math.ceil(ms / 1000));
+  const hrs = Math.floor(totalSec / 3600);
+  const mins = Math.floor((totalSec % 3600) / 60);
+  const secs = totalSec % 60;
+  return `${String(hrs).padStart(2, '0')}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+}
 
 export function getRankFromXp(xp: number): { level: number; title: string; nextLevelXp: number } {
   const level = Math.floor(xp / 250) + 1;
@@ -95,6 +110,7 @@ export function loadProfile(): PlayerProfile {
         dailyClaimDay: parsed.dailyClaimDay || 0,
         lastDailyClaimDate: parsed.lastDailyClaimDate || null,
         lastSpinDate: parsed.lastSpinDate || null,
+        lastSpinAt: typeof parsed.lastSpinAt === 'number' && Number.isFinite(parsed.lastSpinAt) ? parsed.lastSpinAt : null,
         boardTheme: parsed.boardTheme || 'classic',
         unlockedThemes: Array.isArray(parsed.unlockedThemes) ? parsed.unlockedThemes : ['classic'],
         soundEnabled: parsed.soundEnabled !== false,
@@ -123,6 +139,7 @@ export function loadProfile(): PlayerProfile {
     dailyClaimDay: 0,
     lastDailyClaimDate: null,
     lastSpinDate: null,
+    lastSpinAt: null,
     boardTheme: 'classic',
     unlockedThemes: ['classic'],
     soundEnabled: true,

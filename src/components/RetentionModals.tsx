@@ -1,14 +1,17 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Award, Check, Crown, Flame, Lock, RotateCcw, Sparkles, Video, Volume2, VolumeX, X } from 'lucide-react';
 import { COLOR_META } from '../../shared/ludoCore.js';
 import type { PlayerColor, PlayerInfo } from '../types/game';
 import {
   BOARD_THEMES,
   DAILY_REWARDS,
+  formatCountdown,
   getRankFromXp,
+  getSpinRemainingMs,
   getTodayKey,
   type PlayerProfile,
 } from '../utils/retentionStore';
+import { soundEngine } from '../utils/soundEngine';
 
 /* ---------- DAILY REWARD & LUCKY SPIN MODAL ---------- */
 export const DailyRewardModal: React.FC<{
@@ -19,31 +22,51 @@ export const DailyRewardModal: React.FC<{
 }> = ({ profile, onClaimDaily, onSpinReward, onClose }) => {
   const today = getTodayKey();
   const canClaim = profile.lastDailyClaimDate !== today;
-  const canSpin = profile.lastSpinDate !== today;
 
+  const [nowMs, setNowMs] = useState(() => Date.now());
   const [spinning, setSpinning] = useState(false);
   const [spinAngle, setSpinAngle] = useState(0);
   const [spinResult, setSpinResult] = useState<number | null>(null);
+  const spinTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    const id = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => {
+      window.clearInterval(id);
+      if (spinTimerRef.current) window.clearTimeout(spinTimerRef.current);
+    };
+  }, []);
+
+  const spinRemainingMs = getSpinRemainingMs(profile.lastSpinAt, nowMs);
+  const canSpin = spinRemainingMs === 0;
 
   const prizes = [200, 500, 350, 1000, 250, 750];
 
   const handleSpin = () => {
     if (!canSpin || spinning) return;
     setSpinning(true);
+    setSpinResult(null);
+    soundEngine.playDiceRoll();
+
     const prizeIdx = Math.floor(Math.random() * prizes.length);
-    const extraTurns = 360 * 5 + prizeIdx * 60 + 30;
-    setSpinAngle((prev) => prev + extraTurns);
-    setTimeout(() => {
+    const sliceCenterDeg = prizeIdx * 60 + 30;
+    const targetMod = (360 - sliceCenterDeg) % 360;
+    const currentMod = ((spinAngle % 360) + 360) % 360;
+    const delta = ((targetMod - currentMod + 360) % 360) + 360 * 5;
+    setSpinAngle((prev) => prev + delta);
+
+    const reward = prizes[prizeIdx];
+    spinTimerRef.current = window.setTimeout(() => {
       setSpinning(false);
-      const reward = prizes[prizeIdx];
       setSpinResult(reward);
+      soundEngine.playHomeReached();
       onSpinReward(reward);
     }, 2400);
   };
 
   return (
     <div className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-sm flex items-center justify-center p-4">
-      <div className="w-full max-w-md rounded-3xl ludo-pod-frame p-6 relative">
+      <div className="w-full max-w-md rounded-3xl ludo-pod-frame p-6 relative max-h-[92dvh] overflow-y-auto">
         <button
           type="button"
           onClick={onClose}
@@ -52,9 +75,12 @@ export const DailyRewardModal: React.FC<{
           <X className="w-4 h-4" />
         </button>
 
-        <h3 className="font-display text-2xl font-extrabold text-amber-300 flex items-center gap-2 mb-4">
-          <Sparkles className="w-6 h-6" /> Daily Rewards & Spin
-        </h3>
+        <div className="flex items-center justify-between pr-8 mb-4">
+          <h3 className="font-display text-2xl font-extrabold text-amber-300 flex items-center gap-2">
+            <Sparkles className="w-6 h-6" /> Daily Rewards & Spin
+          </h3>
+          <span className="text-sm font-extrabold text-amber-300">🪙 {profile.coins.toLocaleString()}</span>
+        </div>
 
         {/* 7-Day Streak Grid */}
         <div className="grid grid-cols-4 gap-2 mb-4">
@@ -83,7 +109,11 @@ export const DailyRewardModal: React.FC<{
         <button
           type="button"
           disabled={!canClaim}
-          onClick={() => onClaimDaily(DAILY_REWARDS[profile.dailyClaimDay % DAILY_REWARDS.length])}
+          onClick={() => {
+            const amt = DAILY_REWARDS[profile.dailyClaimDay % DAILY_REWARDS.length];
+            soundEngine.playHomeReached();
+            onClaimDaily(amt);
+          }}
           className="w-full py-2.5 rounded-2xl bg-gradient-to-b from-emerald-400 to-emerald-600 disabled:opacity-45 text-slate-950 font-extrabold text-sm mb-5 shadow"
         >
           {canClaim
@@ -91,42 +121,59 @@ export const DailyRewardModal: React.FC<{
             : 'Daily Bonus Claimed Today ✓'}
         </button>
 
-        {/* Lucky Wheel */}
+        {/* Lucky Wheel (12-Hour Cooldown) */}
         <div className="rounded-2xl bg-blue-950/80 border border-blue-400/30 p-4 flex items-center justify-between gap-4">
-          <div className="relative w-24 h-24 shrink-0 flex items-center justify-center">
-            <div className="absolute -top-2 z-10 text-amber-300 text-base">▼</div>
+          <div className="relative w-28 h-28 shrink-0 flex items-center justify-center">
+            <div className="absolute -top-2.5 z-20 text-amber-300 text-lg drop-shadow">▼</div>
             <div
-              className="w-24 h-24 rounded-full border-4 border-amber-300 shadow-lg transition-transform duration-[2400ms] ease-out flex items-center justify-center font-extrabold text-xs text-slate-950"
+              className="relative w-28 h-28 rounded-full border-4 border-amber-300 shadow-lg transition-transform duration-[2400ms] ease-out flex items-center justify-center overflow-hidden"
               style={{
                 transform: `rotate(${spinAngle}deg)`,
                 background:
                   'conic-gradient(#fde047 0deg 60deg, #fb7185 60deg 120deg, #34d399 120deg 180deg, #60a5fa 180deg 240deg, #f97316 240deg 300deg, #c084fc 300deg 360deg)',
               }}
             >
-              <div className="w-8 h-8 rounded-full bg-white border-2 border-amber-500 flex items-center justify-center text-sm shadow">
+              {prizes.map((val, i) => (
+                <span
+                  key={val}
+                  className="absolute text-[9px] font-black text-slate-950 pointer-events-none"
+                  style={{
+                    transform: `rotate(${i * 60 + 30}deg) translateY(-38px)`,
+                  }}
+                >
+                  {val}
+                </span>
+              ))}
+              <div className="w-8 h-8 rounded-full bg-white border-2 border-amber-500 flex items-center justify-center text-sm shadow z-10">
                 🎲
               </div>
             </div>
           </div>
 
-          <div className="flex-1">
-            <div className="font-extrabold text-sm text-white">Daily Lucky Wheel</div>
+          <div className="flex-1 min-w-0">
+            <div className="font-extrabold text-sm text-white">12-Hour Lucky Wheel</div>
             <p className="text-[11px] text-blue-200/80 mt-0.5 mb-2.5">
-              Win up to 1,000 coins every day!
+              Spin every 12 hours to win up to 1,000 coins!
             </p>
-            {spinResult ? (
-              <div className="text-xs font-extrabold text-emerald-300">
-                Won +{spinResult} Coins! 🎉
+            {spinResult && (
+              <div className="text-xs font-extrabold text-emerald-300 mb-1.5">
+                Won +{spinResult} Coins! 🪙 Added!
               </div>
-            ) : (
+            )}
+            {canSpin ? (
               <button
                 type="button"
-                disabled={!canSpin || spinning}
+                disabled={spinning}
                 onClick={handleSpin}
-                className="px-4 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 disabled:opacity-45 text-slate-950 font-extrabold text-xs"
+                className="px-4 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 disabled:opacity-45 text-slate-950 font-extrabold text-xs shadow"
               >
-                {spinning ? 'Spinning...' : canSpin ? 'Spin Free!' : 'Come Back Tomorrow'}
+                {spinning ? 'Spinning...' : 'Spin Free Now!'}
               </button>
+            ) : (
+              <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-blue-900/90 border border-amber-400/40 text-amber-300 font-extrabold text-xs">
+                <span>⏱ Next Spin:</span>
+                <span>{formatCountdown(spinRemainingMs)}</span>
+              </div>
             )}
           </div>
         </div>

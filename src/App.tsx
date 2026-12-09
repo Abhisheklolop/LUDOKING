@@ -20,6 +20,7 @@ import type {
   StepAnimationState,
 } from './types/game';
 import {
+  getSpinRemainingMs,
   getTodayKey,
   loadProfile,
   saveProfile,
@@ -103,9 +104,9 @@ export function App() {
     soundEngine.enabled = profile.soundEnabled;
   }, [profile.soundEnabled]);
 
-  const updateProfile = useCallback((patch: Partial<PlayerProfile>) => {
+  const updateProfile = useCallback((patch: Partial<PlayerProfile> | ((prev: PlayerProfile) => PlayerProfile)) => {
     setProfile((prev) => {
-      const next = { ...prev, ...patch };
+      const next = typeof patch === 'function' ? patch(prev) : { ...prev, ...patch };
       saveProfile(next);
       return next;
     });
@@ -350,15 +351,17 @@ export function App() {
 
   // Auto-start camera in Video Call Rooms if enabled in Settings
   const autoCamStartedRoomRef = useRef<string | null>(null);
+  const startCameraRef = useRef(voice.startCamera);
+  startCameraRef.current = voice.startCamera;
   useEffect(() => {
     if (isVideoRoom && room?.code && profile.cameraPreferredOn && autoCamStartedRoomRef.current !== room.code) {
       autoCamStartedRoomRef.current = room.code;
-      voice.startCamera();
+      startCameraRef.current();
     }
     if (!isVideoRoom) {
       autoCamStartedRoomRef.current = null;
     }
-  }, [isVideoRoom, profile.cameraPreferredOn, room?.code, voice]);
+  }, [isVideoRoom, profile.cameraPreferredOn, room?.code]);
 
   // Record XP/Coins/Win streak once when a match finishes
   useEffect(() => {
@@ -778,7 +781,7 @@ export function App() {
 
   const today = getTodayKey();
   const canClaimDaily = profile.lastDailyClaimDate !== today;
-  const canSpinToday = profile.lastSpinDate !== today;
+  const canSpinToday = getSpinRemainingMs(profile.lastSpinAt) === 0;
 
   // Render Waiting Lobby for Online / Play With Friends
   if (room && room.status === 'waiting') {
@@ -927,17 +930,20 @@ export function App() {
         <DailyRewardModal
           profile={profile}
           onClaimDaily={(amt) =>
-            updateProfile({
-              coins: profile.coins + amt,
-              dailyClaimDay: (profile.dailyClaimDay + 1) % 7,
+            updateProfile((prev) => ({
+              ...prev,
+              coins: prev.coins + amt,
+              dailyClaimDay: (prev.dailyClaimDay + 1) % 7,
               lastDailyClaimDate: today,
-            })
+            }))
           }
           onSpinReward={(amt) =>
-            updateProfile({
-              coins: profile.coins + amt,
+            updateProfile((prev) => ({
+              ...prev,
+              coins: prev.coins + amt,
               lastSpinDate: today,
-            })
+              lastSpinAt: Date.now(),
+            }))
           }
           onClose={() => setModal('none')}
         />
