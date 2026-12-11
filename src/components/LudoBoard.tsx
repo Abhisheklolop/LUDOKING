@@ -21,6 +21,7 @@ interface LudoBoardProps {
   stepAnim: StepAnimationState | null;
   captureFlashCell?: { row: number; col: number; key: number } | null;
   themeId: 'classic' | 'emerald' | 'midnight' | 'gold';
+  rotationDeg?: 0 | 90 | 180 | 270;
 }
 
 function getCellType(r: number, c: number) {
@@ -86,6 +87,7 @@ export const LudoBoard: React.FC<LudoBoardProps> = ({
   stepAnim,
   captureFlashCell,
   themeId,
+  rotationDeg = 0,
 }) => {
   const theme = BOARD_THEMES.find((t) => t.id === themeId) || BOARD_THEMES[0];
   const isDarkTheme = themeId === 'midnight';
@@ -166,10 +168,13 @@ export const LudoBoard: React.FC<LudoBoardProps> = ({
       className={`relative w-full aspect-square rounded-2xl p-1 sm:p-2 ludo-gold-frame select-none ${theme.bgClass}`}
       style={{
         borderColor: theme.borderColor,
-        maxWidth: 'min(95vw, 445px, calc(100dvh - 245px))',
+        maxWidth: 'min(90vw, 440px, calc(100dvh - 265px))',
       }}
     >
-      <div className="relative w-full h-full rounded-xl overflow-hidden border-2 border-slate-800/80">
+      <div
+        className="relative w-full h-full rounded-xl overflow-hidden border-2 border-slate-800/80 transition-transform duration-300"
+        style={{ transform: `rotate(${rotationDeg}deg)` }}
+      >
         {/* 15x15 Track & Home Stretch Grid */}
         <div className="grid grid-cols-15 grid-rows-15 w-full h-full" style={{ gridTemplateColumns: 'repeat(15, minmax(0, 1fr))', gridTemplateRows: 'repeat(15, minmax(0, 1fr))' }}>
           {Array.from({ length: 225 }).map((_, idx) => {
@@ -276,7 +281,10 @@ export const LudoBoard: React.FC<LudoBoardProps> = ({
             <polygon points="0,100 0,0 50,50" fill={COLOR_META.red.hex} stroke="#1e293b" strokeWidth="1.5" />
             <circle cx="50" cy="50" r="16" fill="#fef08a" stroke="#b45309" strokeWidth="2.5" />
           </svg>
-          <Crown className="w-4 h-4 sm:w-5 sm:h-5 text-amber-700 absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 pointer-events-none" />
+          <Crown
+            className="w-4 h-4 sm:w-5 sm:h-5 text-amber-700 absolute top-1/2 left-1/2 pointer-events-none"
+            style={{ transform: `translate(-50%, -50%) rotate(${-rotationDeg}deg)` }}
+          />
         </div>
 
         {/* Capture Impact Burst */}
@@ -333,7 +341,7 @@ export const LudoBoard: React.FC<LudoBoardProps> = ({
                   t.isAnimating ? 'scale-125 -translate-y-1.5' : ''
                 }`}
                 style={{
-                  transform: `scale(${t.scale})`,
+                  transform: `scale(${t.scale}) rotate(${-rotationDeg}deg)`,
                   filter: t.isAnimating
                     ? 'drop-shadow(0 8px 6px rgba(0,0,0,0.48))'
                     : 'drop-shadow(0 3px 3px rgba(0,0,0,0.42))',

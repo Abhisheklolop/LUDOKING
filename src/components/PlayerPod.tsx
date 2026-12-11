@@ -1,5 +1,5 @@
 import React, { useEffect, useRef } from 'react';
-import { Gift, MessageCircle, Mic, MicOff, Bot, Video } from 'lucide-react';
+import { Mic, MicOff, Bot, Video } from 'lucide-react';
 import type { GiftEvent, PlayerColor, PlayerInfo } from '../types/game';
 import { Dice3D } from './Dice3D';
 
@@ -14,9 +14,6 @@ interface PlayerPodProps {
   isRolling: boolean;
   canRoll: boolean;
   onRoll: () => void;
-  onOpenGiftMenu: (color: PlayerColor) => void;
-  onOpenQuickChat?: () => void;
-  isLocalHuman: boolean;
   latestBubble?: string | null;
   activeGift?: GiftEvent | null;
   rankBadge?: number | null;
@@ -51,9 +48,6 @@ export const PlayerPod: React.FC<PlayerPodProps> = ({
   isRolling,
   canRoll,
   onRoll,
-  onOpenGiftMenu,
-  onOpenQuickChat,
-  isLocalHuman,
   latestBubble,
   activeGift,
   rankBadge,
@@ -262,32 +256,6 @@ export const PlayerPod: React.FC<PlayerPodProps> = ({
       <div className={`flex items-center justify-between gap-2 ${side === 'right' ? 'flex-row-reverse' : ''}`}>
         {avatarBlock}
         {diceBlock}
-      </div>
-
-      {/* Corner Gift Button (like Image 2 orange/red gift icon) + Quick Chat Trigger */}
-      <div
-        className={`absolute -bottom-2.5 ${
-          side === 'left' ? 'right-2' : 'left-2'
-        } flex items-center gap-1`}
-      >
-        {isLocalHuman && onOpenQuickChat && (
-          <button
-            type="button"
-            onClick={onOpenQuickChat}
-            title="Quick Chat"
-            className="w-6 h-6 rounded-full bg-sky-500 hover:bg-sky-400 border-2 border-amber-300 text-white flex items-center justify-center shadow-md transition-transform hover:scale-110"
-          >
-            <MessageCircle className="w-3 h-3" />
-          </button>
-        )}
-        <button
-          type="button"
-          onClick={() => onOpenGiftMenu(color)}
-          title={`Send popping emoji gift to ${player.name}`}
-          className="w-6 h-6 rounded-full bg-gradient-to-b from-orange-400 to-red-600 hover:from-orange-300 hover:to-red-500 border-2 border-amber-300 text-white flex items-center justify-center shadow-md transition-transform hover:scale-110"
-        >
-          <Gift className="w-3 h-3" />
-        </button>
       </div>
     </div>
   );

@@ -3,6 +3,8 @@ import {
   ArrowLeft,
   Copy,
   Check,
+  Gift,
+  MessageCircle,
   MessageSquare,
   Mic,
   MicOff,
@@ -100,6 +102,7 @@ export const GameArena: React.FC<GameArenaProps> = ({
 }) => {
   const [chatOpen, setChatOpen] = useState(false);
   const [unreadCount, setUnreadCount] = useState(0);
+  const [giftPanelOpen, setGiftPanelOpen] = useState(false);
   const [giftTargetColor, setGiftTargetColor] = useState<PlayerColor | null>(null);
   const [quickChatOpen, setQuickChatOpen] = useState(false);
   const [copiedCode, setCopiedCode] = useState(false);
@@ -194,14 +197,65 @@ export const GameArena: React.FC<GameArenaProps> = ({
     setTimeout(() => setCopiedCode(false), 1600);
   };
 
+  // In online modes (Online / Play With Friends), rotate the board so the local player's seat is ALWAYS at Bottom-Left
+  const isOnlinePerspective =
+    (room.mode === 'online' || room.mode === 'friends') && Boolean(myPlayer);
+
+  const perspective = useMemo<{
+    rotationDeg: 0 | 90 | 180 | 270;
+    topLeft: PlayerColor;
+    topRight: PlayerColor;
+    bottomLeft: PlayerColor;
+    bottomRight: PlayerColor;
+  }>(() => {
+    const myColor = isOnlinePerspective ? myPlayer!.color : 'blue';
+    switch (myColor) {
+      case 'red':
+        return {
+          rotationDeg: 270,
+          topLeft: 'green',
+          topRight: 'yellow',
+          bottomLeft: 'red',
+          bottomRight: 'blue',
+        };
+      case 'green':
+        return {
+          rotationDeg: 180,
+          topLeft: 'yellow',
+          topRight: 'blue',
+          bottomLeft: 'green',
+          bottomRight: 'red',
+        };
+      case 'yellow':
+        return {
+          rotationDeg: 90,
+          topLeft: 'blue',
+          topRight: 'red',
+          bottomLeft: 'yellow',
+          bottomRight: 'green',
+        };
+      case 'blue':
+      default:
+        return {
+          rotationDeg: 0,
+          topLeft: 'red',
+          topRight: 'green',
+          bottomLeft: 'blue',
+          bottomRight: 'yellow',
+        };
+    }
+  }, [isOnlinePerspective, myPlayer]);
+
+  // Default gift target to first opponent when opening side gift panel
+  const effectiveGiftTarget: PlayerColor = useMemo(() => {
+    if (giftTargetColor && room.activeColors.includes(giftTargetColor)) return giftTargetColor;
+    const opp = room.players.find((p) => p.color !== (myPlayer?.color || room.turnColor));
+    return opp?.color || room.activeColors[0];
+  }, [giftTargetColor, myPlayer?.color, room.activeColors, room.players, room.turnColor]);
+
   const renderPod = (color: PlayerColor, side: 'left' | 'right') => {
     const p = playerByColor[color];
     const isTurn = room.status === 'playing' && room.turnColor === color;
-    const isLocalHuman =
-      Boolean(p) &&
-      ((room.mode === 'passplay' && !p!.isBot) ||
-        (room.mode === 'computer' && !p!.isBot) ||
-        p!.playerId === myPlayerId);
     const isSelf = Boolean(p && p.playerId === myPlayerId);
     const cameraActive =
       room.roomType === 'video' && Boolean(p) && (isSelf ? isCameraOn : Boolean(p!.isCameraOn));
@@ -226,9 +280,6 @@ export const GameArena: React.FC<GameArenaProps> = ({
         isRolling={isTurn && isRolling}
         canRoll={isTurn && isMyTurnToAct && room.phase === 'ROLL' && !isRolling}
         onRoll={onRollDice}
-        onOpenGiftMenu={(c) => setGiftTargetColor(c)}
-        onOpenQuickChat={() => setQuickChatOpen((v) => !v)}
-        isLocalHuman={isLocalHuman}
         latestBubble={speechBubbles[color]}
         activeGift={activeGifts[color]}
         rankBadge={rankForColor(color)}
@@ -327,33 +378,16 @@ export const GameArena: React.FC<GameArenaProps> = ({
           <button
             type="button"
             onClick={onOpenSettings}
-            title="Game & Camera Settings"
+            title="Game Settings"
             className="w-9 h-9 rounded-xl ludo-pod-frame flex items-center justify-center text-amber-300 hover:brightness-110"
           >
             <Settings className="w-4 h-4" />
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              setChatOpen(true);
-              setUnreadCount(0);
-            }}
-            className="relative px-3 h-9 rounded-xl ludo-pod-frame flex items-center gap-1.5 text-xs font-extrabold text-amber-300 hover:brightness-110"
-          >
-            <MessageSquare className="w-4 h-4" />
-            <span>Chat</span>
-            {unreadCount > 0 && (
-              <span className="absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-red-500 text-white text-[10px] font-extrabold flex items-center justify-center border border-white">
-                {unreadCount}
-              </span>
-            )}
           </button>
         </div>
       </header>
 
       {/* Main Arena Column (fitted to 100dvh so complete match is visible on phone screens) */}
-      <main className="relative w-full max-w-[490px] flex-1 min-h-0 flex flex-col items-center justify-center gap-1.5 sm:gap-2.5 my-0.5 sm:my-1">
+      <main className="relative w-full max-w-[490px] flex-1 min-h-0 flex flex-col items-center justify-center gap-1.5 sm:gap-2 my-0.5">
         {/* Toast Banner (Captures, Home, Timeouts, Triple 6, Mic/Cam warnings) */}
         {(bannerToast || cameraError || micError) && (
           <div className="absolute top-12 z-40 px-4 py-1.5 rounded-full bg-slate-950/90 border-2 border-amber-300 text-amber-300 font-extrabold text-xs sm:text-sm shadow-2xl animate-bounce pointer-events-none">
@@ -361,10 +395,10 @@ export const GameArena: React.FC<GameArenaProps> = ({
           </div>
         )}
 
-        {/* Top Player Pods: Red (Top-Left) & Green (Top-Right) */}
+        {/* Top Player Pods (rotated automatically in online mode so local player is at bottom) */}
         <div className="w-full flex items-center justify-between gap-2 px-0.5">
-          {renderPod('red', 'left')}
-          {renderPod('green', 'right')}
+          {renderPod(perspective.topLeft, 'left')}
+          {renderPod(perspective.topRight, 'right')}
         </div>
 
         {/* Center 15x15 Ludo Board */}
@@ -378,39 +412,84 @@ export const GameArena: React.FC<GameArenaProps> = ({
           stepAnim={stepAnim}
           captureFlashCell={captureFlashCell}
           themeId={profile.boardTheme}
+          rotationDeg={perspective.rotationDeg}
         />
 
-        {/* Bottom Player Pods: Blue (Bottom-Left) & Yellow (Bottom-Right) */}
+        {/* Bottom Player Pods (local player in online mode sits at Bottom-Left!) */}
         <div className="w-full flex items-center justify-between gap-2 px-0.5">
-          {renderPod('blue', 'left')}
-          {renderPod('yellow', 'right')}
+          {renderPod(perspective.bottomLeft, 'left')}
+          {renderPod(perspective.bottomRight, 'right')}
+        </div>
+      </main>
+
+      {/* Bottom Action Bar: Chat (moved down as requested) + Quick Chat + Turn Status */}
+      <footer className="w-full max-w-[520px] flex items-center justify-between gap-2 z-20 pt-0.5">
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => {
+              setChatOpen(true);
+              setUnreadCount(0);
+            }}
+            className="relative px-3.5 h-9 rounded-xl ludo-pod-frame flex items-center gap-1.5 text-xs font-extrabold text-amber-300 hover:brightness-110"
+          >
+            <MessageSquare className="w-4 h-4" />
+            <span>Chat</span>
+            {unreadCount > 0 && (
+              <span className="absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-red-500 text-white text-[10px] font-extrabold flex items-center justify-center border border-white">
+                {unreadCount}
+              </span>
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setQuickChatOpen((v) => !v)}
+            title="Quick Chat Bubble"
+            className="px-2.5 h-9 rounded-xl ludo-pod-frame flex items-center gap-1 text-xs font-extrabold text-sky-300 hover:brightness-110"
+          >
+            <MessageCircle className="w-4 h-4" />
+            <span className="hidden sm:inline">Quick</span>
+          </button>
         </div>
 
-        {/* Turn Hint Footer */}
-        <div className="text-center text-xs font-bold text-blue-100/90 mt-0.5">
+        <div className="flex-1 text-right text-[11px] sm:text-xs font-bold text-blue-100/90 truncate">
           {room.status === 'playing' && (
             <>
               <span style={{ color: COLOR_META[room.turnColor].lightHex }}>
-                {activePlayer?.name || room.turnColor}&apos;s Turn
+                {activePlayer?.name || room.turnColor}
               </span>
               {' • '}
               {room.phase === 'ROLL'
                 ? isMyTurnToAct
-                  ? 'Tap your glowing dice to roll!'
-                  : 'Rolling dice...'
+                  ? 'Roll dice!'
+                  : 'Rolling...'
                 : room.phase === 'MOVE'
                   ? isMyTurnToAct
-                    ? 'Tap a glowing cork to step!'
-                    : 'Choosing a cork...'
-                  : 'Stepping box-by-box...'}
+                    ? 'Tap glowing cork!'
+                    : 'Moving...'
+                  : 'Stepping...'}
             </>
           )}
         </div>
-      </main>
+      </footer>
 
-      {/* Quick Chat Popup Tray */}
+      {/* Side Gift Section (tucked cleanly on right screen edge away from board & pods) */}
+      <aside className="fixed right-0 top-1/2 -translate-y-1/2 z-30 flex flex-col items-end gap-2">
+        <button
+          type="button"
+          onClick={() => setGiftPanelOpen((v) => !v)}
+          title="Send Gift Reaction"
+          className="pl-2 pr-1.5 py-2.5 rounded-l-2xl bg-gradient-to-b from-orange-400 to-red-600 hover:from-orange-300 hover:to-red-500 border-2 border-r-0 border-amber-300 text-white flex flex-col items-center justify-center gap-0.5 shadow-xl transition-transform hover:scale-105"
+        >
+          <Gift className="w-4 h-4 sm:w-5 sm:h-5" />
+          <span className="text-[8px] font-extrabold uppercase tracking-tight">Gift</span>
+        </button>
+      </aside>
+
+      {/* Quick Chat Popup Tray (anchored near bottom Chat dock) */}
       {quickChatOpen && (
-        <div className="fixed bottom-24 left-1/2 -translate-x-1/2 z-40 w-[92%] max-w-sm rounded-2xl ludo-pod-frame p-3">
+        <div className="fixed bottom-14 left-3 z-40 w-[90%] max-w-xs rounded-2xl ludo-pod-frame p-3 shadow-2xl">
           <div className="flex items-center justify-between mb-2">
             <span className="text-xs font-extrabold text-amber-300">Quick Chat Bubble</span>
             <button type="button" onClick={() => setQuickChatOpen(false)} className="text-blue-200 hover:text-white">
@@ -435,44 +514,61 @@ export const GameArena: React.FC<GameArenaProps> = ({
         </div>
       )}
 
-      {/* Gift & Popping Emoji Selector Modal */}
-      {giftTargetColor && (
-        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-[2px] flex items-center justify-center p-4">
-          <div className="w-full max-w-xs rounded-3xl ludo-pod-frame p-4 relative">
+      {/* Side Gift Reaction Drawer */}
+      {giftPanelOpen && (
+        <div className="fixed right-2 sm:right-4 top-1/2 -translate-y-1/2 z-50 w-64 rounded-3xl ludo-pod-frame p-3.5 shadow-2xl">
+          <div className="flex items-center justify-between mb-2">
+            <h4 className="font-display text-base font-extrabold text-amber-300 flex items-center gap-1.5">
+              <Gift className="w-4 h-4" /> Send Gift
+            </h4>
             <button
               type="button"
-              onClick={() => setGiftTargetColor(null)}
-              className="absolute top-3 right-3 w-7 h-7 rounded-full bg-blue-950 text-blue-200 hover:text-white flex items-center justify-center"
+              onClick={() => setGiftPanelOpen(false)}
+              className="w-7 h-7 rounded-full bg-blue-950 text-blue-200 hover:text-white flex items-center justify-center"
             >
               <X className="w-4 h-4" />
             </button>
-            <h4 className="font-display text-lg font-extrabold text-amber-300 mb-1">
-              Send Gift Reaction
-            </h4>
-            <p className="text-[11px] text-blue-100/80 mb-3">
-              Pop an animated emoji on{' '}
-              <span className="font-extrabold text-white">
-                {playerByColor[giftTargetColor]?.name || giftTargetColor}
-              </span>
-            </p>
-            <div className="grid grid-cols-5 gap-2">
-              {GIFT_OPTIONS.map((g) => (
+          </div>
+
+          {/* Target Player Selector */}
+          <div className="flex flex-wrap gap-1.5 mb-2.5">
+            {room.players.map((pl) => {
+              const selected = effectiveGiftTarget === pl.color;
+              return (
                 <button
-                  key={g.emoji}
+                  key={pl.color}
                   type="button"
-                  onClick={() => {
-                    onSendGift(giftTargetColor, g.emoji, g.label);
-                    setGiftTargetColor(null);
-                  }}
-                  className="p-2 rounded-xl bg-blue-950/80 hover:bg-amber-400/25 border border-blue-400/30 hover:border-amber-300 flex flex-col items-center gap-0.5 transition hover:scale-110"
+                  onClick={() => setGiftTargetColor(pl.color)}
+                  className={`px-2 py-1 rounded-xl text-[10px] font-extrabold border flex items-center gap-1 transition ${
+                    selected
+                      ? 'bg-amber-400 text-slate-950 border-yellow-100'
+                      : 'bg-blue-950/80 text-white border-blue-400/30'
+                  }`}
                 >
-                  <span className="text-2xl">{g.emoji}</span>
-                  <span className="text-[9px] font-bold text-blue-100 truncate w-full text-center">
-                    {g.label}
-                  </span>
+                  <span>{pl.avatar}</span>
+                  <span className="truncate max-w-[68px]">{pl.name}</span>
                 </button>
-              ))}
-            </div>
+              );
+            })}
+          </div>
+
+          <div className="grid grid-cols-5 gap-1.5">
+            {GIFT_OPTIONS.map((g) => (
+              <button
+                key={g.emoji}
+                type="button"
+                onClick={() => {
+                  onSendGift(effectiveGiftTarget, g.emoji, g.label);
+                  setGiftPanelOpen(false);
+                }}
+                className="p-1.5 rounded-xl bg-blue-950/80 hover:bg-amber-400/25 border border-blue-400/30 hover:border-amber-300 flex flex-col items-center gap-0.5 transition hover:scale-110"
+              >
+                <span className="text-xl">{g.emoji}</span>
+                <span className="text-[8px] font-bold text-blue-100 truncate w-full text-center">
+                  {g.label}
+                </span>
+              </button>
+            ))}
           </div>
         </div>
       )}
