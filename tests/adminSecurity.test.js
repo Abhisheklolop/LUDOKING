@@ -68,22 +68,44 @@ test('Admin Control Center RBAC, scrypt auth, server economy, live passkey, and 
     assert.equal(ownerLogin.admin.role, 'super_admin');
     const ownerToken = ownerLogin.token;
 
-    // 4. Server-validated player sync, daily claim, and 12h spin
+    // 4. Register Player Identity & verify server-validated sync, daily claim, and 12h spin
+    const needSync = await (
+      await fetch(`${SERVER_URL}/api/player/sync`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ playerId: 'p_unregistered', name: 'Royal Player' }),
+      })
+    ).json();
+    assert.equal(needSync.ok, true);
+    assert.equal(needSync.needsIdentity, true);
+
+    const regRes = await (
+      await fetch(`${SERVER_URL}/api/player/register`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: 'Alice', avatar: '👑' }),
+      })
+    ).json();
+    assert.equal(regRes.ok, true);
+    const aliceId = regRes.player.playerId;
+    assert.match(aliceId, /^P\d+$/);
+
     const syncRes = await (
       await fetch(`${SERVER_URL}/api/player/sync`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ playerId: 'p_alice', name: 'Alice' }),
+        body: JSON.stringify({ playerId: aliceId }),
       })
     ).json();
     assert.equal(syncRes.ok, true);
+    assert.equal(syncRes.needsIdentity, false);
     assert.equal(syncRes.player.coins, 2500);
 
     const claimRes = await (
       await fetch(`${SERVER_URL}/api/player/daily-claim`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ playerId: 'p_alice' }),
+        body: JSON.stringify({ playerId: aliceId }),
       })
     ).json();
     assert.equal(claimRes.ok, true);
@@ -93,7 +115,7 @@ test('Admin Control Center RBAC, scrypt auth, server economy, live passkey, and 
       await fetch(`${SERVER_URL}/api/player/spin`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ playerId: 'p_alice' }),
+        body: JSON.stringify({ playerId: aliceId }),
       })
     ).json();
     assert.equal(spin1.ok, true);
@@ -102,13 +124,13 @@ test('Admin Control Center RBAC, scrypt auth, server economy, live passkey, and 
     const spin2 = await fetch(`${SERVER_URL}/api/player/spin`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ playerId: 'p_alice' }),
+      body: JSON.stringify({ playerId: aliceId }),
     });
     assert.equal(spin2.status, 400); // blocked during 12h cooldown
 
     // 5. Super Admin resets spin timer & adjusts coins
     const resetRes = await (
-      await fetch(`${SERVER_URL}/api/admin/players/p_alice/reset-spin`, {
+      await fetch(`${SERVER_URL}/api/admin/players/${aliceId}/reset-spin`, {
         method: 'POST',
         headers: { Authorization: `Bearer ${ownerToken}` },
       })
@@ -117,7 +139,7 @@ test('Admin Control Center RBAC, scrypt auth, server economy, live passkey, and 
     assert.equal(resetRes.player.lastSpinAt, null);
 
     const coinsRes = await (
-      await fetch(`${SERVER_URL}/api/admin/players/p_alice/coins`, {
+      await fetch(`${SERVER_URL}/api/admin/players/${aliceId}/coins`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${ownerToken}` },
         body: JSON.stringify({ delta: 500, reason: 'Tournament prize' }),
@@ -151,7 +173,7 @@ test('Admin Control Center RBAC, scrypt auth, server economy, live passkey, and 
 
     // Create a room to test Moderator room management
     const roomCreate = await new Promise((res) =>
-      sock.emit('create_room', { playerId: 'p_alice', name: 'Alice' }, res)
+      sock.emit('create_room', { playerId: aliceId, name: 'Alice' }, res)
     );
     assert.equal(roomCreate.ok, true);
     const roomCode = roomCreate.room.code;
@@ -188,7 +210,7 @@ test('Admin Control Center RBAC, scrypt auth, server economy, live passkey, and 
     assert.equal(modRooms.rooms.length, 1);
 
     const modMute = await (
-      await fetch(`${SERVER_URL}/api/admin/players/p_alice/mute`, {
+      await fetch(`${SERVER_URL}/api/admin/players/${aliceId}/mute`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${modToken}` },
         body: JSON.stringify({ muted: true }),

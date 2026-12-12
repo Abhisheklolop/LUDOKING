@@ -1,7 +1,24 @@
 import crypto from 'node:crypto';
 import express from 'express';
+import { AVATAR_RARITY_META, STARTER_AVATARS } from '../shared/avatarCatalog.js';
 import { hashPassword, verifyPassword } from './db.js';
-import { getClientIp, sanitizeAvatar, sanitizeCountry, sanitizeName, sanitizePlayerId } from './security.js';
+import {
+  getClientIp,
+  sanitizeAvatar,
+  sanitizeCountry,
+  sanitizeName,
+  sanitizePlayerId,
+  validateUsername,
+} from './security.js';
+
+function decoratePlayerForClient(db, player) {
+  if (!player) return null;
+  return {
+    ...player,
+    nextUsernameChangeAt: db.getNextUsernameChangeAt(player),
+    serverNow: Date.now(),
+  };
+}
 
 export function getPublicConfig(config) {
   return {
@@ -23,7 +40,15 @@ export function getTodayKey() {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
-export function createApiRouter({ db, rooms, io, rateLimiter, sessionTtlHours = 8, onConfigUpdated }) {
+export function createApiRouter({
+  db,
+  rooms,
+  io,
+  rateLimiter,
+  sessionTtlHours = 8,
+  onConfigUpdated,
+  syncPlayerIdentityAcrossRooms,
+}) {
   const router = express.Router();
 
   const extractToken = (req) => {
@@ -69,24 +94,305 @@ export function createApiRouter({ db, rooms, io, rateLimiter, sessionTtlHours = 
     });
   };
 
-  /* ---------------- PUBLIC CONFIG & SERVER-VALIDATED PLAYER ECONOMY ---------------- */
+  /* ---------------- PUBLIC CONFIG & SERVER-VALIDATED PLAYER IDENTITY / ECONOMY / AVATARS ---------------- */
   router.get('/public-config', (_req, res) => {
     res.json({ ok: true, config: getPublicConfig(db.getConfig()) });
   });
 
+  router.get('/avatars', (_req, res) => {
+    const avatars = (db.state.avatars || []).filter((a) => a.enabled);
+    res.json({
+      ok: true,
+      avatars,
+      starterAvatars: STARTER_AVATARS,
+      rarityMeta: AVATAR_RARITY_META,
+    });
+  });
+
+  router.post('/player/register', async (req, res) => {
+    const ip = getClientIp(req);
+    if (!rateLimiter.allow(`player_reg:${ip}`, 12, 60000)) {
+      return res.status(429).json({ ok: false, error: 'Too many registration requests. Please wait.' });
+    }
+
+    const legacyId = sanitizePlayerId(req.body?.legacyPlayerId || req.body?.playerId, '');
+    const existing = legacyId ? db.getPlayer(legacyId) : null;
+    if (existing && existing.identitySet) {
+      return res.json({
+        ok: true,
+        player: decoratePlayerForClient(db, existing),
+        config: getPublicConfig(db.getConfig()),
+        avatars: (db.state.avatars || []).filter((a) => a.enabled),
+      });
+    }
+
+    const val = validateUsername(req.body?.name);
+    if (!val.ok) {
+      return res.status(400).json({ ok: false, error: val.error });
+    }
+
+    if (db.isUsernameTaken(val.name, existing?.playerId || null)) {
+      return res.status(409).json({ ok: false, error: 'Username is already taken. Choose another one.' });
+    }
+
+    const chosenStarter = STARTER_AVATARS.includes(String(req.body?.avatar || '').trim())
+      ? String(req.body.avatar).trim()
+      : '👑';
+
+    const now = Date.now();
+    const newPlayerId = existing && /^P\d+$/.test(existing.playerId)
+      ? existing.playerId
+      : await db.allocatePlayerId();
+
+    const migrated = await db.upsertPlayer(newPlayerId, {
+      name: val.name,
+      identitySet: true,
+      identityRegisteredAt: now,
+      lastUsernameChangeAt: null,
+      avatar: chosenStarter,
+      equippedAvatarId: null,
+      ownedAvatars: Array.isArray(existing?.ownedAvatars) ? existing.ownedAvatars : [],
+      country: sanitizeCountry(req.body?.country || existing?.country),
+      coins: Number.isFinite(existing?.coins) ? existing.coins : 2500,
+      gems: Number.isFinite(existing?.gems) ? existing.gems : 50,
+      xp: Number.isFinite(existing?.xp) ? existing.xp : 120,
+      wins: Number.isFinite(existing?.wins) ? existing.wins : 0,
+      matchesPlayed: Number.isFinite(existing?.matchesPlayed) ? existing.matchesPlayed : 0,
+      captures: Number.isFinite(existing?.captures) ? existing.captures : 0,
+      sixesRolled: Number.isFinite(existing?.sixesRolled) ? existing.sixesRolled : 0,
+      winStreak: Number.isFinite(existing?.winStreak) ? existing.winStreak : 0,
+      bestStreak: Number.isFinite(existing?.bestStreak) ? existing.bestStreak : 0,
+      dailyClaimDay: Number.isFinite(existing?.dailyClaimDay) ? existing.dailyClaimDay : 0,
+      lastDailyClaimDate: existing?.lastDailyClaimDate ?? null,
+      lastSpinAt: existing?.lastSpinAt ?? null,
+      banned: Boolean(existing?.banned),
+      banReason: existing?.banReason || '',
+      suspendedUntil: existing?.suspendedUntil ?? null,
+      muted: Boolean(existing?.muted),
+      lastIp: ip,
+      createdAt: existing?.createdAt || now,
+    });
+
+    if (existing && existing.playerId !== newPlayerId) {
+      await db.deletePlayer(existing.playerId);
+    }
+
+    res.json({
+      ok: true,
+      player: decoratePlayerForClient(db, migrated),
+      config: getPublicConfig(db.getConfig()),
+      avatars: (db.state.avatars || []).filter((a) => a.enabled),
+      serverNow: now,
+    });
+  });
+
   router.post('/player/sync', async (req, res) => {
     const playerId = sanitizePlayerId(req.body?.playerId, '');
+    const avatars = (db.state.avatars || []).filter((a) => a.enabled);
     if (!playerId) {
-      return res.status(400).json({ ok: false, error: 'Valid playerId required.' });
+      return res.json({
+        ok: true,
+        needsIdentity: true,
+        player: null,
+        config: getPublicConfig(db.getConfig()),
+        avatars,
+        serverNow: Date.now(),
+      });
     }
+
     const existing = db.getPlayer(playerId);
+    if (!existing || !existing.identitySet) {
+      return res.json({
+        ok: true,
+        needsIdentity: true,
+        player: existing ? decoratePlayerForClient(db, existing) : null,
+        config: getPublicConfig(db.getConfig()),
+        avatars,
+        serverNow: Date.now(),
+      });
+    }
+
+    // Never trust client-sent name, coins, or ownedAvatars on sync; keep server authoritative
     const player = await db.upsertPlayer(playerId, {
-      name: sanitizeName(req.body?.name, existing?.name || 'Royal Player'),
-      avatar: sanitizeAvatar(req.body?.avatar, existing?.avatar || '👑'),
-      country: sanitizeCountry(req.body?.country || existing?.country),
+      country: sanitizeCountry(req.body?.country || existing.country),
       lastIp: getClientIp(req),
     });
-    res.json({ ok: true, player, config: getPublicConfig(db.getConfig()) });
+    res.json({
+      ok: true,
+      needsIdentity: false,
+      player: decoratePlayerForClient(db, player),
+      config: getPublicConfig(db.getConfig()),
+      avatars,
+      serverNow: Date.now(),
+    });
+  });
+
+  router.post('/player/change-username', async (req, res) => {
+    const ip = getClientIp(req);
+    const playerId = sanitizePlayerId(req.body?.playerId, '');
+    if (!playerId) return res.status(400).json({ ok: false, error: 'Valid playerId required.' });
+    if (!rateLimiter.allow(`rename_ip:${ip}`, 10, 60000) || !rateLimiter.allow(`rename_pid:${playerId}`, 6, 3600000)) {
+      return res.status(429).json({ ok: false, error: 'Too many username change attempts. Please wait.' });
+    }
+
+    const player = db.getPlayer(playerId);
+    if (!player || !player.identitySet) {
+      return res.status(404).json({ ok: false, error: 'Player identity not registered yet.' });
+    }
+    if (player.banned) {
+      return res.status(403).json({ ok: false, error: 'Banned accounts cannot change username.' });
+    }
+    if (player.suspendedUntil && player.suspendedUntil > Date.now()) {
+      return res.status(403).json({ ok: false, error: 'Suspended accounts cannot change username.' });
+    }
+
+    const val = validateUsername(req.body?.newUsername);
+    if (!val.ok) {
+      return res.status(400).json({ ok: false, error: val.error });
+    }
+    if (val.name.toLowerCase() === String(player.name || '').trim().toLowerCase()) {
+      return res.status(400).json({ ok: false, error: 'New username must be different from your current username.' });
+    }
+    if (db.isUsernameTaken(val.name, playerId)) {
+      return res.status(409).json({ ok: false, error: 'Username is already taken. Choose another one.' });
+    }
+
+    const now = Date.now();
+    const nextAllowedAt = db.getNextUsernameChangeAt(player);
+    if (nextAllowedAt && now < nextAllowedAt) {
+      return res.status(400).json({
+        ok: false,
+        error: 'Username can only be changed once every 7 days.',
+        nextUsernameChangeAt: nextAllowedAt,
+        serverNow: now,
+      });
+    }
+
+    const oldName = player.name;
+    const updated = await db.upsertPlayer(playerId, {
+      name: val.name,
+      lastUsernameChangeAt: now,
+      lastIp: ip,
+    });
+    await db.addRenameHistory({
+      playerId,
+      oldName,
+      newName: val.name,
+      changeType: 'player',
+    });
+    syncPlayerIdentityAcrossRooms?.(updated, 'player_rename');
+
+    res.json({
+      ok: true,
+      player: decoratePlayerForClient(db, updated),
+      serverNow: now,
+    });
+  });
+
+  router.post('/player/avatars/buy', async (req, res) => {
+    const ip = getClientIp(req);
+    if (!rateLimiter.allow(`avatar_buy:${ip}`, 15, 60000)) {
+      return res.status(429).json({ ok: false, error: 'Too many requests. Please wait.' });
+    }
+    const playerId = sanitizePlayerId(req.body?.playerId, '');
+    const avatarId = String(req.body?.avatarId || '').trim();
+    if (!playerId || !avatarId) {
+      return res.status(400).json({ ok: false, error: 'playerId and avatarId required.' });
+    }
+
+    const player = db.getPlayer(playerId);
+    if (!player || !player.identitySet) {
+      return res.status(404).json({ ok: false, error: 'Register your Player Identity first.' });
+    }
+    if (player.banned) {
+      return res.status(403).json({ ok: false, error: 'Account banned.' });
+    }
+
+    const avatarItem = (db.state.avatars || []).find((a) => a.id === avatarId);
+    if (!avatarItem || !avatarItem.enabled) {
+      return res.status(404).json({ ok: false, error: 'Avatar not found or currently unavailable.' });
+    }
+
+    const owned = Array.isArray(player.ownedAvatars) ? player.ownedAvatars : [];
+    if (owned.includes(avatarId)) {
+      return res.status(400).json({ ok: false, error: 'You already own this avatar.' });
+    }
+
+    const price = Math.max(0, Math.trunc(Number(avatarItem.price || 0)));
+    if (player.coins < price) {
+      return res.status(400).json({
+        ok: false,
+        error: `Insufficient coins! Need ${price.toLocaleString()} coins (you have ${player.coins.toLocaleString()}).`,
+      });
+    }
+
+    const nextCoins = Math.max(0, player.coins - price);
+    const updated = await db.upsertPlayer(playerId, {
+      coins: nextCoins,
+      ownedAvatars: [...owned, avatarId],
+      equippedAvatarId: avatarId,
+      avatar: avatarItem.image,
+      lastIp: ip,
+    });
+
+    await db.addTransaction({
+      playerId,
+      amount: -price,
+      reason: `Avatar Store: ${avatarItem.name} (${avatarItem.category})`,
+      actor: 'avatar_store',
+    });
+
+    syncPlayerIdentityAcrossRooms?.(updated, 'avatar_purchase');
+    res.json({
+      ok: true,
+      avatar: avatarItem,
+      player: decoratePlayerForClient(db, updated),
+    });
+  });
+
+  router.post('/player/avatars/equip', async (req, res) => {
+    const playerId = sanitizePlayerId(req.body?.playerId, '');
+    if (!playerId) return res.status(400).json({ ok: false, error: 'Valid playerId required.' });
+    const player = db.getPlayer(playerId);
+    if (!player || !player.identitySet) {
+      return res.status(404).json({ ok: false, error: 'Register your Player Identity first.' });
+    }
+
+    const avatarId = req.body?.avatarId ? String(req.body.avatarId).trim() : null;
+    const starterEmoji = req.body?.starterEmoji ? String(req.body.starterEmoji).trim() : null;
+
+    let nextAvatarValue = player.avatar;
+    let nextEquippedId = null;
+
+    if (avatarId) {
+      const owned = Array.isArray(player.ownedAvatars) ? player.ownedAvatars : [];
+      if (!owned.includes(avatarId)) {
+        return res.status(403).json({ ok: false, error: 'You must buy this avatar before equipping it.' });
+      }
+      const avatarItem = (db.state.avatars || []).find((a) => a.id === avatarId);
+      if (!avatarItem) {
+        return res.status(404).json({ ok: false, error: 'Avatar no longer exists.' });
+      }
+      nextAvatarValue = avatarItem.image;
+      nextEquippedId = avatarId;
+    } else if (starterEmoji && STARTER_AVATARS.includes(starterEmoji)) {
+      nextAvatarValue = starterEmoji;
+      nextEquippedId = null;
+    } else {
+      return res.status(400).json({ ok: false, error: 'Select a valid owned or starter avatar.' });
+    }
+
+    const updated = await db.upsertPlayer(playerId, {
+      avatar: nextAvatarValue,
+      equippedAvatarId: nextEquippedId,
+      lastIp: getClientIp(req),
+    });
+    syncPlayerIdentityAcrossRooms?.(updated, 'avatar_equip');
+
+    res.json({
+      ok: true,
+      player: decoratePlayerForClient(db, updated),
+    });
   });
 
   router.post('/player/daily-claim', async (req, res) => {
@@ -319,10 +625,16 @@ export function createApiRouter({ db, rooms, io, rateLimiter, sessionTtlHours = 
       }
     }
 
-    let list = db.getAllPlayers().map((p) => ({
-      ...p,
-      onlineRoom: onlineSeatMap.get(p.playerId) || null,
-    }));
+    let list = db.getAllPlayers().map((p) => {
+      const onlineRoom = onlineSeatMap.get(p.playerId) || null;
+      return {
+        ...p,
+        onlineRoom,
+        isOnline: Boolean(onlineRoom),
+        nextUsernameChangeAt: db.getNextUsernameChangeAt(p),
+        renameCount: (db.state.renameHistory || []).filter((h) => h.playerId === p.playerId).length,
+      };
+    });
 
     if (q) {
       list = list.filter(
@@ -332,8 +644,84 @@ export function createApiRouter({ db, rooms, io, rateLimiter, sessionTtlHours = 
       );
     }
 
-    list.sort((a, b) => (b.lastSeenAt || 0) - (a.lastSeenAt || 0));
-    res.json({ ok: true, players: list.slice(0, 150) });
+    list.sort((a, b) => Number(b.isOnline) - Number(a.isOnline) || (b.lastSeenAt || 0) - (a.lastSeenAt || 0));
+    res.json({ ok: true, players: list.slice(0, 200), serverNow: Date.now() });
+  });
+
+  router.get('/admin/players/:playerId/history', requireAdminAuth, (req, res) => {
+    const playerId = sanitizePlayerId(req.params.playerId, '');
+    const player = db.getPlayer(playerId);
+    if (!player) return res.status(404).json({ ok: false, error: 'Player not found.' });
+    const history = (db.state.renameHistory || []).filter((h) => h.playerId === playerId);
+    res.json({
+      ok: true,
+      player: decoratePlayerForClient(db, player),
+      history,
+    });
+  });
+
+  router.post('/admin/players/:playerId/rename', requireAdminAuth, requirePerm('renamePlayers'), async (req, res) => {
+    const playerId = sanitizePlayerId(req.params.playerId, '');
+    const player = db.getPlayer(playerId);
+    if (!player) return res.status(404).json({ ok: false, error: 'Player not found.' });
+
+    const isReset = Boolean(req.body?.reset);
+    let nextName = '';
+    if (isReset) {
+      nextName = `Player_${playerId}`.slice(0, 18);
+    } else {
+      const val = validateUsername(req.body?.newUsername);
+      if (!val.ok) {
+        return res.status(400).json({ ok: false, error: val.error });
+      }
+      if (db.isUsernameTaken(val.name, playerId)) {
+        return res.status(409).json({ ok: false, error: 'Username is already taken by another player.' });
+      }
+      nextName = val.name;
+    }
+
+    const oldName = player.name;
+    if (oldName === nextName) {
+      return res.json({ ok: true, player: decoratePlayerForClient(db, player) });
+    }
+
+    const updated = await db.upsertPlayer(playerId, {
+      name: nextName,
+      identitySet: true,
+    });
+    await db.addRenameHistory({
+      playerId,
+      oldName,
+      newName: nextName,
+      changeType: 'admin',
+      adminId: req.admin.id,
+      adminUsername: req.admin.username,
+    });
+    syncPlayerIdentityAcrossRooms?.(updated, isReset ? 'admin_reset' : 'admin_rename');
+    await audit(
+      req,
+      isReset ? 'RESET_USERNAME' : 'FORCE_RENAME_PLAYER',
+      playerId,
+      `${oldName} -> ${nextName}`
+    );
+    res.json({ ok: true, player: decoratePlayerForClient(db, updated) });
+  });
+
+  router.post('/admin/players/:playerId/report-username', requireAdminAuth, requirePerm('manageReports'), async (req, res) => {
+    const playerId = sanitizePlayerId(req.params.playerId, '');
+    const player = db.getPlayer(playerId);
+    if (!player) return res.status(404).json({ ok: false, error: 'Player not found.' });
+
+    const reason = String(req.body?.reason || `Inappropriate username: ${player.name}`).slice(0, 200);
+    const report = await db.addReport({
+      reporterId: `staff:${req.admin.username}`,
+      targetPlayerId: playerId,
+      targetName: player.name,
+      roomCode: '-',
+      reason,
+    });
+    await audit(req, 'REPORT_USERNAME', playerId, reason);
+    res.json({ ok: true, report });
   });
 
   router.post('/admin/players/:playerId/mute', requireAdminAuth, requirePerm('muteSuspend'), async (req, res) => {
@@ -617,6 +1005,7 @@ export function createApiRouter({ db, rooms, io, rateLimiter, sessionTtlHours = 
         manageReports: req.body?.permissions?.manageReports !== false,
         muteSuspend: req.body?.permissions?.muteSuspend !== false,
         closeRooms: req.body?.permissions?.closeRooms !== false,
+        renamePlayers: Boolean(req.body?.permissions?.renamePlayers),
       },
       createdAt: Date.now(),
     };
@@ -636,6 +1025,7 @@ export function createApiRouter({ db, rooms, io, rateLimiter, sessionTtlHours = 
         manageReports: Boolean(req.body.permissions.manageReports),
         muteSuspend: Boolean(req.body.permissions.muteSuspend),
         closeRooms: Boolean(req.body.permissions.closeRooms),
+        renamePlayers: Boolean(req.body.permissions.renamePlayers),
       };
     }
     await db.saveKey('admins');
@@ -652,6 +1042,112 @@ export function createApiRouter({ db, rooms, io, rateLimiter, sessionTtlHours = 
     await db.saveKey('sessions');
     await audit(req, 'DELETE_MODERATOR', removed.username);
     res.json({ ok: true });
+  });
+
+  /* ---------------- SUPER ADMIN ONLY: AVATAR STORE MANAGEMENT ---------------- */
+  router.get('/admin/avatars', requireAdminAuth, requireSuperAdmin, (_req, res) => {
+    const allPlayers = db.getAllPlayers();
+    const avatars = (db.state.avatars || []).map((av) => {
+      const owners = allPlayers
+        .filter((p) => Array.isArray(p.ownedAvatars) && p.ownedAvatars.includes(av.id))
+        .map((p) => ({ playerId: p.playerId, name: p.name }));
+      return {
+        ...av,
+        purchaseCount: owners.length,
+        owners,
+      };
+    });
+    const totalPurchases = avatars.reduce((acc, a) => acc + a.purchaseCount, 0);
+    const totalRevenue = db.state.transactions
+      .filter((t) => String(t.reason || '').startsWith('Avatar Store:'))
+      .reduce((acc, t) => acc + Math.abs(Number(t.amount || 0)), 0);
+
+    res.json({
+      ok: true,
+      avatars,
+      stats: {
+        totalAvatars: avatars.length,
+        enabledAvatars: avatars.filter((a) => a.enabled).length,
+        totalPurchases,
+        totalRevenue,
+      },
+    });
+  });
+
+  router.post('/admin/avatars', requireAdminAuth, requireSuperAdmin, async (req, res) => {
+    const name = String(req.body?.name || '').trim().slice(0, 32);
+    const category = ['basic', 'rare', 'epic', 'legendary'].includes(req.body?.category)
+      ? req.body.category
+      : 'basic';
+    const rawPrice = Math.trunc(Number(req.body?.price || 0));
+    const price = Math.max(1000, Math.min(10000, rawPrice));
+    const image = sanitizeAvatar(req.body?.image, '🎭');
+    const enabled = req.body?.enabled !== false;
+
+    if (!name || name.length < 2) {
+      return res.status(400).json({ ok: false, error: 'Avatar name (2–32 chars) is required.' });
+    }
+    if (!Number.isFinite(rawPrice) || rawPrice < 1000 || rawPrice > 10000) {
+      return res.status(400).json({ ok: false, error: 'Avatar price must be between 1,000 and 10,000 coins.' });
+    }
+
+    const avatar = {
+      id: `av_${category}_${crypto.randomBytes(4).toString('hex')}`,
+      name,
+      category,
+      price,
+      image,
+      enabled,
+      createdAt: Date.now(),
+    };
+    db.state.avatars.push(avatar);
+    await db.saveKey('avatars');
+    await audit(req, 'CREATE_AVATAR', avatar.id, `${avatar.name} (${avatar.category}, ${avatar.price} coins)`);
+    res.json({ ok: true, avatar });
+  });
+
+  router.patch('/admin/avatars/:id', requireAdminAuth, requireSuperAdmin, async (req, res) => {
+    const avatar = (db.state.avatars || []).find((a) => a.id === req.params.id);
+    if (!avatar) return res.status(404).json({ ok: false, error: 'Avatar not found.' });
+
+    if (typeof req.body?.name === 'string' && req.body.name.trim().length >= 2) {
+      avatar.name = req.body.name.trim().slice(0, 32);
+    }
+    if (['basic', 'rare', 'epic', 'legendary'].includes(req.body?.category)) {
+      avatar.category = req.body.category;
+    }
+    if (req.body?.price !== undefined) {
+      const rawPrice = Math.trunc(Number(req.body.price));
+      if (!Number.isFinite(rawPrice) || rawPrice < 1000 || rawPrice > 10000) {
+        return res.status(400).json({ ok: false, error: 'Avatar price must be between 1,000 and 10,000 coins.' });
+      }
+      avatar.price = rawPrice;
+    }
+    let imageChanged = false;
+    if (typeof req.body?.image === 'string' && req.body.image.trim().length > 0) {
+      const nextImg = sanitizeAvatar(req.body.image, avatar.image);
+      if (nextImg !== avatar.image) {
+        avatar.image = nextImg;
+        imageChanged = true;
+      }
+    }
+    if (typeof req.body?.enabled === 'boolean') {
+      avatar.enabled = req.body.enabled;
+    }
+
+    await db.saveKey('avatars');
+
+    if (imageChanged) {
+      for (const pl of db.getAllPlayers()) {
+        if (pl.equippedAvatarId === avatar.id) {
+          const updated = await db.upsertPlayer(pl.playerId, { avatar: avatar.image });
+          syncPlayerIdentityAcrossRooms?.(updated, 'avatar_updated');
+        }
+      }
+    }
+
+    await audit(req, 'UPDATE_AVATAR', avatar.id, `${avatar.name} (${avatar.category}, ${avatar.price} coins, enabled=${avatar.enabled})`);
+    res.json({ ok: true, avatar });
   });
 
   router.post('/admin/security/force-logout', requireAdminAuth, requireSuperAdmin, async (req, res) => {

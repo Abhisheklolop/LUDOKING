@@ -15,11 +15,23 @@ import {
   Video,
 } from 'lucide-react';
 import type { PlayerProfile } from '../utils/retentionStore';
-import { formatCountdown, getRankFromXp, getSpinRemainingMs } from '../utils/retentionStore';
+import {
+  formatCountdown,
+  formatDaysCountdown,
+  getRankFromXp,
+  getSpinRemainingMs,
+  USERNAME_COOLDOWN_MS,
+  validateClientUsername,
+} from '../utils/retentionStore';
+import { AvatarDisplay } from './AvatarDisplay';
 
 interface LobbyScreenProps {
   profile: PlayerProfile;
+  serverOffsetMs: number;
   onUpdateProfile: (patch: Partial<PlayerProfile>) => void;
+  onChangeUsername: (newUsername: string) => Promise<{ ok: boolean; error?: string }>;
+  onEquipStarterAvatar: (emoji: string) => Promise<{ ok: boolean; error?: string }>;
+  onOpenAvatarStore: () => void;
   onPlayOnline: (playerCount: 2 | 4) => void;
   onCreateFriendRoom: (playerCount: 2 | 3 | 4, roomType?: 'standard' | 'video', passkey?: string) => void;
   onJoinFriendRoom: (code: string, passkey?: string) => void;
@@ -40,7 +52,10 @@ const AVATARS = ['👑', '😎', '🦁', '🦊', '🐼', '🐯', '🚀', '💎',
 
 export const LobbyScreen: React.FC<LobbyScreenProps> = ({
   profile,
-  onUpdateProfile,
+  serverOffsetMs,
+  onChangeUsername,
+  onEquipStarterAvatar,
+  onOpenAvatarStore,
   onPlayOnline,
   onCreateFriendRoom,
   onJoinFriendRoom,
@@ -62,12 +77,47 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
   const [roomType, setRoomType] = useState<'standard' | 'video'>('standard');
   const [videoPasskey, setVideoPasskey] = useState('');
   const [editingProfile, setEditingProfile] = useState(false);
+  const [renameInput, setRenameInput] = useState(profile.name);
+  const [renameBusy, setRenameBusy] = useState(false);
+  const [renameFeedback, setRenameFeedback] = useState<{ ok: boolean; text: string } | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   useEffect(() => {
     const id = window.setInterval(() => setNowMs(Date.now()), 1000);
     return () => window.clearInterval(id);
   }, []);
+
+  useEffect(() => {
+    setRenameInput(profile.name);
+  }, [profile.name]);
+
+  const effectiveServerNow = nowMs + serverOffsetMs;
+  const nextRenameAt =
+    profile.nextUsernameChangeAt ??
+    ((profile.lastUsernameChangeAt || profile.identityRegisteredAt)
+      ? (profile.lastUsernameChangeAt || profile.identityRegisteredAt || 0) + USERNAME_COOLDOWN_MS
+      : null);
+  const renameRemainingMs = nextRenameAt ? Math.max(0, nextRenameAt - effectiveServerNow) : 0;
+  const canRenameNow = renameRemainingMs === 0;
+
+  const handleUsernameSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!canRenameNow || renameBusy) return;
+    setRenameFeedback(null);
+    const check = validateClientUsername(renameInput);
+    if (!check.ok || !check.name) {
+      setRenameFeedback({ ok: false, text: check.error || 'Invalid username.' });
+      return;
+    }
+    setRenameBusy(true);
+    const res = await onChangeUsername(check.name);
+    setRenameBusy(false);
+    if (res.ok) {
+      setRenameFeedback({ ok: true, text: 'Username updated! Next change unlocks in 7 days.' });
+    } else {
+      setRenameFeedback({ ok: false, text: res.error || 'Could not change username.' });
+    }
+  };
 
   const spinRemainingMs = getSpinRemainingMs(profile.lastSpinAt, nowMs);
   const spinReady = spinRemainingMs === 0;
@@ -89,12 +139,15 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
           onClick={() => setEditingProfile((v) => !v)}
           className="flex items-center gap-3 px-3.5 py-2 rounded-2xl ludo-pod-frame hover:brightness-110 transition text-left"
         >
-          <div className="w-11 h-11 rounded-full bg-blue-950 border-2 border-amber-400 flex items-center justify-center text-2xl shadow">
-            {profile.avatar}
+          <div className="w-11 h-11 rounded-full bg-blue-950 border-2 border-amber-400 flex items-center justify-center overflow-hidden shadow shrink-0">
+            <AvatarDisplay avatar={profile.avatar} alt={profile.name} emojiClassName="text-2xl" />
           </div>
           <div>
             <div className="flex items-center gap-1.5">
               <span className="font-extrabold text-sm sm:text-base text-white">{profile.name}</span>
+              <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-sky-400/25 border border-sky-300/40 text-sky-200 font-mono font-bold">
+                {profile.playerId}
+              </span>
               <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-amber-400 text-slate-950 font-extrabold">
                 Lv.{rank.level}
               </span>
@@ -135,11 +188,16 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
         </div>
       </header>
 
-      {/* Inline Profile Customizer */}
+      {/* Inline Profile & 7-Day Username Manager */}
       {editingProfile && (
-        <div className="relative z-20 max-w-md w-[92%] mx-auto mt-3 p-4 rounded-2xl ludo-pod-frame">
-          <div className="flex items-center justify-between mb-2">
-            <span className="font-bold text-sm text-amber-300">Customize Player Card</span>
+        <div className="relative z-20 max-w-md w-[92%] mx-auto mt-3 p-4 rounded-2xl ludo-pod-frame space-y-3">
+          <div className="flex items-center justify-between">
+            <div>
+              <span className="font-bold text-sm text-amber-300">Player Identity Card</span>
+              <span className="ml-2 text-[10px] font-mono px-2 py-0.5 rounded-full bg-blue-950 text-sky-300 border border-sky-400/40">
+                ID: {profile.playerId}
+              </span>
+            </div>
             <button
               type="button"
               onClick={() => setEditingProfile(false)}
@@ -148,29 +206,76 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
               Done ✕
             </button>
           </div>
-          <input
-            type="text"
-            maxLength={18}
-            value={profile.name}
-            onChange={(e) => onUpdateProfile({ name: e.target.value })}
-            placeholder="Your nickname"
-            className="w-full px-3 py-2 rounded-xl bg-blue-950/90 border border-amber-400/50 text-white text-sm font-bold mb-3 focus:outline-none focus:border-amber-300"
-          />
-          <div className="flex flex-wrap gap-2">
-            {AVATARS.map((av) => (
+
+          <form onSubmit={handleUsernameSubmit} className="space-y-2">
+            <label className="block text-[11px] font-bold text-blue-200/90">
+              Change Username (1 change per 7 days)
+            </label>
+            <div className="flex gap-2">
+              <input
+                type="text"
+                maxLength={18}
+                disabled={!canRenameNow || renameBusy}
+                value={renameInput}
+                onChange={(e) => setRenameInput(e.target.value)}
+                placeholder="New username (3–18 chars)"
+                className="flex-1 px-3 py-2 rounded-xl bg-blue-950/90 border border-amber-400/50 disabled:opacity-60 text-white text-sm font-bold focus:outline-none focus:border-amber-300"
+              />
               <button
-                key={av}
-                type="button"
-                onClick={() => onUpdateProfile({ avatar: av })}
-                className={`w-9 h-9 rounded-xl flex items-center justify-center text-xl border-2 transition ${
-                  profile.avatar === av
-                    ? 'border-amber-300 bg-amber-400/20 scale-110'
-                    : 'border-blue-500/30 bg-blue-950/60 hover:border-amber-400/60'
-                }`}
+                type="submit"
+                disabled={!canRenameNow || renameBusy || renameInput.trim() === profile.name}
+                className="px-3.5 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 disabled:opacity-45 text-slate-950 text-xs font-extrabold whitespace-nowrap"
               >
-                {av}
+                {renameBusy ? 'Saving...' : 'Change'}
               </button>
-            ))}
+            </div>
+            {nextRenameAt && !canRenameNow ? (
+              <div className="text-[11px] font-bold text-amber-200 bg-blue-950/80 border border-amber-400/30 rounded-xl px-3 py-1.5 flex flex-wrap items-center justify-between gap-1">
+                <span>⏱ Next change: {new Date(nextRenameAt).toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' })}</span>
+                <span className="text-amber-300 font-mono">{formatDaysCountdown(renameRemainingMs)} left</span>
+              </div>
+            ) : (
+              <div className="text-[11px] font-bold text-emerald-300">
+                ✓ Username change is available now!
+              </div>
+            )}
+            {renameFeedback && (
+              <div className={`text-[11px] font-bold ${renameFeedback.ok ? 'text-emerald-300' : 'text-red-300'}`}>
+                {renameFeedback.text}
+              </div>
+            )}
+          </form>
+
+          <div>
+            <div className="flex items-center justify-between mb-1.5">
+              <span className="text-[11px] font-bold text-blue-200/90">Quick Starter Avatars</span>
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingProfile(false);
+                  onOpenAvatarStore();
+                }}
+                className="text-[11px] font-extrabold text-amber-300 hover:text-amber-200 underline"
+              >
+                Open Avatar Store 👑
+              </button>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {AVATARS.map((av) => (
+                <button
+                  key={av}
+                  type="button"
+                  onClick={() => onEquipStarterAvatar(av)}
+                  className={`w-9 h-9 rounded-xl flex items-center justify-center text-xl border-2 transition ${
+                    !profile.equippedAvatarId && profile.avatar === av
+                      ? 'border-amber-300 bg-amber-400/20 scale-110'
+                      : 'border-blue-500/30 bg-blue-950/60 hover:border-amber-400/60'
+                  }`}
+                >
+                  {av}
+                </button>
+              ))}
+            </div>
           </div>
         </div>
       )}
@@ -276,6 +381,14 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
           title="Stats & Ranks"
         >
           <Trophy className="w-7 h-7 text-amber-300" />
+        </button>
+        <button
+          type="button"
+          onClick={onOpenAvatarStore}
+          className="ludo-gold-btn w-14 h-14 rounded-2xl flex items-center justify-center"
+          title="Premium Avatar Store"
+        >
+          <Crown className="w-7 h-7 text-amber-300" />
         </button>
         <button
           type="button"

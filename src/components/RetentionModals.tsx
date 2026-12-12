@@ -12,6 +12,7 @@ import {
   type PlayerProfile,
 } from '../utils/retentionStore';
 import { soundEngine } from '../utils/soundEngine';
+import { AvatarDisplay } from './AvatarDisplay';
 
 /* ---------- DAILY REWARD & LUCKY SPIN MODAL ---------- */
 export const DailyRewardModal: React.FC<{
@@ -311,11 +312,16 @@ export const StatsModal: React.FC<{
         </button>
 
         <div className="flex items-center gap-3 mb-5">
-          <div className="w-14 h-14 rounded-full bg-blue-950 border-2 border-amber-400 flex items-center justify-center text-3xl">
-            {profile.avatar}
+          <div className="w-14 h-14 rounded-full bg-blue-950 border-2 border-amber-400 flex items-center justify-center overflow-hidden shrink-0">
+            <AvatarDisplay avatar={profile.avatar} alt={profile.name} emojiClassName="text-3xl" />
           </div>
           <div>
-            <h3 className="font-display text-xl font-extrabold text-white">{profile.name}</h3>
+            <div className="flex items-center gap-2">
+              <h3 className="font-display text-xl font-extrabold text-white">{profile.name}</h3>
+              <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-blue-950 text-sky-300 border border-sky-400/40">
+                {profile.playerId}
+              </span>
+            </div>
             <div className="text-xs font-bold text-amber-300 flex items-center gap-1.5">
               <Award className="w-4 h-4" />
               Level {rank.level} • {rank.title} ({profile.xp} XP)
@@ -576,7 +582,9 @@ export const PodiumModal: React.FC<{
               >
                 <div className="flex items-center gap-2.5">
                   <span className="font-extrabold text-sm w-12 text-amber-300">{medals[idx]}</span>
-                  <span className="text-xl">{p?.avatar || '🎮'}</span>
+                  <span className="w-7 h-7 rounded-full overflow-hidden inline-flex items-center justify-center bg-blue-900 border border-amber-300/40 shrink-0">
+                    <AvatarDisplay avatar={p?.avatar || '🎮'} alt={p?.name} emojiClassName="text-xl" />
+                  </span>
                   <div>
                     <div className="font-extrabold text-sm text-white">{p?.name || color}</div>
                     <div className="text-[10px] font-bold" style={{ color: COLOR_META[color].lightHex }}>

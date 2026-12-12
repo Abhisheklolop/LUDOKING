@@ -3,6 +3,7 @@ import { Send, X, Mic, MicOff, Volume2, VolumeX } from 'lucide-react';
 import { COLOR_META } from '../../shared/ludoCore.js';
 import type { ChatMessage } from '../types/game';
 import { QUICK_CHATS } from '../types/game';
+import { AvatarDisplay } from './AvatarDisplay';
 
 interface ChatDrawerProps {
   isOpen: boolean;
@@ -135,13 +136,13 @@ export const ChatDrawer: React.FC<ChatDrawerProps> = ({
           ) : (
             <div key={m.id} className="flex items-start gap-2">
               <div
-                className="w-7 h-7 rounded-full flex items-center justify-center text-sm shrink-0 border"
+                className="w-7 h-7 rounded-full flex items-center justify-center overflow-hidden shrink-0 border"
                 style={{
                   backgroundColor: '#0c2d73',
                   borderColor: m.color ? COLOR_META[m.color].hex : '#fbbf24',
                 }}
               >
-                {m.avatar || '😎'}
+                <AvatarDisplay avatar={m.avatar || '😎'} alt={m.senderName} emojiClassName="text-sm" />
               </div>
               <div className="flex-1 bg-blue-900/70 border border-blue-400/20 rounded-2xl rounded-tl-none px-3 py-1.5">
                 <div className="flex items-center justify-between gap-2">

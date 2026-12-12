@@ -30,6 +30,7 @@ import {
   sanitizePlayerId,
   sanitizeRoomCode,
   secureRandomInt,
+  validateUsername,
 } from './security.js';
 import { DataStore } from './db.js';
 import { createApiRouter, getPublicConfig } from './adminRoutes.js';
@@ -74,7 +75,7 @@ app.use(
         scriptSrc: ["'self'"],
         styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
         fontSrc: ["'self'", 'https://fonts.gstatic.com', 'data:'],
-        imgSrc: ["'self'", 'data:', 'blob:'],
+        imgSrc: ["'self'", 'data:', 'blob:', 'https:'],
         mediaSrc: ["'self'", 'blob:', 'mediastream:'],
         connectSrc: ["'self'", 'ws:', 'wss:', 'https:'],
         objectSrc: ["'none'"],
@@ -118,6 +119,109 @@ const onlineQueues = {
   2: [],
   4: [],
 };
+const playerSockets = new Map();
+
+function bindSocketIdentity(socket, playerId) {
+  if (!playerId) return;
+  if (socket.data.playerId && socket.data.playerId !== playerId) {
+    playerSockets.get(socket.data.playerId)?.delete(socket);
+  }
+  socket.data.playerId = playerId;
+  let set = playerSockets.get(playerId);
+  if (!set) {
+    set = new Set();
+    playerSockets.set(playerId, set);
+  }
+  set.add(socket);
+}
+
+function unbindSocketIdentity(socket) {
+  const pid = socket.data?.playerId;
+  if (!pid) return;
+  const set = playerSockets.get(pid);
+  if (set) {
+    set.delete(socket);
+    if (set.size === 0) playerSockets.delete(pid);
+  }
+}
+
+function syncPlayerIdentityAcrossRooms(player, reason = 'sync') {
+  if (!player?.playerId) return;
+  for (const room of rooms.values()) {
+    let changed = false;
+    for (const seat of room.players) {
+      if (!seat.isBot && seat.playerId === player.playerId) {
+        seat.name = player.name;
+        seat.avatar = player.avatar;
+        seat.coins = player.coins;
+        changed = true;
+      }
+    }
+    if (changed) {
+      if (reason === 'admin_rename' || reason === 'admin_reset') {
+        const msg = {
+          id: `sys_${Date.now()}_${secureRandomInt(1000, 9999)}`,
+          system: true,
+          text: `Admin updated a player's username to ${player.name}.`,
+          timestamp: Date.now(),
+        };
+        room.chatHistory.push(msg);
+        if (room.chatHistory.length > 80) room.chatHistory.shift();
+        io.to(room.code).emit('chat_message', msg);
+      }
+      broadcastRoom(room);
+    }
+  }
+
+  const sockets = playerSockets.get(player.playerId);
+  if (sockets && sockets.size > 0) {
+    const decorated = {
+      ...player,
+      nextUsernameChangeAt: db.getNextUsernameChangeAt(player),
+      serverNow: Date.now(),
+    };
+    for (const s of sockets) {
+      s.emit('player_identity_sync', { player: decorated, reason });
+    }
+  }
+}
+
+async function resolveAuthorizedIdentity(socket, payload, clientIp) {
+  const candidateId = sanitizePlayerId(payload?.playerId, '');
+  const existing = candidateId ? db.getPlayer(candidateId) : null;
+  if (existing && existing.identitySet) {
+    bindSocketIdentity(socket, existing.playerId);
+    const updated = await db.upsertPlayer(existing.playerId, {
+      country: sanitizeCountry(payload?.country || existing.country),
+      lastIp: clientIp,
+    });
+    return { ok: true, playerId: updated.playerId, storedPlayer: updated };
+  }
+
+  const val = validateUsername(payload?.name);
+  if (!val.ok) {
+    return {
+      ok: false,
+      requiresIdentity: true,
+      error: 'Please set a valid username on the Player Identity Screen first.',
+    };
+  }
+
+  const finalId = candidateId || (await db.allocatePlayerId());
+  if (db.isUsernameTaken(val.name, finalId)) {
+    return { ok: false, error: 'Username is already taken. Choose another one.' };
+  }
+  const storedPlayer = await db.upsertPlayer(finalId, {
+    name: val.name,
+    identitySet: true,
+    identityRegisteredAt: Date.now(),
+    avatar: sanitizeAvatar(payload?.avatar, '👑'),
+    country: sanitizeCountry(payload?.country),
+    lastIp: clientIp,
+  });
+  bindSocketIdentity(socket, finalId);
+  return { ok: true, playerId: finalId, storedPlayer };
+}
 
 app.use(
   '/api',
@@ -130,6 +234,7 @@ app.use(
     onConfigUpdated: (updatedConfig) => {
       io.emit('server_config_update', getPublicConfig(updatedConfig));
     },
+    syncPlayerIdentityAcrossRooms,
   })
 );
 
@@ -554,6 +659,22 @@ io.on('connection', (socket) => {
   const clientIp = getClientIp(socket);
   socket.emit('server_config_update', getPublicConfig(db.getConfig()));
 
+  socket.on('register_socket_identity', ({ playerId } = {}) => {
+    const cleanId = sanitizePlayerId(playerId, '');
+    if (cleanId && db.getPlayer(cleanId)?.identitySet) {
+      bindSocketIdentity(socket, cleanId);
+      const pl = db.getPlayer(cleanId);
+      socket.emit('player_identity_sync', {
+        player: {
+          ...pl,
+          nextUsernameChangeAt: db.getNextUsernameChangeAt(pl),
+          serverNow: Date.now(),
+        },
+        reason: 'connect',
+      });
+    }
+  });
+
   socket.on('verify_video_passkey', (payload = {}, ack) => {
     const cfg = db.getConfig();
     if (!cfg.videoEnabled || !cfg.features?.videoRooms || cfg.callPermission === 'disabled') {
@@ -612,19 +733,21 @@ io.on('connection', (socket) => {
       }
     }
 
-    const playerId = sanitizePlayerId(payload?.playerId, socket.id);
-    const restriction = checkPlayerRestriction(playerId);
-    if (restriction) {
-      if (ack) ack({ ok: false, error: restriction });
-      return;
+    const candidateId = sanitizePlayerId(payload?.playerId, '');
+    if (candidateId) {
+      const restriction = checkPlayerRestriction(candidateId);
+      if (restriction) {
+        if (ack) ack({ ok: false, error: restriction });
+        return;
+      }
     }
 
-    const storedPlayer = await db.upsertPlayer(playerId, {
-      name: sanitizeName(payload?.name, 'Player 1'),
-      avatar: sanitizeAvatar(payload?.avatar, '😎'),
-      country: sanitizeCountry(payload?.country),
-      lastIp: clientIp,
-    });
+    const resolved = await resolveAuthorizedIdentity(socket, payload, clientIp);
+    if (!resolved.ok) {
+      if (ack) ack({ ok: false, requiresIdentity: resolved.requiresIdentity, error: resolved.error });
+      return;
+    }
+    const { playerId, storedPlayer } = resolved;
 
     const code = generateRoomCode();
     const clampedPlayers = [2, 3, 4].includes(Number(payload?.maxPlayers)) ? Number(payload.maxPlayers) : 4;
@@ -720,9 +843,10 @@ io.on('connection', (socket) => {
       }
       existing.socketId = socket.id;
       existing.connected = true;
-      existing.name = sanitizeName(payload?.name, existing.name);
-      existing.avatar = sanitizeAvatar(payload?.avatar, existing.avatar);
-      const stored = await db.upsertPlayer(playerId, { name: existing.name, avatar: existing.avatar, lastIp: clientIp });
+      bindSocketIdentity(socket, playerId);
+      const stored = await db.upsertPlayer(playerId, { lastIp: clientIp });
+      existing.name = stored.name;
+      existing.avatar = stored.avatar;
       existing.coins = stored.coins;
       socket.join(code);
       broadcastRoom(room);
@@ -763,13 +887,12 @@ io.on('connection', (socket) => {
       return;
     }
 
-    const finalPlayerId = sanitizePlayerId(payload?.playerId, socket.id);
-    const storedPlayer = await db.upsertPlayer(finalPlayerId, {
-      name: sanitizeName(payload?.name, `Player ${room.players.length + 1}`),
-      avatar: sanitizeAvatar(payload?.avatar, '😄'),
-      country: sanitizeCountry(payload?.country),
-      lastIp: clientIp,
-    });
+    const resolved = await resolveAuthorizedIdentity(socket, payload, clientIp);
+    if (!resolved.ok) {
+      if (ack) ack({ ok: false, requiresIdentity: resolved.requiresIdentity, error: resolved.error });
+      return;
+    }
+    const { playerId: finalPlayerId, storedPlayer } = resolved;
 
     const seatColor = room.activeColors[room.players.length];
     const newSeatToken = generateSeatToken();
@@ -820,19 +943,21 @@ io.on('connection', (socket) => {
       return;
     }
 
-    const cleanPlayerId = sanitizePlayerId(payload?.playerId, socket.id);
-    const restriction = checkPlayerRestriction(cleanPlayerId);
-    if (restriction) {
-      if (ack) ack({ ok: false, error: restriction });
-      return;
+    const candidateId = sanitizePlayerId(payload?.playerId, '');
+    if (candidateId) {
+      const restriction = checkPlayerRestriction(candidateId);
+      if (restriction) {
+        if (ack) ack({ ok: false, error: restriction });
+        return;
+      }
     }
 
-    const storedPlayer = await db.upsertPlayer(cleanPlayerId, {
-      name: sanitizeName(payload?.name, 'Player'),
-      avatar: sanitizeAvatar(payload?.avatar, '😎'),
-      country: sanitizeCountry(payload?.country),
-      lastIp: clientIp,
-    });
+    const resolved = await resolveAuthorizedIdentity(socket, payload, clientIp);
+    if (!resolved.ok) {
+      if (ack) ack({ ok: false, requiresIdentity: resolved.requiresIdentity, error: resolved.error });
+      return;
+    }
+    const { playerId: cleanPlayerId, storedPlayer } = resolved;
 
     const playerCount = Number(payload?.maxPlayers) === 2 ? 2 : 4;
     const queue = onlineQueues[playerCount];
@@ -1191,6 +1316,7 @@ io.on('connection', (socket) => {
   });
 
   socket.on('disconnect', () => {
+    unbindSocketIdentity(socket);
     const found = findRoomBySocket(socket.id);
     if (!found) return;
     const { room, player } = found;

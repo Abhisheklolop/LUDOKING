@@ -36,6 +36,7 @@ import { LudoBoard } from './LudoBoard';
 import { PlayerPod } from './PlayerPod';
 import { ChatDrawer } from './ChatDrawer';
 import { PodiumModal } from './RetentionModals';
+import { AvatarDisplay } from './AvatarDisplay';
 
 interface GameArenaProps {
   room: RoomState;
@@ -548,7 +549,9 @@ export const GameArena: React.FC<GameArenaProps> = ({
                       : 'bg-blue-950/80 text-white border-blue-400/30'
                   }`}
                 >
-                  <span>{pl.avatar}</span>
+                  <span className="w-4 h-4 rounded-full overflow-hidden inline-flex items-center justify-center shrink-0">
+                    <AvatarDisplay avatar={pl.avatar} alt={pl.name} emojiClassName="text-xs" />
+                  </span>
                   <span className="truncate max-w-[68px]">{pl.name}</span>
                 </button>
               );

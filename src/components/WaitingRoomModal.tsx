@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Check, Copy, Link2, Lock, Mic, MicOff, Play, Users, Video, VideoOff, LogOut } from 'lucide-react';
 import { COLOR_META } from '../../shared/ludoCore.js';
 import type { RoomState } from '../types/game';
+import { AvatarDisplay } from './AvatarDisplay';
 
 interface WaitingRoomModalProps {
   room: RoomState;
@@ -130,10 +131,10 @@ export const WaitingRoomModal: React.FC<WaitingRoomModalProps> = ({
                 style={{ borderColor: p ? meta.hex : 'rgba(148,163,184,0.25)' }}
               >
                 <div
-                  className="w-10 h-10 rounded-full flex items-center justify-center text-xl border-2 shrink-0"
+                  className="w-10 h-10 rounded-full flex items-center justify-center overflow-hidden border-2 shrink-0"
                   style={{ borderColor: meta.hex, backgroundColor: '#0b2a6b' }}
                 >
-                  {p ? p.avatar : '⏳'}
+                  {p ? <AvatarDisplay avatar={p.avatar} alt={p.name} emojiClassName="text-xl" /> : <span className="text-xl">⏳</span>}
                 </div>
                 <div className="min-w-0 flex-1">
                   <div className="text-sm font-extrabold text-white truncate">

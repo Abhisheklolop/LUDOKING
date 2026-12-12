@@ -157,17 +157,59 @@ export function sanitizePlayerId(playerId, fallback) {
   return clean.length >= 4 ? clean : fallback;
 }
 
+const RESERVED_USERNAMES = new Set([
+  'royal player',
+  'player',
+  'you',
+  'admin',
+  'superadmin',
+  'super admin',
+  'moderator',
+  'owner',
+  'system',
+  'bot',
+]);
+
 export function sanitizeName(name, fallback = 'Player') {
   const clean = String(name || '')
     .replace(/[\u0000-\u001F\u007F]/g, '')
+    .replace(/\s+/g, ' ')
     .trim()
     .slice(0, 18);
   return clean || fallback;
 }
 
+export function validateUsername(rawName) {
+  const clean = String(rawName || '')
+    .replace(/[\u0000-\u001F\u007F]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (clean.length < 3 || clean.length > 18) {
+    return { ok: false, error: 'Username must be between 3 and 18 characters.' };
+  }
+  if (!/^[a-zA-Z0-9 _-]+$/.test(clean)) {
+    return { ok: false, error: 'Use only letters, numbers, spaces, _ or - in username.' };
+  }
+  const lower = clean.toLowerCase();
+  if (RESERVED_USERNAMES.has(lower)) {
+    return { ok: false, error: 'That username is reserved. Please pick another name.' };
+  }
+  return { ok: true, name: clean };
+}
+
 export function sanitizeAvatar(avatar, fallback = '😎') {
-  const clean = String(avatar || '').trim().slice(0, 8);
-  return clean || fallback;
+  const raw = String(avatar || '').trim();
+  if (!raw) return fallback;
+  if (/^data:image\/(png|jpeg|jpg|webp|svg\+xml);/i.test(raw) && raw.length <= 64000) {
+    if (/<script|on\w+\s*=|javascript:/i.test(raw)) return fallback;
+    return raw;
+  }
+  if (/^https:\/\/[^\s<>"']{6,500}$/i.test(raw)) {
+    return raw;
+  }
+  const cleanEmoji = raw.replace(/[<>]/g, '').slice(0, 16);
+  return cleanEmoji || fallback;
 }
 
 export function sanitizeCountry(country) {

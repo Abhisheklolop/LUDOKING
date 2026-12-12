@@ -2,6 +2,9 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import pg from 'pg';
+import { createDefaultAvatarCatalog } from '../shared/avatarCatalog.js';
+
+export const USERNAME_CHANGE_COOLDOWN_MS = 7 * 24 * 60 * 60 * 1000;
 
 const { Pool } = pg;
 
@@ -64,6 +67,9 @@ export class DataStore {
       reports: [],
       loginHistory: [],
       auditLogs: [],
+      renameHistory: [],
+      avatars: createDefaultAvatarCatalog(),
+      meta: { nextPlayerSeq: 1 },
       config: defaultServerConfig(initialVideoPasskey),
     };
   }
@@ -80,7 +86,35 @@ export class DataStore {
       this.loadFromFile();
     }
 
+    this.normalizeLoadedState();
     await this.ensureSuperAdmin(superAdminUsername, superAdminPassword);
+  }
+
+  normalizeLoadedState() {
+    if (!Array.isArray(this.state.renameHistory)) this.state.renameHistory = [];
+    if (!Array.isArray(this.state.avatars) || this.state.avatars.length === 0) {
+      this.state.avatars = createDefaultAvatarCatalog();
+    }
+    if (!this.state.meta || typeof this.state.meta !== 'object') {
+      this.state.meta = { nextPlayerSeq: 1 };
+    }
+    let maxSeq = Number(this.state.meta.nextPlayerSeq || 1) - 1;
+    for (const [pid, pl] of Object.entries(this.state.players || {})) {
+      const m = /^P(\d+)$/.exec(pid);
+      if (m) {
+        maxSeq = Math.max(maxSeq, Number(m[1]));
+      }
+      if (!Array.isArray(pl.ownedAvatars)) pl.ownedAvatars = [];
+      if (pl.equippedAvatarId === undefined) pl.equippedAvatarId = null;
+      if (pl.identitySet === undefined) {
+        pl.identitySet = Boolean(pl.name && pl.name !== 'Royal Player');
+      }
+      if (pl.identityRegisteredAt === undefined) {
+        pl.identityRegisteredAt = pl.createdAt || Date.now();
+      }
+      if (pl.lastUsernameChangeAt === undefined) pl.lastUsernameChangeAt = null;
+    }
+    this.state.meta.nextPlayerSeq = Math.max(1, maxSeq + 1);
   }
 
   async initPostgresTables() {
@@ -163,6 +197,7 @@ export class DataStore {
         manageReports: true,
         muteSuspend: true,
         closeRooms: true,
+        renamePlayers: true,
       },
       createdAt: Date.now(),
     });
@@ -192,6 +227,44 @@ export class DataStore {
     return Object.values(this.state.players);
   }
 
+  async allocatePlayerId() {
+    if (!this.state.meta) this.state.meta = { nextPlayerSeq: 1 };
+    let seq = Math.max(1, Number(this.state.meta.nextPlayerSeq || 1));
+    let candidate = `P${String(seq).padStart(3, '0')}`;
+    while (this.state.players[candidate]) {
+      seq += 1;
+      candidate = `P${String(seq).padStart(3, '0')}`;
+    }
+    this.state.meta.nextPlayerSeq = seq + 1;
+    await this.saveKey('meta');
+    return candidate;
+  }
+
+  isUsernameTaken(name, excludePlayerId = null) {
+    const target = String(name || '').trim().toLowerCase();
+    if (!target) return false;
+    return Object.values(this.state.players).some(
+      (p) =>
+        p.playerId !== excludePlayerId &&
+        p.identitySet !== false &&
+        String(p.name || '').trim().toLowerCase() === target
+    );
+  }
+
+  getNextUsernameChangeAt(player) {
+    if (!player) return null;
+    const anchor = Number(player.lastUsernameChangeAt || player.identityRegisteredAt || player.createdAt || 0);
+    if (!anchor) return null;
+    return anchor + USERNAME_CHANGE_COOLDOWN_MS;
+  }
+
+  async deletePlayer(playerId) {
+    if (this.state.players[playerId]) {
+      delete this.state.players[playerId];
+      await this.saveKey('players');
+    }
+  }
+
   async upsertPlayer(playerId, patch = {}) {
     const now = Date.now();
     const prev = this.state.players[playerId];
@@ -199,37 +272,66 @@ export class DataStore {
       this.state.players[playerId] = {
         playerId,
         name: patch.name || 'Royal Player',
+        identitySet: Boolean(patch.identitySet),
+        identityRegisteredAt: patch.identityRegisteredAt || now,
+        lastUsernameChangeAt: patch.lastUsernameChangeAt ?? null,
         avatar: patch.avatar || '👑',
+        equippedAvatarId: patch.equippedAvatarId ?? null,
+        ownedAvatars: Array.isArray(patch.ownedAvatars) ? patch.ownedAvatars : [],
         country: patch.country || 'IN',
         coins: Number.isFinite(patch.coins) ? patch.coins : 2500,
-        gems: 50,
-        xp: 120,
-        wins: 0,
-        matchesPlayed: 0,
-        captures: 0,
-        sixesRolled: 0,
-        winStreak: 0,
-        bestStreak: 0,
-        dailyClaimDay: 0,
-        lastDailyClaimDate: null,
-        lastSpinAt: null,
-        banned: false,
-        banReason: '',
-        suspendedUntil: null,
-        muted: false,
+        gems: Number.isFinite(patch.gems) ? patch.gems : 50,
+        xp: Number.isFinite(patch.xp) ? patch.xp : 120,
+        wins: Number.isFinite(patch.wins) ? patch.wins : 0,
+        matchesPlayed: Number.isFinite(patch.matchesPlayed) ? patch.matchesPlayed : 0,
+        captures: Number.isFinite(patch.captures) ? patch.captures : 0,
+        sixesRolled: Number.isFinite(patch.sixesRolled) ? patch.sixesRolled : 0,
+        winStreak: Number.isFinite(patch.winStreak) ? patch.winStreak : 0,
+        bestStreak: Number.isFinite(patch.bestStreak) ? patch.bestStreak : 0,
+        dailyClaimDay: Number.isFinite(patch.dailyClaimDay) ? patch.dailyClaimDay : 0,
+        lastDailyClaimDate: patch.lastDailyClaimDate ?? null,
+        lastSpinAt: patch.lastSpinAt ?? null,
+        banned: Boolean(patch.banned),
+        banReason: patch.banReason || '',
+        suspendedUntil: patch.suspendedUntil ?? null,
+        muted: Boolean(patch.muted),
         lastIp: patch.lastIp || '',
         lastSeenAt: now,
-        createdAt: now,
+        createdAt: patch.createdAt || now,
       };
     } else {
       this.state.players[playerId] = {
         ...prev,
         ...patch,
+        ownedAvatars: Array.isArray(patch.ownedAvatars)
+          ? patch.ownedAvatars
+          : Array.isArray(prev.ownedAvatars)
+            ? prev.ownedAvatars
+            : [],
         lastSeenAt: now,
       };
     }
     await this.saveKey('players');
     return this.state.players[playerId];
+  }
+
+  async addRenameHistory({ playerId, oldName, newName, changeType = 'player', adminId = null, adminUsername = null }) {
+    const entry = {
+      id: `ren_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
+      playerId,
+      oldName: String(oldName || ''),
+      newName: String(newName || ''),
+      changeType,
+      adminId,
+      adminUsername,
+      createdAt: Date.now(),
+    };
+    this.state.renameHistory.unshift(entry);
+    if (this.state.renameHistory.length > 1000) {
+      this.state.renameHistory = this.state.renameHistory.slice(0, 1000);
+    }
+    await this.saveKey('renameHistory');
+    return entry;
   }
 
   async addTransaction({ playerId, amount, reason, actor = 'system' }) {

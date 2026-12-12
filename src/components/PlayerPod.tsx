@@ -2,6 +2,7 @@ import React, { useEffect, useRef } from 'react';
 import { Mic, MicOff, Bot, Video } from 'lucide-react';
 import type { GiftEvent, PlayerColor, PlayerInfo } from '../types/game';
 import { Dice3D } from './Dice3D';
+import { AvatarDisplay } from './AvatarDisplay';
 
 interface PlayerPodProps {
   player?: PlayerInfo;
@@ -169,7 +170,7 @@ export const PlayerPod: React.FC<PlayerPodProps> = ({
               )}
             </>
           ) : (
-            player.avatar
+            <AvatarDisplay avatar={player.avatar} alt={player.name} emojiClassName="text-lg sm:text-2xl" />
           )}
         </div>
 

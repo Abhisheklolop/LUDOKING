@@ -26,11 +26,15 @@ import {
   getTodayKey,
   loadProfile,
   saveProfile,
+  type AvatarCatalogItem,
   type PlayerProfile,
 } from './utils/retentionStore';
+import { createDefaultAvatarCatalog } from '../shared/avatarCatalog.js';
 import { soundEngine } from './utils/soundEngine';
 import { useVoiceChat } from './hooks/useVoiceChat';
 import { LobbyScreen } from './components/LobbyScreen';
+import { PlayerIdentityScreen } from './components/PlayerIdentityScreen';
+import { AvatarStoreModal } from './components/AvatarStoreModal';
 import { WaitingRoomModal } from './components/WaitingRoomModal';
 import { GameArena } from './components/GameArena';
 import {
@@ -82,6 +86,10 @@ export function App() {
     turnDurationSec?: number;
   } | null>(null);
   const [profile, setProfile] = useState<PlayerProfile>(() => loadProfile());
+  const [avatarCatalog, setAvatarCatalog] = useState<AvatarCatalogItem[]>(
+    () => createDefaultAvatarCatalog() as AvatarCatalogItem[]
+  );
+  const [serverOffsetMs, setServerOffsetMs] = useState(0);
   const [room, setRoom] = useState<RoomState | null>(null);
   const [isRolling, setIsRolling] = useState(false);
   const [stepAnim, setStepAnim] = useState<StepAnimationState | null>(null);
@@ -101,7 +109,7 @@ export function App() {
   const [captureFlashCell, setCaptureFlashCell] = useState<{ row: number; col: number; key: number } | null>(null);
   const [connectionError, setConnectionError] = useState<string | null>(null);
 
-  const [modal, setModal] = useState<'none' | 'daily' | 'shop' | 'stats' | 'settings'>('none');
+  const [modal, setModal] = useState<'none' | 'daily' | 'shop' | 'avatars' | 'stats' | 'settings'>('none');
   const [verifiedVideoPasskey, setVerifiedVideoPasskey] = useState<string | null>(null);
   const [passkeyPrompt, setPasskeyPrompt] = useState<{ code: string; error?: string } | null>(null);
   const [passkeyModalInput, setPasskeyModalInput] = useState('');
@@ -135,7 +143,7 @@ export function App() {
     };
   }, []);
 
-  // Sync player profile & live config with backend server when configured
+  // Sync player profile, identity, avatars & live config with backend server when configured
   useEffect(() => {
     if (isAdminRoute || !hasBackendServer()) return;
     const base = getConfiguredBackendUrl();
@@ -144,17 +152,36 @@ export function App() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         playerId: profile.playerId,
-        name: profile.name,
-        avatar: profile.avatar,
         country: profile.country,
       }),
     })
       .then((r) => r.json())
       .then((res) => {
-        if (res?.ok && res.player) {
+        if (typeof res?.serverNow === 'number') {
+          setServerOffsetMs(res.serverNow - Date.now());
+        }
+        if (Array.isArray(res?.avatars)) {
+          setAvatarCatalog(res.avatars);
+        }
+        if (res?.ok && res.needsIdentity) {
+          setProfile((prev) => {
+            const next: PlayerProfile = { ...prev, identitySet: false };
+            saveProfile(next);
+            return next;
+          });
+        } else if (res?.ok && res.player) {
           setProfile((prev) => {
             const next: PlayerProfile = {
               ...prev,
+              playerId: res.player.playerId || prev.playerId,
+              name: res.player.name || prev.name,
+              identitySet: res.player.identitySet !== false,
+              identityRegisteredAt: res.player.identityRegisteredAt ?? prev.identityRegisteredAt,
+              lastUsernameChangeAt: res.player.lastUsernameChangeAt ?? null,
+              nextUsernameChangeAt: res.player.nextUsernameChangeAt ?? prev.nextUsernameChangeAt,
+              avatar: res.player.avatar || prev.avatar,
+              equippedAvatarId: res.player.equippedAvatarId ?? null,
+              ownedAvatars: Array.isArray(res.player.ownedAvatars) ? res.player.ownedAvatars : prev.ownedAvatars,
               coins: Number.isFinite(res.player.coins) ? res.player.coins : prev.coins,
               xp: Number.isFinite(res.player.xp) ? res.player.xp : prev.xp,
               wins: Number.isFinite(res.player.wins) ? res.player.wins : prev.wins,
@@ -279,6 +306,10 @@ export function App() {
 
     socket.on('connect', () => {
       setConnectionError(null);
+      const latest = loadProfile();
+      if (latest.identitySet && latest.playerId) {
+        socket.emit('register_socket_identity', { playerId: latest.playerId });
+      }
     });
 
     socket.on('room_state', (serverRoom: RoomState) => {
@@ -381,6 +412,30 @@ export function App() {
         coins: typeof upd.coins === 'number' ? upd.coins : prev.coins,
         lastSpinAt: upd.lastSpinAt !== undefined ? upd.lastSpinAt : prev.lastSpinAt,
       }));
+    });
+
+    socket.on('player_identity_sync', (payload: { player?: any; reason?: string }) => {
+      const srvPl = payload?.player;
+      if (!srvPl) return;
+      if (typeof srvPl.serverNow === 'number') {
+        setServerOffsetMs(srvPl.serverNow - Date.now());
+      }
+      updateProfile((prev) => ({
+        ...prev,
+        playerId: srvPl.playerId || prev.playerId,
+        name: srvPl.name || prev.name,
+        identitySet: srvPl.identitySet !== false,
+        identityRegisteredAt: srvPl.identityRegisteredAt ?? prev.identityRegisteredAt,
+        lastUsernameChangeAt: srvPl.lastUsernameChangeAt ?? prev.lastUsernameChangeAt,
+        nextUsernameChangeAt: srvPl.nextUsernameChangeAt ?? prev.nextUsernameChangeAt,
+        avatar: srvPl.avatar || prev.avatar,
+        equippedAvatarId: srvPl.equippedAvatarId ?? null,
+        ownedAvatars: Array.isArray(srvPl.ownedAvatars) ? srvPl.ownedAvatars : prev.ownedAvatars,
+        coins: Number.isFinite(srvPl.coins) ? srvPl.coins : prev.coins,
+      }));
+      if (payload?.reason === 'admin_rename' || payload?.reason === 'admin_reset') {
+        showToast(`Admin updated your username to ${srvPl.name}`, 3200);
+      }
     });
 
     socket.on('player_moderation', (mod: { kicked?: boolean; message?: string }) => {
@@ -876,6 +931,170 @@ export function App() {
     setRoom(null);
   };
 
+  const handleRegisterIdentity = async (
+    username: string,
+    starterAvatar: string
+  ): Promise<{ ok: boolean; error?: string }> => {
+    if (hasBackendServer()) {
+      try {
+        const res = await fetch(`${getConfiguredBackendUrl()}/api/player/register`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            name: username,
+            avatar: starterAvatar,
+            legacyPlayerId: profile.playerId,
+            country: profile.country,
+          }),
+        }).then((r) => r.json());
+
+        if (!res?.ok || !res.player) {
+          return { ok: false, error: res?.error || 'Could not register Player Identity.' };
+        }
+
+        if (typeof res.serverNow === 'number') {
+          setServerOffsetMs(res.serverNow - Date.now());
+        }
+        if (Array.isArray(res.avatars)) {
+          setAvatarCatalog(res.avatars);
+        }
+
+        updateProfile((prev) => ({
+          ...prev,
+          playerId: res.player.playerId,
+          name: res.player.name,
+          avatar: res.player.avatar,
+          equippedAvatarId: res.player.equippedAvatarId ?? null,
+          ownedAvatars: Array.isArray(res.player.ownedAvatars) ? res.player.ownedAvatars : prev.ownedAvatars,
+          identitySet: true,
+          identityRegisteredAt: res.player.identityRegisteredAt,
+          lastUsernameChangeAt: res.player.lastUsernameChangeAt ?? null,
+          nextUsernameChangeAt: res.player.nextUsernameChangeAt ?? null,
+          coins: Number.isFinite(res.player.coins) ? res.player.coins : prev.coins,
+        }));
+
+        if (socketRef.current) {
+          socketRef.current.emit('register_socket_identity', { playerId: res.player.playerId });
+        }
+        return { ok: true };
+      } catch {
+        return { ok: false, error: 'Unable to reach server. Please try again.' };
+      }
+    }
+
+    const now = Date.now();
+    updateProfile((prev) => ({
+      ...prev,
+      name: username,
+      avatar: starterAvatar,
+      identitySet: true,
+      identityRegisteredAt: now,
+      nextUsernameChangeAt: now + 7 * 24 * 60 * 60 * 1000,
+    }));
+    return { ok: true };
+  };
+
+  const handleChangeUsername = async (newUsername: string): Promise<{ ok: boolean; error?: string }> => {
+    if (!hasBackendServer()) {
+      return { ok: false, error: 'Connect to server to change username.' };
+    }
+    try {
+      const res = await fetch(`${getConfiguredBackendUrl()}/api/player/change-username`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ playerId: profile.playerId, newUsername }),
+      }).then((r) => r.json());
+
+      if (typeof res?.serverNow === 'number') {
+        setServerOffsetMs(res.serverNow - Date.now());
+      }
+      if (!res?.ok || !res.player) {
+        if (res?.nextUsernameChangeAt) {
+          updateProfile({ nextUsernameChangeAt: res.nextUsernameChangeAt });
+        }
+        return { ok: false, error: res?.error || 'Could not change username.' };
+      }
+
+      updateProfile((prev) => ({
+        ...prev,
+        name: res.player.name,
+        lastUsernameChangeAt: res.player.lastUsernameChangeAt ?? prev.lastUsernameChangeAt,
+        nextUsernameChangeAt: res.player.nextUsernameChangeAt ?? prev.nextUsernameChangeAt,
+      }));
+      return { ok: true };
+    } catch {
+      return { ok: false, error: 'Network error while changing username.' };
+    }
+  };
+
+  const handleBuyAvatar = async (avatarId: string): Promise<{ ok: boolean; error?: string }> => {
+    if (!hasBackendServer()) {
+      const item = avatarCatalog.find((a) => a.id === avatarId);
+      if (!item || !item.enabled) return { ok: false, error: 'Avatar not found.' };
+      if (profile.ownedAvatars.includes(avatarId)) return { ok: false, error: 'Already owned.' };
+      if (profile.coins < item.price) return { ok: false, error: 'Insufficient coins!' };
+      updateProfile((prev) => ({
+        ...prev,
+        coins: prev.coins - item.price,
+        ownedAvatars: [...prev.ownedAvatars, avatarId],
+        equippedAvatarId: avatarId,
+        avatar: item.image,
+      }));
+      return { ok: true };
+    }
+    try {
+      const res = await fetch(`${getConfiguredBackendUrl()}/api/player/avatars/buy`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ playerId: profile.playerId, avatarId }),
+      }).then((r) => r.json());
+      if (!res?.ok || !res.player) {
+        return { ok: false, error: res?.error || 'Purchase failed.' };
+      }
+      updateProfile((prev) => ({
+        ...prev,
+        coins: res.player.coins,
+        ownedAvatars: Array.isArray(res.player.ownedAvatars) ? res.player.ownedAvatars : prev.ownedAvatars,
+        equippedAvatarId: res.player.equippedAvatarId ?? avatarId,
+        avatar: res.player.avatar || prev.avatar,
+      }));
+      return { ok: true };
+    } catch {
+      return { ok: false, error: 'Network error while buying avatar.' };
+    }
+  };
+
+  const handleEquipAvatar = async (opts: { avatarId?: string; starterEmoji?: string }): Promise<{ ok: boolean; error?: string }> => {
+    if (!hasBackendServer()) {
+      if (opts.avatarId) {
+        const item = avatarCatalog.find((a) => a.id === opts.avatarId);
+        if (!item) return { ok: false, error: 'Avatar not found.' };
+        updateProfile({ equippedAvatarId: opts.avatarId, avatar: item.image });
+      } else if (opts.starterEmoji) {
+        updateProfile({ equippedAvatarId: null, avatar: opts.starterEmoji });
+      }
+      return { ok: true };
+    }
+    try {
+      const res = await fetch(`${getConfiguredBackendUrl()}/api/player/avatars/equip`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ playerId: profile.playerId, ...opts }),
+      }).then((r) => r.json());
+      if (!res?.ok || !res.player) {
+        return { ok: false, error: res?.error || 'Failed to equip avatar.' };
+      }
+      updateProfile((prev) => ({
+        ...prev,
+        equippedAvatarId: res.player.equippedAvatarId ?? null,
+        avatar: res.player.avatar || prev.avatar,
+      }));
+      return { ok: true };
+    } catch {
+      return { ok: false, error: 'Network error while equipping avatar.' };
+    }
+  };
+
   const today = getTodayKey();
   const canClaimDaily = profile.lastDailyClaimDate !== today;
   const canSpinToday = getSpinRemainingMs(profile.lastSpinAt) === 0;
@@ -891,6 +1110,15 @@ export function App() {
           }
           setIsAdminRoute(false);
         }}
+      />
+    );
+  }
+
+  if (!profile.identitySet) {
+    return (
+      <PlayerIdentityScreen
+        initialAvatar={profile.avatar}
+        onComplete={handleRegisterIdentity}
       />
     );
   }
@@ -1045,7 +1273,21 @@ export function App() {
     <>
       <LobbyScreen
         profile={profile}
+        serverOffsetMs={serverOffsetMs}
         onUpdateProfile={updateProfile}
+        onChangeUsername={handleChangeUsername}
+        onEquipStarterAvatar={(emoji) => handleEquipAvatar({ starterEmoji: emoji })}
+        onOpenAvatarStore={() => {
+          if (hasBackendServer()) {
+            fetch(`${getConfiguredBackendUrl()}/api/avatars`)
+              .then((r) => r.json())
+              .then((res) => {
+                if (res?.ok && Array.isArray(res.avatars)) setAvatarCatalog(res.avatars);
+              })
+              .catch(() => {});
+          }
+          setModal('avatars');
+        }}
         onPlayOnline={handlePlayOnline}
         onCreateFriendRoom={handleCreateFriendRoom}
         onJoinFriendRoom={handleJoinFriendRoom}
@@ -1148,6 +1390,16 @@ export function App() {
               });
             }
           }}
+          onClose={() => setModal('none')}
+        />
+      )}
+
+      {modal === 'avatars' && (
+        <AvatarStoreModal
+          profile={profile}
+          avatars={avatarCatalog}
+          onBuyAvatar={handleBuyAvatar}
+          onEquipAvatar={handleEquipAvatar}
           onClose={() => setModal('none')}
         />
       )}

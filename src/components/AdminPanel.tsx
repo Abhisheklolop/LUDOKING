@@ -7,7 +7,11 @@ import {
   Coins,
   Crown,
   DoorClosed,
+  Edit3,
+  Eye,
   Flag,
+  History,
+  ImagePlus,
   KeyRound,
   LayoutDashboard,
   Lock,
@@ -20,6 +24,7 @@ import {
   Settings,
   Shield,
   ShieldAlert,
+  Sparkles,
   Trash2,
   UserCheck,
   UserPlus,
@@ -29,6 +34,7 @@ import {
   X,
 } from 'lucide-react';
 import { getConfiguredBackendUrl, setConfiguredBackendUrl } from '../config/backend';
+import { AvatarDisplay } from './AvatarDisplay';
 
 interface AdminUser {
   id: string;
@@ -39,18 +45,45 @@ interface AdminUser {
     manageReports?: boolean;
     muteSuspend?: boolean;
     closeRooms?: boolean;
+    renamePlayers?: boolean;
   };
 }
 
 type AdminTab =
   | 'dashboard'
   | 'players'
+  | 'avatars'
   | 'rooms'
   | 'reports'
   | 'video'
   | 'economy'
   | 'settings'
   | 'security';
+
+async function fileToResizedAvatarDataUrl(file: File): Promise<string> {
+  const reader = new FileReader();
+  const rawUrl: string = await new Promise((resolve, reject) => {
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(new Error('Failed to read image file.'));
+    reader.readAsDataURL(file);
+  });
+  const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+    const el = new Image();
+    el.onload = () => resolve(el);
+    el.onerror = () => reject(new Error('Invalid image format.'));
+    el.src = rawUrl;
+  });
+  const canvas = document.createElement('canvas');
+  canvas.width = 128;
+  canvas.height = 128;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return rawUrl;
+  const minSide = Math.min(img.width, img.height);
+  const sx = (img.width - minSide) / 2;
+  const sy = (img.height - minSide) / 2;
+  ctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, 128, 128);
+  return canvas.toDataURL('image/webp', 0.85);
+}
 
 const ADMIN_TOKEN_KEY = 'ludo_admin_session_token_v1';
 
@@ -74,6 +107,20 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
   const [config, setConfig] = useState<any>(null);
   const [players, setPlayers] = useState<any[]>([]);
   const [playerQuery, setPlayerQuery] = useState('');
+  const [playerStatusFilter, setPlayerStatusFilter] = useState<'all' | 'online' | 'offline'>('all');
+  const [renameTarget, setRenameTarget] = useState<any | null>(null);
+  const [renameNewName, setRenameNewName] = useState('');
+  const [renameError, setRenameError] = useState<string | null>(null);
+  const [historyModal, setHistoryModal] = useState<{ player: any; history: any[] } | null>(null);
+
+  const [avatarAdminData, setAvatarAdminData] = useState<{ avatars: any[]; stats: any } | null>(null);
+  const [newAvName, setNewAvName] = useState('');
+  const [newAvCategory, setNewAvCategory] = useState<'basic' | 'rare' | 'epic' | 'legendary'>('basic');
+  const [newAvPrice, setNewAvPrice] = useState(1500);
+  const [newAvImage, setNewAvImage] = useState('⚔️');
+  const [editAvTarget, setEditAvTarget] = useState<any | null>(null);
+  const [ownersModalAv, setOwnersModalAv] = useState<any | null>(null);
+
   const [rooms, setRooms] = useState<any[]>([]);
   const [reports, setReports] = useState<any[]>([]);
   const [transactions, setTransactions] = useState<any[]>([]);
@@ -92,6 +139,7 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
     manageReports: true,
     muteSuspend: true,
     closeRooms: true,
+    renamePlayers: false,
   });
   const [credCurrentPw, setCredCurrentPw] = useState('');
   const [credNewUser, setCredNewUser] = useState('');
@@ -163,6 +211,9 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
     if (activeTab === 'players') {
       const res = await apiFetch(`/api/admin/players?q=${encodeURIComponent(playerQuery)}`);
       if (res.ok) setPlayers(res.players || []);
+    } else if (activeTab === 'avatars' && isOwner) {
+      const res = await apiFetch('/api/admin/avatars');
+      if (res.ok) setAvatarAdminData({ avatars: res.avatars || [], stats: res.stats || {} });
     } else if (activeTab === 'rooms') {
       const res = await apiFetch('/api/admin/rooms');
       if (res.ok) setRooms(res.rooms || []);
@@ -320,9 +371,12 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
     );
   }
 
+  const canRenamePlayers = isOwner || Boolean(admin.permissions?.renamePlayers);
+
   const navItems: Array<{ id: AdminTab; label: string; icon: React.ReactNode; ownerOnly?: boolean }> = [
     { id: 'dashboard', label: 'Dashboard', icon: <LayoutDashboard className="w-4 h-4" /> },
-    { id: 'players', label: 'Players', icon: <Users className="w-4 h-4" /> },
+    { id: 'players', label: 'Player Management', icon: <Users className="w-4 h-4" /> },
+    { id: 'avatars', label: 'Avatar Management', icon: <Sparkles className="w-4 h-4" />, ownerOnly: true },
     { id: 'rooms', label: 'Active Rooms', icon: <Activity className="w-4 h-4" /> },
     { id: 'reports', label: 'Reports', icon: <Flag className="w-4 h-4" /> },
     { id: 'video', label: 'Video & Voice', icon: <Video className="w-4 h-4" />, ownerOnly: true },
@@ -506,19 +560,33 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
             </div>
           )}
 
-          {/* ---------------- PLAYERS ---------------- */}
+          {/* ---------------- PLAYER MANAGEMENT ---------------- */}
           {activeTab === 'players' && (
             <div className="space-y-4">
-              <div className="flex gap-2">
-                <div className="relative flex-1">
+              <div className="flex flex-wrap gap-2">
+                <div className="relative flex-1 min-w-[200px]">
                   <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
                   <input
                     type="text"
                     value={playerQuery}
                     onChange={(e) => setPlayerQuery(e.target.value)}
-                    placeholder="Search players by username or ID..."
+                    placeholder="Search players by username or Player ID (e.g. P001)..."
                     className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-[#0c0e1a] border border-purple-500/30 text-sm text-white focus:outline-none focus:border-sky-400"
                   />
+                </div>
+                <div className="flex rounded-xl overflow-hidden border border-purple-500/30 bg-[#0c0e1a]">
+                  {(['all', 'online', 'offline'] as const).map((st) => (
+                    <button
+                      key={st}
+                      type="button"
+                      onClick={() => setPlayerStatusFilter(st)}
+                      className={`px-3 py-2 text-xs font-extrabold capitalize ${
+                        playerStatusFilter === st ? 'bg-purple-600 text-white' : 'text-slate-400 hover:text-white'
+                      }`}
+                    >
+                      {st}
+                    </button>
+                  ))}
                 </div>
                 <button
                   type="button"
@@ -530,161 +598,665 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
               </div>
 
               <div className="space-y-3">
-                {players.length === 0 && (
-                  <div className="text-center text-sm text-slate-500 py-10">No registered players found yet.</div>
-                )}
-                {players.map((pl) => {
-                  const isSuspended = Boolean(pl.suspendedUntil && pl.suspendedUntil > Date.now());
-                  return (
-                    <div
-                      key={pl.playerId}
-                      className="rounded-2xl bg-[#0c0e1a] border border-purple-500/25 p-4 flex flex-col md:flex-row md:items-center justify-between gap-4"
-                    >
-                      <div className="flex items-start gap-3">
-                        <div className="w-11 h-11 rounded-full bg-purple-950 border border-sky-400/50 flex items-center justify-center text-xl shrink-0">
-                          {pl.avatar}
+                {(() => {
+                  const visiblePlayers = players.filter((pl) => {
+                    if (playerStatusFilter === 'online') return Boolean(pl.isOnline);
+                    if (playerStatusFilter === 'offline') return !pl.isOnline;
+                    return true;
+                  });
+                  if (visiblePlayers.length === 0) {
+                    return (
+                      <div className="text-center text-sm text-slate-500 py-10">
+                        No matching players found.
+                      </div>
+                    );
+                  }
+                  return visiblePlayers.map((pl) => {
+                    const isSuspended = Boolean(pl.suspendedUntil && pl.suspendedUntil > Date.now());
+                    return (
+                      <div
+                        key={pl.playerId}
+                        className="rounded-2xl bg-[#0c0e1a] border border-purple-500/25 p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4"
+                      >
+                        <div className="flex items-start gap-3">
+                          <div className="w-11 h-11 rounded-full bg-purple-950 border border-sky-400/50 flex items-center justify-center overflow-hidden shrink-0">
+                            <AvatarDisplay avatar={pl.avatar} alt={pl.name} emojiClassName="text-xl" />
+                          </div>
+                          <div>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="font-extrabold text-sm text-white">{pl.name}</span>
+                              <span className="text-[11px] font-mono px-2 py-0.5 rounded-full bg-sky-500/15 border border-sky-400/30 text-sky-300">
+                                {pl.playerId}
+                              </span>
+                              <span
+                                className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                  pl.isOnline
+                                    ? 'bg-emerald-500/20 text-emerald-300'
+                                    : 'bg-slate-700/50 text-slate-400'
+                                }`}
+                              >
+                                {pl.isOnline ? `Online • Room ${pl.onlineRoom}` : 'Offline'}
+                              </span>
+                              {pl.muted && (
+                                <span className="px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 text-[10px] font-bold">
+                                  Muted
+                                </span>
+                              )}
+                              {isSuspended && (
+                                <span className="px-2 py-0.5 rounded-full bg-orange-500/20 text-orange-300 text-[10px] font-bold">
+                                  Suspended
+                                </span>
+                              )}
+                              {pl.banned && (
+                                <span className="px-2 py-0.5 rounded-full bg-red-500/20 text-red-300 text-[10px] font-bold">
+                                  BANNED
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-[11px] text-slate-400 mt-1 flex flex-wrap gap-x-3 gap-y-1">
+                              <span>🪙 {pl.coins?.toLocaleString()}</span>
+                              <span>Wins: {pl.wins || 0}/{pl.matchesPlayed || 0}</span>
+                              <span>Cuts: {pl.captures || 0}</span>
+                              <span>Avatars: {(pl.ownedAvatars || []).length}</span>
+                              <span>
+                                Last rename:{' '}
+                                {pl.lastUsernameChangeAt ? new Date(pl.lastUsernameChangeAt).toLocaleDateString() : 'Never'}
+                              </span>
+                              <span>
+                                Next eligible:{' '}
+                                {pl.nextUsernameChangeAt ? new Date(pl.nextUsernameChangeAt).toLocaleDateString() : '-'}
+                              </span>
+                            </div>
+                          </div>
                         </div>
-                        <div>
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className="font-extrabold text-sm text-white">{pl.name}</span>
-                            <span className="text-[11px] font-mono text-sky-400">{pl.playerId}</span>
-                            {pl.onlineRoom && (
-                              <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 text-[10px] font-bold">
-                                In Room {pl.onlineRoom}
-                              </span>
-                            )}
-                            {pl.muted && (
-                              <span className="px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 text-[10px] font-bold">
-                                Muted
-                              </span>
-                            )}
-                            {isSuspended && (
-                              <span className="px-2 py-0.5 rounded-full bg-orange-500/20 text-orange-300 text-[10px] font-bold">
-                                Suspended
-                              </span>
-                            )}
-                            {pl.banned && (
-                              <span className="px-2 py-0.5 rounded-full bg-red-500/20 text-red-300 text-[10px] font-bold">
-                                BANNED
-                              </span>
-                            )}
-                          </div>
-                          <div className="text-[11px] text-slate-400 mt-1 flex flex-wrap gap-3">
-                            <span>🪙 {pl.coins?.toLocaleString()}</span>
-                            <span>Wins: {pl.wins || 0}/{pl.matchesPlayed || 0}</span>
-                            <span>Cuts: {pl.captures || 0}</span>
-                            <span>Last seen: {pl.lastSeenAt ? new Date(pl.lastSeenAt).toLocaleString() : '-'}</span>
-                          </div>
+
+                        <div className="flex flex-wrap gap-1.5">
+                          {canRenamePlayers && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setRenameTarget(pl);
+                                  setRenameNewName(pl.name);
+                                  setRenameError(null);
+                                }}
+                                className="px-2.5 py-1.5 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/50 text-sky-200 text-[11px] font-bold flex items-center gap-1"
+                              >
+                                <Edit3 className="w-3.5 h-3.5" /> Edit / Rename
+                              </button>
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  const r = await apiFetch(`/api/admin/players/${pl.playerId}/rename`, {
+                                    method: 'POST',
+                                    body: JSON.stringify({ reset: true }),
+                                  });
+                                  if (r.ok) {
+                                    showNotice(`Reset username to ${r.player.name}`);
+                                    loadTabData();
+                                  } else {
+                                    showNotice(r.error || 'Reset failed');
+                                  }
+                                }}
+                                className="px-2.5 py-1.5 rounded-lg bg-indigo-500/20 hover:bg-indigo-500/30 border border-indigo-400/40 text-indigo-200 text-[11px] font-bold"
+                              >
+                                Reset Name
+                              </button>
+                            </>
+                          )}
+
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              const r = await apiFetch(`/api/admin/players/${pl.playerId}/history`);
+                              if (r.ok) {
+                                setHistoryModal({ player: r.player || pl, history: r.history || [] });
+                              }
+                            }}
+                            className="px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/15 border border-white/15 text-slate-200 text-[11px] font-bold flex items-center gap-1"
+                          >
+                            <History className="w-3.5 h-3.5" /> History ({pl.renameCount || 0})
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              const r = await apiFetch(`/api/admin/players/${pl.playerId}/report-username`, {
+                                method: 'POST',
+                                body: JSON.stringify({ reason: `Inappropriate username flagged: ${pl.name}` }),
+                              });
+                              if (r.ok) showNotice(`Reported username for ${pl.playerId}`);
+                            }}
+                            className="px-2.5 py-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 border border-rose-400/40 text-rose-200 text-[11px] font-bold flex items-center gap-1"
+                          >
+                            <Flag className="w-3 h-3" /> Report Name
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              const r = await apiFetch(`/api/admin/players/${pl.playerId}/mute`, {
+                                method: 'POST',
+                                body: JSON.stringify({ muted: !pl.muted }),
+                              });
+                              if (r.ok) {
+                                showNotice(pl.muted ? `Unmuted ${pl.name}` : `Muted ${pl.name}`);
+                                loadTabData();
+                              }
+                            }}
+                            className="px-2.5 py-1.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/40 text-amber-300 text-[11px] font-bold flex items-center gap-1"
+                          >
+                            <VolumeX className="w-3.5 h-3.5" /> {pl.muted ? 'Unmute' : 'Mute'}
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              const r = await apiFetch(`/api/admin/players/${pl.playerId}/suspend`, {
+                                method: 'POST',
+                                body: JSON.stringify({ minutes: isSuspended ? 0 : 60 }),
+                              });
+                              if (r.ok) {
+                                showNotice(isSuspended ? `Unsuspended ${pl.name}` : `Suspended ${pl.name} (60m)`);
+                                loadTabData();
+                              }
+                            }}
+                            className="px-2.5 py-1.5 rounded-lg bg-orange-500/20 hover:bg-orange-500/30 border border-orange-400/40 text-orange-300 text-[11px] font-bold"
+                          >
+                            {isSuspended ? 'Lift Suspend' : 'Suspend 1h'}
+                          </button>
+
+                          {isOwner && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  const r = await apiFetch(`/api/admin/players/${pl.playerId}/coins`, {
+                                    method: 'POST',
+                                    body: JSON.stringify({ delta: 1000, reason: 'Owner Bonus' }),
+                                  });
+                                  if (r.ok) {
+                                    showNotice(`+1,000 coins to ${pl.name}`);
+                                    loadTabData();
+                                  }
+                                }}
+                                className="px-2.5 py-1.5 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/40 text-emerald-300 text-[11px] font-bold"
+                              >
+                                +1k 🪙
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  const r = await apiFetch(`/api/admin/players/${pl.playerId}/coins`, {
+                                    method: 'POST',
+                                    body: JSON.stringify({ delta: -500, reason: 'Admin Adjustment' }),
+                                  });
+                                  if (r.ok) {
+                                    showNotice(`-500 coins from ${pl.name}`);
+                                    loadTabData();
+                                  }
+                                }}
+                                className="px-2.5 py-1.5 rounded-lg bg-purple-500/20 hover:bg-purple-500/30 border border-purple-400/40 text-purple-200 text-[11px] font-bold"
+                              >
+                                -500 🪙
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  const r = await apiFetch(`/api/admin/players/${pl.playerId}/reset-spin`, {
+                                    method: 'POST',
+                                  });
+                                  if (r.ok) showNotice(`Reset 12h spin timer for ${pl.name}`);
+                                }}
+                                className="px-2.5 py-1.5 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/40 text-sky-300 text-[11px] font-bold flex items-center gap-1"
+                              >
+                                <RotateCcw className="w-3 h-3" /> Reset Spin
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  const r = await apiFetch(`/api/admin/players/${pl.playerId}/ban`, {
+                                    method: 'POST',
+                                    body: JSON.stringify({ banned: !pl.banned, reason: 'Policy violation' }),
+                                  });
+                                  if (r.ok) {
+                                    showNotice(pl.banned ? `Unbanned ${pl.name}` : `Banned ${pl.name}`);
+                                    loadTabData();
+                                  }
+                                }}
+                                className="px-2.5 py-1.5 rounded-lg bg-red-500/20 hover:bg-red-500/30 border border-red-400/40 text-red-300 text-[11px] font-bold flex items-center gap-1"
+                              >
+                                <Ban className="w-3 h-3" /> {pl.banned ? 'Unban' : 'Ban'}
+                              </button>
+                            </>
+                          )}
                         </div>
                       </div>
+                    );
+                  });
+                })()}
+              </div>
 
-                      <div className="flex flex-wrap gap-1.5">
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            const r = await apiFetch(`/api/admin/players/${pl.playerId}/mute`, {
-                              method: 'POST',
-                              body: JSON.stringify({ muted: !pl.muted }),
-                            });
-                            if (r.ok) {
-                              showNotice(pl.muted ? `Unmuted ${pl.name}` : `Muted ${pl.name}`);
-                              loadTabData();
-                            }
-                          }}
-                          className="px-2.5 py-1.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/40 text-amber-300 text-[11px] font-bold flex items-center gap-1"
-                        >
-                          <VolumeX className="w-3.5 h-3.5" /> {pl.muted ? 'Unmute' : 'Mute'}
-                        </button>
+              {/* Force Rename Modal */}
+              {renameTarget && (
+                <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
+                  <form
+                    onSubmit={async (e) => {
+                      e.preventDefault();
+                      setRenameError(null);
+                      const r = await apiFetch(`/api/admin/players/${renameTarget.playerId}/rename`, {
+                        method: 'POST',
+                        body: JSON.stringify({ newUsername: renameNewName }),
+                      });
+                      if (r.ok) {
+                        showNotice(`Renamed ${renameTarget.playerId} to ${r.player.name}`);
+                        setRenameTarget(null);
+                        loadTabData();
+                      } else {
+                        setRenameError(r.error || 'Could not rename player.');
+                      }
+                    }}
+                    className="w-full max-w-md rounded-2xl bg-[#0c0e1a] border border-sky-400/50 p-5 space-y-4 shadow-2xl"
+                  >
+                    <div className="flex items-center justify-between">
+                      <h3 className="font-display text-base font-extrabold text-sky-300">
+                        Force Rename Player ({renameTarget.playerId})
+                      </h3>
+                      <button
+                        type="button"
+                        onClick={() => setRenameTarget(null)}
+                        className="text-slate-400 hover:text-white"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+                    <div className="text-xs text-slate-400">
+                      Current username: <span className="text-white font-bold">{renameTarget.name}</span>. Overrides 7-day cooldown and syncs live to rooms & boards.
+                    </div>
+                    <input
+                      type="text"
+                      autoFocus
+                      maxLength={18}
+                      value={renameNewName}
+                      onChange={(e) => setRenameNewName(e.target.value)}
+                      placeholder="Enter new username (3–18 chars)"
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-[#06070f] border border-purple-500/40 text-sm font-bold text-white"
+                    />
+                    {renameError && (
+                      <div className="text-xs font-bold text-red-400">{renameError}</div>
+                    )}
+                    <div className="flex justify-end gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setRenameTarget(null)}
+                        className="px-4 py-2 rounded-xl bg-white/10 text-xs font-bold text-slate-200"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="submit"
+                        className="px-4 py-2 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 text-xs font-extrabold"
+                      >
+                        Confirm & Sync Live
+                      </button>
+                    </div>
+                  </form>
+                </div>
+              )}
 
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            const r = await apiFetch(`/api/admin/players/${pl.playerId}/suspend`, {
-                              method: 'POST',
-                              body: JSON.stringify({ minutes: isSuspended ? 0 : 60 }),
-                            });
-                            if (r.ok) {
-                              showNotice(isSuspended ? `Unsuspended ${pl.name}` : `Suspended ${pl.name} (60m)`);
-                              loadTabData();
-                            }
-                          }}
-                          className="px-2.5 py-1.5 rounded-lg bg-orange-500/20 hover:bg-orange-500/30 border border-orange-400/40 text-orange-300 text-[11px] font-bold"
-                        >
-                          {isSuspended ? 'Lift Suspend' : 'Suspend 1h'}
-                        </button>
+              {/* Rename History Modal */}
+              {historyModal && (
+                <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
+                  <div className="w-full max-w-lg rounded-2xl bg-[#0c0e1a] border border-purple-500/40 p-5 space-y-3 shadow-2xl">
+                    <div className="flex items-center justify-between">
+                      <h3 className="font-display text-base font-extrabold text-purple-300">
+                        Username Change History — {historyModal.player?.name} ({historyModal.player?.playerId})
+                      </h3>
+                      <button
+                        type="button"
+                        onClick={() => setHistoryModal(null)}
+                        className="text-slate-400 hover:text-white"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+                    <div className="max-h-72 overflow-y-auto space-y-2 text-xs">
+                      {historyModal.history.length === 0 ? (
+                        <div className="text-slate-500 py-6 text-center">No username changes recorded yet.</div>
+                      ) : (
+                        historyModal.history.map((h) => (
+                          <div key={h.id} className="rounded-xl bg-white/5 px-3 py-2.5 flex flex-wrap justify-between gap-2">
+                            <div>
+                              <span className="text-slate-400 line-through">{h.oldName}</span>
+                              <span className="mx-2 text-sky-400">→</span>
+                              <span className="text-white font-extrabold">{h.newName}</span>
+                              <div className="text-[11px] text-slate-400 mt-0.5">
+                                Type:{' '}
+                                <span className={h.changeType === 'admin' ? 'text-amber-300 font-bold' : 'text-emerald-300 font-bold'}>
+                                  {h.changeType === 'admin' ? `Admin (${h.adminUsername || h.adminId})` : 'Player'}
+                                </span>
+                              </div>
+                            </div>
+                            <span className="text-[10px] text-slate-400">
+                              {new Date(h.createdAt).toLocaleString()}
+                            </span>
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
 
-                        {isOwner && (
-                          <>
-                            <button
-                              type="button"
-                              onClick={async () => {
-                                const r = await apiFetch(`/api/admin/players/${pl.playerId}/coins`, {
-                                  method: 'POST',
-                                  body: JSON.stringify({ delta: 1000, reason: 'Owner Bonus' }),
-                                });
-                                if (r.ok) {
-                                  showNotice(`+1,000 coins to ${pl.name}`);
-                                  loadTabData();
-                                }
-                              }}
-                              className="px-2.5 py-1.5 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/40 text-emerald-300 text-[11px] font-bold"
-                            >
-                              +1k 🪙
-                            </button>
+          {/* ---------------- AVATAR MANAGEMENT (OWNER ONLY) ---------------- */}
+          {activeTab === 'avatars' && isOwner && avatarAdminData && (
+            <div className="space-y-6">
+              {/* Stats Row */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                {[
+                  { label: 'Total Avatars', value: avatarAdminData.stats?.totalAvatars ?? 0, cls: 'text-purple-300 border-purple-500/40' },
+                  { label: 'Enabled in Store', value: avatarAdminData.stats?.enabledAvatars ?? 0, cls: 'text-emerald-300 border-emerald-500/40' },
+                  { label: 'Total Purchases', value: avatarAdminData.stats?.totalPurchases ?? 0, cls: 'text-sky-300 border-sky-500/40' },
+                  { label: 'Coins Spent', value: (avatarAdminData.stats?.totalRevenue ?? 0).toLocaleString(), cls: 'text-amber-300 border-amber-500/40' },
+                ].map((c) => (
+                  <div key={c.label} className={`rounded-2xl bg-[#0c0e1a] border p-4 ${c.cls}`}>
+                    <div className="text-[11px] text-slate-400 font-bold uppercase">{c.label}</div>
+                    <div className="font-display text-2xl font-extrabold mt-1">{c.value}</div>
+                  </div>
+                ))}
+              </div>
 
-                            <button
-                              type="button"
-                              onClick={async () => {
-                                const r = await apiFetch(`/api/admin/players/${pl.playerId}/coins`, {
-                                  method: 'POST',
-                                  body: JSON.stringify({ delta: -500, reason: 'Admin Adjustment' }),
-                                });
-                                if (r.ok) {
-                                  showNotice(`-500 coins from ${pl.name}`);
-                                  loadTabData();
-                                }
-                              }}
-                              className="px-2.5 py-1.5 rounded-lg bg-purple-500/20 hover:bg-purple-500/30 border border-purple-400/40 text-purple-200 text-[11px] font-bold"
-                            >
-                              -500 🪙
-                            </button>
+              {/* Create New Avatar Form */}
+              <div className="rounded-2xl bg-[#0c0e1a] border border-purple-500/30 p-5 space-y-4">
+                <h3 className="font-display text-base font-extrabold text-sky-300 flex items-center gap-2">
+                  <ImagePlus className="w-4 h-4" /> Add New Premium Avatar
+                </h3>
+                <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                  <input
+                    type="text"
+                    value={newAvName}
+                    onChange={(e) => setNewAvName(e.target.value)}
+                    placeholder="Avatar Name (e.g. Cyber King)"
+                    className="px-3 py-2 rounded-xl bg-[#06070f] border border-purple-500/30 text-xs text-white"
+                  />
+                  <select
+                    value={newAvCategory}
+                    onChange={(e) => {
+                      const cat = e.target.value as any;
+                      setNewAvCategory(cat);
+                      const defaults: Record<string, number> = { basic: 1500, rare: 3500, epic: 6000, legendary: 9000 };
+                      setNewAvPrice(defaults[cat] || 1500);
+                    }}
+                    className="px-3 py-2 rounded-xl bg-[#06070f] border border-purple-500/30 text-xs text-white"
+                  >
+                    <option value="basic">Basic (1,000–2,000)</option>
+                    <option value="rare">Rare (3,000–4,000)</option>
+                    <option value="epic">Epic (5,000–7,000)</option>
+                    <option value="legendary">Legendary (8,000–10,000)</option>
+                  </select>
+                  <input
+                    type="number"
+                    min={1000}
+                    max={10000}
+                    step={100}
+                    value={newAvPrice}
+                    onChange={(e) => setNewAvPrice(Number(e.target.value))}
+                    placeholder="Price (1,000 - 10,000)"
+                    className="px-3 py-2 rounded-xl bg-[#06070f] border border-purple-500/30 text-xs text-amber-300 font-bold"
+                  />
+                  <input
+                    type="text"
+                    value={newAvImage}
+                    onChange={(e) => setNewAvImage(e.target.value)}
+                    placeholder="Emoji or https:// image URL"
+                    className="px-3 py-2 rounded-xl bg-[#06070f] border border-purple-500/30 text-xs text-white"
+                  />
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-3">
+                    <div className="w-12 h-12 rounded-full border-2 border-amber-400 bg-blue-950 flex items-center justify-center overflow-hidden">
+                      <AvatarDisplay avatar={newAvImage} alt="Preview" emojiClassName="text-2xl" />
+                    </div>
+                    <label className="px-3 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-xs font-bold text-slate-200 cursor-pointer">
+                      Upload Image File
+                      <input
+                        type="file"
+                        accept="image/*"
+                        className="hidden"
+                        onChange={async (e) => {
+                          const f = e.target.files?.[0];
+                          if (!f) return;
+                          try {
+                            const url = await fileToResizedAvatarDataUrl(f);
+                            setNewAvImage(url);
+                          } catch {
+                            showNotice('Could not read uploaded image');
+                          }
+                        }}
+                      />
+                    </label>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const r = await apiFetch('/api/admin/avatars', {
+                        method: 'POST',
+                        body: JSON.stringify({
+                          name: newAvName,
+                          category: newAvCategory,
+                          price: newAvPrice,
+                          image: newAvImage,
+                          enabled: true,
+                        }),
+                      });
+                      if (r.ok) {
+                        setNewAvName('');
+                        showNotice(`Added avatar: ${r.avatar.name}`);
+                        loadTabData();
+                      } else {
+                        showNotice(r.error || 'Failed to add avatar');
+                      }
+                    }}
+                    className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-purple-600 to-sky-500 text-white font-extrabold text-xs"
+                  >
+                    Create Avatar
+                  </button>
+                </div>
+              </div>
 
-                            <button
-                              type="button"
-                              onClick={async () => {
-                                const r = await apiFetch(`/api/admin/players/${pl.playerId}/reset-spin`, {
-                                  method: 'POST',
-                                });
-                                if (r.ok) showNotice(`Reset 12h spin timer for ${pl.name}`);
-                              }}
-                              className="px-2.5 py-1.5 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/40 text-sky-300 text-[11px] font-bold flex items-center gap-1"
-                            >
-                              <RotateCcw className="w-3 h-3" /> Reset Spin
-                            </button>
-
-                            <button
-                              type="button"
-                              onClick={async () => {
-                                const r = await apiFetch(`/api/admin/players/${pl.playerId}/ban`, {
-                                  method: 'POST',
-                                  body: JSON.stringify({ banned: !pl.banned, reason: 'Policy violation' }),
-                                });
-                                if (r.ok) {
-                                  showNotice(pl.banned ? `Unbanned ${pl.name}` : `Banned ${pl.name}`);
-                                  loadTabData();
-                                }
-                              }}
-                              className="px-2.5 py-1.5 rounded-lg bg-red-500/20 hover:bg-red-500/30 border border-red-400/40 text-red-300 text-[11px] font-bold flex items-center gap-1"
-                            >
-                              <Ban className="w-3 h-3" /> {pl.banned ? 'Unban' : 'Ban'}
-                            </button>
-                          </>
-                        )}
+              {/* Avatar List */}
+              <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+                {avatarAdminData.avatars.map((av) => (
+                  <div key={av.id} className="rounded-2xl bg-[#0c0e1a] border border-purple-500/25 p-4 space-y-3">
+                    <div className="flex items-center gap-3">
+                      <div className="w-12 h-12 rounded-full border-2 border-amber-400/70 bg-blue-950 flex items-center justify-center overflow-hidden shrink-0">
+                        <AvatarDisplay avatar={av.image} alt={av.name} emojiClassName="text-2xl" />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="font-extrabold text-sm text-white truncate">{av.name}</div>
+                        <div className="text-[11px] flex items-center gap-2 mt-0.5">
+                          <span className="uppercase font-bold text-purple-300">{av.category}</span>
+                          <span className="text-amber-300 font-extrabold">🪙 {av.price.toLocaleString()}</span>
+                        </div>
+                        <div className="text-[10px] text-slate-400">
+                          Bought by {av.purchaseCount} player{av.purchaseCount === 1 ? '' : 's'}
+                        </div>
                       </div>
                     </div>
-                  );
-                })}
+
+                    <div className="flex flex-wrap gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setEditAvTarget({ ...av })}
+                        className="px-2.5 py-1.5 rounded-lg bg-sky-500/20 border border-sky-400/40 text-sky-300 text-[11px] font-bold flex items-center gap-1"
+                      >
+                        <Edit3 className="w-3 h-3" /> Edit
+                      </button>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const r = await apiFetch(`/api/admin/avatars/${av.id}`, {
+                            method: 'PATCH',
+                            body: JSON.stringify({ enabled: !av.enabled }),
+                          });
+                          if (r.ok) {
+                            showNotice(`${av.name} ${r.avatar.enabled ? 'enabled' : 'disabled'}`);
+                            loadTabData();
+                          }
+                        }}
+                        className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold border ${
+                          av.enabled
+                            ? 'bg-emerald-500/20 border-emerald-400/40 text-emerald-300'
+                            : 'bg-red-500/20 border-red-400/40 text-red-300'
+                        }`}
+                      >
+                        {av.enabled ? 'Enabled' : 'Disabled'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setOwnersModalAv(av)}
+                        className="px-2.5 py-1.5 rounded-lg bg-white/10 text-slate-200 text-[11px] font-bold flex items-center gap-1"
+                      >
+                        <Eye className="w-3 h-3" /> Owners ({av.purchaseCount})
+                      </button>
+                    </div>
+                  </div>
+                ))}
               </div>
+
+              {/* Edit Avatar Modal */}
+              {editAvTarget && (
+                <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
+                  <form
+                    onSubmit={async (e) => {
+                      e.preventDefault();
+                      const r = await apiFetch(`/api/admin/avatars/${editAvTarget.id}`, {
+                        method: 'PATCH',
+                        body: JSON.stringify({
+                          name: editAvTarget.name,
+                          category: editAvTarget.category,
+                          price: editAvTarget.price,
+                          image: editAvTarget.image,
+                          enabled: editAvTarget.enabled,
+                        }),
+                      });
+                      if (r.ok) {
+                        showNotice(`Updated ${r.avatar.name}`);
+                        setEditAvTarget(null);
+                        loadTabData();
+                      } else {
+                        showNotice(r.error || 'Update failed');
+                      }
+                    }}
+                    className="w-full max-w-md rounded-2xl bg-[#0c0e1a] border border-sky-400/50 p-5 space-y-3 shadow-2xl"
+                  >
+                    <div className="flex items-center justify-between">
+                      <h3 className="font-display text-base font-extrabold text-sky-300">Edit Avatar</h3>
+                      <button type="button" onClick={() => setEditAvTarget(null)} className="text-slate-400 hover:text-white">
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+                    <input
+                      type="text"
+                      value={editAvTarget.name}
+                      onChange={(e) => setEditAvTarget((p: any) => ({ ...p, name: e.target.value }))}
+                      placeholder="Avatar Name"
+                      className="w-full px-3 py-2 rounded-xl bg-[#06070f] border border-purple-500/30 text-xs text-white"
+                    />
+                    <div className="grid grid-cols-2 gap-2">
+                      <select
+                        value={editAvTarget.category}
+                        onChange={(e) => setEditAvTarget((p: any) => ({ ...p, category: e.target.value }))}
+                        className="px-3 py-2 rounded-xl bg-[#06070f] border border-purple-500/30 text-xs text-white"
+                      >
+                        <option value="basic">Basic</option>
+                        <option value="rare">Rare</option>
+                        <option value="epic">Epic</option>
+                        <option value="legendary">Legendary</option>
+                      </select>
+                      <input
+                        type="number"
+                        min={1000}
+                        max={10000}
+                        value={editAvTarget.price}
+                        onChange={(e) => setEditAvTarget((p: any) => ({ ...p, price: Number(e.target.value) }))}
+                        className="px-3 py-2 rounded-xl bg-[#06070f] border border-purple-500/30 text-xs text-amber-300 font-bold"
+                      />
+                    </div>
+                    <div className="flex items-center gap-3">
+                      <div className="w-12 h-12 rounded-full border-2 border-amber-400 bg-blue-950 flex items-center justify-center overflow-hidden shrink-0">
+                        <AvatarDisplay avatar={editAvTarget.image} alt={editAvTarget.name} emojiClassName="text-2xl" />
+                      </div>
+                      <label className="px-3 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-xs font-bold text-slate-200 cursor-pointer">
+                        Upload New Image
+                        <input
+                          type="file"
+                          accept="image/*"
+                          className="hidden"
+                          onChange={async (e) => {
+                            const f = e.target.files?.[0];
+                            if (!f) return;
+                            try {
+                              const url = await fileToResizedAvatarDataUrl(f);
+                              setEditAvTarget((p: any) => ({ ...p, image: url }));
+                            } catch {
+                              showNotice('Invalid image file');
+                            }
+                          }}
+                        />
+                      </label>
+                    </div>
+                    <input
+                      type="text"
+                      value={editAvTarget.image}
+                      onChange={(e) => setEditAvTarget((p: any) => ({ ...p, image: e.target.value }))}
+                      placeholder="Emoji, Data URI, or https:// URL"
+                      className="w-full px-3 py-2 rounded-xl bg-[#06070f] border border-purple-500/30 text-xs text-white"
+                    />
+                    <div className="flex justify-end gap-2 pt-2">
+                      <button type="button" onClick={() => setEditAvTarget(null)} className="px-4 py-2 rounded-xl bg-white/10 text-xs font-bold">
+                        Cancel
+                      </button>
+                      <button type="submit" className="px-4 py-2 rounded-xl bg-sky-500 text-slate-950 text-xs font-extrabold">
+                        Save Avatar
+                      </button>
+                    </div>
+                  </form>
+                </div>
+              )}
+
+              {/* Owners List Modal */}
+              {ownersModalAv && (
+                <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
+                  <div className="w-full max-w-md rounded-2xl bg-[#0c0e1a] border border-purple-500/40 p-5 space-y-3 shadow-2xl">
+                    <div className="flex items-center justify-between">
+                      <h3 className="font-display text-base font-extrabold text-amber-300">
+                        Owners of {ownersModalAv.name}
+                      </h3>
+                      <button type="button" onClick={() => setOwnersModalAv(null)} className="text-slate-400 hover:text-white">
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+                    <div className="max-h-64 overflow-y-auto space-y-1.5 text-xs">
+                      {(ownersModalAv.owners || []).length === 0 ? (
+                        <div className="text-slate-500 py-5 text-center">No players have purchased this avatar yet.</div>
+                      ) : (
+                        ownersModalAv.owners.map((o: any) => (
+                          <div key={o.playerId} className="bg-white/5 px-3 py-2 rounded-xl flex justify-between">
+                            <span className="font-bold text-white">{o.name}</span>
+                            <span className="font-mono text-sky-300">{o.playerId}</span>
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  </div>
+                </div>
+              )}
             </div>
           )}
 
@@ -1219,6 +1791,7 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
                         ['manageReports', 'Handle Reports'],
                         ['muteSuspend', 'Mute / Suspend'],
                         ['closeRooms', 'Close Rooms'],
+                        ['renamePlayers', 'Force Rename Players'],
                       ] as const
                     ).map(([k, label]) => (
                       <label key={k} className="flex items-center gap-1.5 cursor-pointer">
@@ -1271,7 +1844,26 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
                         {!a.active && <span className="text-red-400 font-bold">DISABLED</span>}
                       </div>
                       {a.role === 'moderator' && (
-                        <div className="flex gap-2">
+                        <div className="flex flex-wrap gap-2">
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              await apiFetch(`/api/admin/security/moderators/${a.id}`, {
+                                method: 'PATCH',
+                                body: JSON.stringify({
+                                  permissions: { ...a.permissions, renamePlayers: !a.permissions?.renamePlayers },
+                                }),
+                              });
+                              loadTabData();
+                            }}
+                            className={`px-2.5 py-1 rounded-lg text-xs font-bold border ${
+                              a.permissions?.renamePlayers
+                                ? 'bg-sky-500/20 border-sky-400/40 text-sky-300'
+                                : 'bg-white/5 border-white/15 text-slate-400'
+                            }`}
+                          >
+                            {a.permissions?.renamePlayers ? 'Rename: ON' : 'Rename: OFF'}
+                          </button>
                           <button
                             type="button"
                             onClick={async () => {
