@@ -24,7 +24,6 @@ import {
   safeEqual,
   sanitizeAvatar,
   sanitizeChatText,
-  sanitizeCoins,
   sanitizeCountry,
   sanitizeGiftEmoji,
   sanitizeName,
@@ -32,6 +31,8 @@ import {
   sanitizeRoomCode,
   secureRandomInt,
 } from './security.js';
+import { DataStore } from './db.js';
+import { createApiRouter, getPublicConfig } from './adminRoutes.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -41,12 +42,20 @@ loadEnvFile(path.join(ROOT_DIR, '.env'));
 
 const PORT = Number(process.env.PORT || 3001);
 const STEP_MS = 145;
-const VIDEO_ROOM_PASSKEY = String(process.env.VIDEO_ROOM_PASSKEY || '').trim();
+const INITIAL_VIDEO_PASSKEY = String(process.env.VIDEO_ROOM_PASSKEY || '2007').trim();
 const ALLOWED_ORIGINS = parseAllowedOrigins(process.env.ALLOWED_ORIGINS);
+const ADMIN_SESSION_TTL_HOURS = Math.max(1, Number(process.env.ADMIN_SESSION_TTL_HOURS || 8));
 
-if (!VIDEO_ROOM_PASSKEY) {
-  console.warn('[SECURITY] VIDEO_ROOM_PASSKEY is not set in environment; Video Call Rooms will reject all passkeys.');
-}
+const db = new DataStore({
+  databaseUrl: process.env.DATABASE_URL || '',
+  dataFilePath: process.env.DATA_FILE_PATH || path.join(ROOT_DIR, 'data', 'db.json'),
+  initialVideoPasskey: INITIAL_VIDEO_PASSKEY,
+});
+
+await db.init({
+  superAdminUsername: process.env.SUPER_ADMIN_USERNAME || 'owner',
+  superAdminPassword: process.env.SUPER_ADMIN_PASSWORD || '',
+});
 
 const rateLimiter = new SlidingRateLimiter();
 
@@ -67,7 +76,7 @@ app.use(
         fontSrc: ["'self'", 'https://fonts.gstatic.com', 'data:'],
         imgSrc: ["'self'", 'data:', 'blob:'],
         mediaSrc: ["'self'", 'blob:', 'mediastream:'],
-        connectSrc: ["'self'", 'ws:', 'wss:'],
+        connectSrc: ["'self'", 'ws:', 'wss:', 'https:'],
         objectSrc: ["'none'"],
         frameAncestors: ["'none'"],
       },
@@ -83,12 +92,11 @@ app.use(
   })
 );
 
-app.use(express.json({ limit: '16kb' }));
+app.use(express.json({ limit: '32kb' }));
 
-// Rate limit API endpoints
 app.use('/api', (req, res, next) => {
   const ip = getClientIp(req);
-  if (!rateLimiter.allow(`http:${ip}`, 60, 60000)) {
+  if (!rateLimiter.allow(`http:${ip}`, 120, 60000)) {
     return res.status(429).json({ ok: false, error: 'Too many requests. Please slow down.' });
   }
   return next();
@@ -104,12 +112,26 @@ const io = new Server(server, {
   maxHttpBufferSize: 32 * 1024,
 });
 
-// In-memory room & matchmaking store
+// In-memory active rooms & matchmaking store
 const rooms = new Map();
 const onlineQueues = {
   2: [],
   4: [],
 };
+
+app.use(
+  '/api',
+  createApiRouter({
+    db,
+    rooms,
+    io,
+    rateLimiter,
+    sessionTtlHours: ADMIN_SESSION_TTL_HOURS,
+    onConfigUpdated: (updatedConfig) => {
+      io.emit('server_config_update', getPublicConfig(updatedConfig));
+    },
+  })
+);
 
 function generateRoomCode() {
   const chars = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
@@ -139,6 +161,11 @@ function sanitizePlayer(p) {
   };
 }
 
+function getCurrentTurnDurationMs() {
+  const sec = Number(db.getConfig().turnDurationSec || 15);
+  return Math.max(5000, Math.min(60000, sec * 1000)) || TURN_DURATION_MS;
+}
+
 function serializeRoom(room) {
   return {
     code: room.code,
@@ -155,6 +182,7 @@ function serializeRoom(room) {
     consecutiveSixes: room.consecutiveSixes,
     rankings: room.rankings,
     turnDeadline: room.turnDeadline,
+    turnDurationMs: getCurrentTurnDurationMs(),
     serverNow: Date.now(),
     lastEvent: room.lastEvent,
     chatHistory: room.chatHistory.slice(-40),
@@ -181,8 +209,22 @@ function broadcastRoom(room) {
 }
 
 function isPasskeyValid(entered) {
-  if (!VIDEO_ROOM_PASSKEY) return false;
-  return safeEqual(String(entered || '').trim(), VIDEO_ROOM_PASSKEY);
+  const currentPasskey = String(db.getConfig().videoPasskey || '').trim();
+  if (!currentPasskey) return false;
+  return safeEqual(String(entered || '').trim(), currentPasskey);
+}
+
+function checkPlayerRestriction(playerId) {
+  const rec = db.getPlayer(playerId);
+  if (!rec) return null;
+  if (rec.banned) {
+    return rec.banReason ? `Banned: ${rec.banReason}` : 'Your account has been banned.';
+  }
+  if (rec.suspendedUntil && rec.suspendedUntil > Date.now()) {
+    const minsLeft = Math.ceil((rec.suspendedUntil - Date.now()) / 60000);
+    return `Account temporarily suspended (${minsLeft} min remaining).`;
+  }
+  return null;
 }
 
 function scheduleTurnLifecycle(room) {
@@ -192,10 +234,10 @@ function scheduleTurnLifecycle(room) {
   const activePlayer = room.players.find((p) => p.color === room.turnColor);
   if (!activePlayer) return;
 
-  room.turnDeadline = Date.now() + TURN_DURATION_MS;
+  const turnMs = getCurrentTurnDurationMs();
+  room.turnDeadline = Date.now() + turnMs;
   broadcastRoom(room);
 
-  // 15-second turn timeout -> pass turn to next player
   room.turnTimer = setTimeout(() => {
     if (room.status !== 'playing') return;
     if (room.phase === 'ANIMATING') return;
@@ -224,7 +266,7 @@ function scheduleTurnLifecycle(room) {
 
     io.to(room.code).emit('turn_timed_out', room.lastEvent);
     scheduleTurnLifecycle(room);
-  }, TURN_DURATION_MS);
+  }, turnMs);
 
   if (activePlayer.isBot) {
     room.botTimer = setTimeout(() => {
@@ -252,8 +294,8 @@ function handleRoll(room, player) {
 
   clearRoomTimers(room);
 
-  // Cryptographically strong RNG for server-authoritative dice roll
   const roll = secureRandomInt(1, 7);
+  const tripleSixRule = db.getConfig().rules?.tripleSixForfeit !== false;
   const nextSixes = roll === 6 ? room.consecutiveSixes + 1 : 0;
 
   room.diceValue = roll;
@@ -265,7 +307,14 @@ function handleRoll(room, player) {
     consecutiveSixes: nextSixes,
   });
 
-  if (nextSixes >= 3) {
+  if (roll === 6 && !player.isBot) {
+    const rec = db.getPlayer(player.playerId);
+    if (rec) {
+      db.upsertPlayer(player.playerId, { sixesRolled: (rec.sixesRolled || 0) + 1 }).catch(() => {});
+    }
+  }
+
+  if (tripleSixRule && nextSixes >= 3) {
     room.lastEvent = {
       type: 'TRIPLE_SIX',
       color: player.color,
@@ -314,7 +363,7 @@ function handleRoll(room, player) {
     at: Date.now(),
   };
 
-  if (movable.length === 1) {
+  if (movable.length === 1 && db.getConfig().rules?.autoMoveSingle !== false) {
     broadcastRoom(room);
     room.animTimer = setTimeout(() => {
       if (room.status === 'playing' && room.turnColor === player.color && room.phase === 'MOVE') {
@@ -325,6 +374,43 @@ function handleRoll(room, player) {
   }
 
   scheduleTurnLifecycle(room);
+}
+
+async function recordMatchCompletion(room) {
+  try {
+    const cfg = db.getConfig();
+    await db.updateConfig({ totalGamesPlayed: (cfg.totalGamesPlayed || 0) + 1 });
+    for (const p of room.players) {
+      if (p.isBot) continue;
+      const rec = db.getPlayer(p.playerId);
+      if (!rec) continue;
+      const rank = room.rankings.indexOf(p.color);
+      const won = rank === 0;
+      const coinGain = won ? 500 : rank === 1 ? 150 : 50;
+      const nextStreak = won ? (rec.winStreak || 0) + 1 : 0;
+      const nextCoins = (rec.coins || 0) + coinGain;
+      await db.upsertPlayer(p.playerId, {
+        coins: nextCoins,
+        xp: (rec.xp || 0) + (won ? 120 : 45),
+        matchesPlayed: (rec.matchesPlayed || 0) + 1,
+        wins: (rec.wins || 0) + (won ? 1 : 0),
+        winStreak: nextStreak,
+        bestStreak: Math.max(rec.bestStreak || 0, nextStreak),
+      });
+      await db.addTransaction({
+        playerId: p.playerId,
+        amount: coinGain,
+        reason: won ? `Match Victory (#1 in ${room.code})` : `Match Reward (#${rank + 1} in ${room.code})`,
+        actor: 'system',
+      });
+      p.coins = nextCoins;
+      if (p.socketId) {
+        io.to(p.socketId).emit('player_economy_sync', { coins: nextCoins });
+      }
+    }
+  } catch {
+    // non-fatal stats persistence error
+  }
 }
 
 function handleMove(room, player, tokenIndex) {
@@ -346,6 +432,13 @@ function handleMove(room, player, tokenIndex) {
     consecutiveSixes: room.consecutiveSixes,
     rankings: room.rankings,
   });
+
+  if (transition.captures.length > 0 && !player.isBot) {
+    const rec = db.getPlayer(player.playerId);
+    if (rec) {
+      db.upsertPlayer(player.playerId, { captures: (rec.captures || 0) + transition.captures.length }).catch(() => {});
+    }
+  }
 
   room.tokens = transition.tokens;
   room.rankings = transition.rankings;
@@ -372,12 +465,13 @@ function handleMove(room, player, tokenIndex) {
     (transition.captures.length > 0 ? 450 : 180) +
     (transition.reachedHome ? 320 : 0);
 
-  room.animTimer = setTimeout(() => {
+  room.animTimer = setTimeout(async () => {
     if (transition.gameOver) {
       room.status = 'finished';
       room.phase = 'ROLL';
       room.diceValue = null;
       room.turnDeadline = null;
+      await recordMatchCompletion(room);
       broadcastRoom(room);
       return;
     }
@@ -458,9 +552,14 @@ function findRoomBySocket(socketId) {
 
 io.on('connection', (socket) => {
   const clientIp = getClientIp(socket);
+  socket.emit('server_config_update', getPublicConfig(db.getConfig()));
 
-  // Server-only passkey check for unlocking Lobby Settings Video Call section
   socket.on('verify_video_passkey', (payload = {}, ack) => {
+    const cfg = db.getConfig();
+    if (!cfg.videoEnabled || !cfg.features?.videoRooms || cfg.callPermission === 'disabled') {
+      if (ack) ack({ ok: false, error: 'Video calling is currently disabled by Admin.' });
+      return;
+    }
     if (rateLimiter.isLimited(`passkey_fail:${clientIp}`, 8, 300000)) {
       if (ack) ack({ ok: false, error: 'Too many passkey attempts. Please wait a few minutes.' });
       return;
@@ -474,14 +573,34 @@ io.on('connection', (socket) => {
     }
   });
 
-  socket.on('create_room', (payload = {}, ack) => {
+  socket.on('create_room', async (payload = {}, ack) => {
     if (!rateLimiter.allow(`room_op:${clientIp}`, 15, 60000)) {
       if (ack) ack({ ok: false, error: 'Too many room requests. Please wait a moment.' });
       return;
     }
 
+    const cfg = db.getConfig();
+    if (cfg.maintenanceMode) {
+      if (ack) ack({ ok: false, error: 'Server is in Maintenance Mode. Please try again later.' });
+      return;
+    }
+
+    const mode = payload?.mode === 'online' ? 'online' : 'friends';
+    if (mode === 'online' && cfg.features?.onlineMode === false) {
+      if (ack) ack({ ok: false, error: 'Play Online is temporarily disabled by Admin.' });
+      return;
+    }
+    if (mode === 'friends' && cfg.features?.friendsMode === false) {
+      if (ack) ack({ ok: false, error: 'Play With Friends is temporarily disabled by Admin.' });
+      return;
+    }
+
     const roomType = payload?.roomType === 'video' ? 'video' : 'standard';
     if (roomType === 'video') {
+      if (!cfg.videoEnabled || cfg.features?.videoRooms === false || cfg.callPermission === 'disabled') {
+        if (ack) ack({ ok: false, error: 'Video Call Rooms are currently disabled by Admin.' });
+        return;
+      }
       if (rateLimiter.isLimited(`passkey_fail:${clientIp}`, 8, 300000)) {
         if (ack) ack({ ok: false, requiresPasskey: true, error: 'Too many passkey attempts. Please wait.' });
         return;
@@ -493,6 +612,20 @@ io.on('connection', (socket) => {
       }
     }
 
+    const playerId = sanitizePlayerId(payload?.playerId, socket.id);
+    const restriction = checkPlayerRestriction(playerId);
+    if (restriction) {
+      if (ack) ack({ ok: false, error: restriction });
+      return;
+    }
+
+    const storedPlayer = await db.upsertPlayer(playerId, {
+      name: sanitizeName(payload?.name, 'Player 1'),
+      avatar: sanitizeAvatar(payload?.avatar, '😎'),
+      country: sanitizeCountry(payload?.country),
+      lastIp: clientIp,
+    });
+
     const code = generateRoomCode();
     const clampedPlayers = [2, 3, 4].includes(Number(payload?.maxPlayers)) ? Number(payload.maxPlayers) : 4;
     const activeColors = getActiveColorsForCount(clampedPlayers);
@@ -500,20 +633,21 @@ io.on('connection', (socket) => {
 
     const room = {
       code,
-      mode: payload?.mode === 'online' ? 'online' : 'friends',
+      mode,
       roomType,
       maxPlayers: clampedPlayers,
       status: 'waiting',
+      createdAt: Date.now(),
       activeColors,
       players: [
         {
-          playerId: sanitizePlayerId(payload?.playerId, socket.id),
+          playerId,
           seatToken,
           socketId: socket.id,
-          name: sanitizeName(payload?.name, 'Player 1'),
-          avatar: sanitizeAvatar(payload?.avatar, '😎'),
-          country: sanitizeCountry(payload?.country),
-          coins: sanitizeCoins(payload?.coins),
+          name: storedPlayer.name,
+          avatar: storedPlayer.avatar,
+          country: storedPlayer.country,
+          coins: storedPlayer.coins,
           color: activeColors[0],
           isBot: false,
           isHost: true,
@@ -554,7 +688,7 @@ io.on('connection', (socket) => {
     if (ack) ack({ ok: true, room: serializeRoom(room), seatToken });
   });
 
-  socket.on('join_room', (payload = {}, ack) => {
+  socket.on('join_room', async (payload = {}, ack) => {
     if (!rateLimiter.allow(`room_op:${clientIp}`, 20, 60000)) {
       if (ack) ack({ ok: false, error: 'Too many join attempts. Please wait a moment.' });
       return;
@@ -568,25 +702,37 @@ io.on('connection', (socket) => {
     }
 
     const playerId = sanitizePlayerId(payload?.playerId, '');
+    if (playerId) {
+      const restriction = checkPlayerRestriction(playerId);
+      if (restriction) {
+        if (ack) ack({ ok: false, error: restriction });
+        return;
+      }
+    }
+
     const providedSeatToken = String(payload?.seatToken || '');
 
-    // Authenticated reconnection check
     const existing = playerId ? room.players.find((p) => p.playerId === playerId && !p.isBot) : null;
     if (existing) {
       if (!existing.seatToken || !safeEqual(providedSeatToken, existing.seatToken)) {
         if (ack) ack({ ok: false, error: 'Unauthorized reconnection: invalid seat token.' });
         return;
       }
-      if (room.roomType === 'video' && !isPasskeyValid(payload?.passkey)) {
-        // Already authenticated seat with valid seatToken can rejoin without re-entering passkey
-      }
       existing.socketId = socket.id;
       existing.connected = true;
       existing.name = sanitizeName(payload?.name, existing.name);
       existing.avatar = sanitizeAvatar(payload?.avatar, existing.avatar);
+      const stored = await db.upsertPlayer(playerId, { name: existing.name, avatar: existing.avatar, lastIp: clientIp });
+      existing.coins = stored.coins;
       socket.join(code);
       broadcastRoom(room);
       if (ack) ack({ ok: true, room: serializeRoom(room), seatToken: existing.seatToken });
+      return;
+    }
+
+    const cfg = db.getConfig();
+    if (cfg.maintenanceMode) {
+      if (ack) ack({ ok: false, error: 'Server is in Maintenance Mode.' });
       return;
     }
 
@@ -617,18 +763,25 @@ io.on('connection', (socket) => {
       return;
     }
 
-    const seatColor = room.activeColors[room.players.length];
-    const newSeatToken = generateSeatToken();
-    const cleanName = sanitizeName(payload?.name, `Player ${room.players.length + 1}`);
-
-    room.players.push({
-      playerId: sanitizePlayerId(payload?.playerId, socket.id),
-      seatToken: newSeatToken,
-      socketId: socket.id,
-      name: cleanName,
+    const finalPlayerId = sanitizePlayerId(payload?.playerId, socket.id);
+    const storedPlayer = await db.upsertPlayer(finalPlayerId, {
+      name: sanitizeName(payload?.name, `Player ${room.players.length + 1}`),
       avatar: sanitizeAvatar(payload?.avatar, '😄'),
       country: sanitizeCountry(payload?.country),
-      coins: sanitizeCoins(payload?.coins),
+      lastIp: clientIp,
+    });
+
+    const seatColor = room.activeColors[room.players.length];
+    const newSeatToken = generateSeatToken();
+
+    room.players.push({
+      playerId: finalPlayerId,
+      seatToken: newSeatToken,
+      socketId: socket.id,
+      name: storedPlayer.name,
+      avatar: storedPlayer.avatar,
+      country: storedPlayer.country,
+      coins: storedPlayer.coins,
       color: seatColor,
       isBot: false,
       isHost: false,
@@ -642,7 +795,7 @@ io.on('connection', (socket) => {
     room.chatHistory.push({
       id: `sys_${Date.now()}_${secureRandomInt(1000, 9999)}`,
       system: true,
-      text: `${cleanName} joined the table!`,
+      text: `${storedPlayer.name} joined the table!`,
       timestamp: Date.now(),
     });
 
@@ -651,11 +804,35 @@ io.on('connection', (socket) => {
     if (ack) ack({ ok: true, room: serializeRoom(room), seatToken: newSeatToken });
   });
 
-  socket.on('find_online_match', (payload = {}, ack) => {
+  socket.on('find_online_match', async (payload = {}, ack) => {
     if (!rateLimiter.allow(`room_op:${clientIp}`, 15, 60000)) {
       if (ack) ack({ ok: false, error: 'Too many matchmaking requests. Please wait.' });
       return;
     }
+
+    const cfg = db.getConfig();
+    if (cfg.maintenanceMode) {
+      if (ack) ack({ ok: false, error: 'Server is in Maintenance Mode.' });
+      return;
+    }
+    if (cfg.features?.onlineMode === false) {
+      if (ack) ack({ ok: false, error: 'Play Online is temporarily disabled by Admin.' });
+      return;
+    }
+
+    const cleanPlayerId = sanitizePlayerId(payload?.playerId, socket.id);
+    const restriction = checkPlayerRestriction(cleanPlayerId);
+    if (restriction) {
+      if (ack) ack({ ok: false, error: restriction });
+      return;
+    }
+
+    const storedPlayer = await db.upsertPlayer(cleanPlayerId, {
+      name: sanitizeName(payload?.name, 'Player'),
+      avatar: sanitizeAvatar(payload?.avatar, '😎'),
+      country: sanitizeCountry(payload?.country),
+      lastIp: clientIp,
+    });
 
     const playerCount = Number(payload?.maxPlayers) === 2 ? 2 : 4;
     const queue = onlineQueues[playerCount];
@@ -680,16 +857,17 @@ io.on('connection', (socket) => {
         roomType: 'standard',
         maxPlayers: playerCount,
         status: 'waiting',
+        createdAt: Date.now(),
         activeColors,
         players: [
           {
-            playerId: sanitizePlayerId(payload?.playerId, socket.id),
+            playerId: cleanPlayerId,
             seatToken,
             socketId: socket.id,
-            name: sanitizeName(payload?.name, 'Player'),
-            avatar: sanitizeAvatar(payload?.avatar, '😎'),
-            country: sanitizeCountry(payload?.country),
-            coins: sanitizeCoins(payload?.coins),
+            name: storedPlayer.name,
+            avatar: storedPlayer.avatar,
+            country: storedPlayer.country,
+            coins: storedPlayer.coins,
             color: activeColors[0],
             isBot: false,
             isHost: true,
@@ -728,7 +906,6 @@ io.on('connection', (socket) => {
       return;
     }
 
-    const cleanPlayerId = sanitizePlayerId(payload?.playerId, socket.id);
     let seatToken;
     const existing = targetRoom.players.find((p) => p.playerId === cleanPlayerId);
     if (existing) {
@@ -746,10 +923,10 @@ io.on('connection', (socket) => {
         playerId: cleanPlayerId,
         seatToken,
         socketId: socket.id,
-        name: sanitizeName(payload?.name, 'Online Player'),
-        avatar: sanitizeAvatar(payload?.avatar, '🌟'),
-        country: sanitizeCountry(payload?.country),
-        coins: sanitizeCoins(payload?.coins),
+        name: storedPlayer.name,
+        avatar: storedPlayer.avatar,
+        country: storedPlayer.country,
+        coins: storedPlayer.coins,
         color: seatColor,
         isBot: false,
         isHost: false,
@@ -806,10 +983,15 @@ io.on('connection', (socket) => {
 
   socket.on('send_chat', ({ code, text, quickChat = false } = {}) => {
     if (!rateLimiter.allow(`chat:${socket.id}`, 12, 10000)) return;
+    if (db.getConfig().features?.chat === false) return;
     const room = rooms.get(sanitizeRoomCode(code));
     if (!room) return;
     const player = room.players.find((p) => p.socketId === socket.id && p.connected);
     if (!player) return;
+    if (db.getPlayer(player.playerId)?.muted) {
+      io.to(socket.id).emit('player_moderation', { muted: true, message: 'You are muted by a moderator.' });
+      return;
+    }
     const cleanText = sanitizeChatText(text);
     if (!cleanText) return;
 
@@ -832,6 +1014,7 @@ io.on('connection', (socket) => {
 
   socket.on('send_gift', ({ code, toColor, emoji, label } = {}) => {
     if (!rateLimiter.allow(`chat:${socket.id}`, 12, 10000)) return;
+    if (db.getConfig().features?.gifts === false) return;
     const room = rooms.get(sanitizeRoomCode(code));
     if (!room) return;
     const player = room.players.find((p) => p.socketId === socket.id && p.connected);
@@ -852,10 +1035,21 @@ io.on('connection', (socket) => {
 
   socket.on('mic_state', ({ code, isMicOn, isSpeaking } = {}) => {
     if (!rateLimiter.allow(`media:${socket.id}`, 25, 10000)) return;
+    const cfg = db.getConfig();
+    if (!cfg.voiceEnabled || cfg.features?.voiceChat === false || cfg.callPermission === 'disabled') return;
     const room = rooms.get(sanitizeRoomCode(code));
     if (!room) return;
     const player = room.players.find((p) => p.socketId === socket.id && p.connected);
     if (!player) return;
+
+    if (isMicOn && db.getPlayer(player.playerId)?.muted) {
+      io.to(socket.id).emit('player_moderation', { muted: true, message: 'Your mic is muted by a moderator.' });
+      return;
+    }
+    if (isMicOn && cfg.callPermission === 'hosts_only' && !player.isHost) {
+      io.to(socket.id).emit('player_moderation', { message: 'Only room hosts can start calls right now.' });
+      return;
+    }
 
     if (typeof isMicOn === 'boolean') player.isMicOn = isMicOn;
     if (typeof isSpeaking === 'boolean') player.isSpeaking = isSpeaking;
@@ -871,10 +1065,13 @@ io.on('connection', (socket) => {
 
   socket.on('camera_state', ({ code, isCameraOn } = {}) => {
     if (!rateLimiter.allow(`media:${socket.id}`, 20, 10000)) return;
+    const cfg = db.getConfig();
+    if (!cfg.videoEnabled || cfg.features?.videoRooms === false || cfg.callPermission === 'disabled') return;
     const room = rooms.get(sanitizeRoomCode(code));
     if (!room || room.roomType !== 'video') return;
     const player = room.players.find((p) => p.socketId === socket.id && p.connected);
     if (!player) return;
+    if (isCameraOn && cfg.callPermission === 'hosts_only' && !player.isHost) return;
 
     player.isCameraOn = Boolean(isCameraOn);
     io.to(room.code).emit('peer_camera_update', {
@@ -885,7 +1082,6 @@ io.on('connection', (socket) => {
     });
   });
 
-  // Scoped WebRTC signaling: only relay between verified peers inside the same room
   socket.on('webrtc_offer', ({ targetSocketId, sdp, code } = {}) => {
     if (!rateLimiter.allow(`rtc_sig:${socket.id}`, 24, 10000)) return;
     if (!targetSocketId || !sdp) return;
@@ -919,7 +1115,6 @@ io.on('connection', (socket) => {
   });
 
   socket.on('webrtc_ice', ({ targetSocketId, candidate, code } = {}) => {
-    // High burst allowance for ICE candidates during 4-player video setup
     if (!rateLimiter.allow(`rtc_ice:${socket.id}`, 120, 10000)) return;
     if (!targetSocketId || !candidate) return;
     const room = rooms.get(sanitizeRoomCode(code));
@@ -1025,7 +1220,7 @@ app.get('/api/health', (_req, res) => {
   res.json({ ok: true, activeRooms: rooms.size, uptime: process.uptime() });
 });
 
-// Serve built production frontend ONLY (never expose server/, shared/, tests/, or .env)
+// Serve built production frontend ONLY (never expose server/, shared/, tests/, data/, or .env)
 const distDir = path.join(ROOT_DIR, 'dist');
 app.use(express.static(distDir, { dotfiles: 'ignore' }));
 app.get('*', (req, res, next) => {
@@ -1034,7 +1229,7 @@ app.get('*', (req, res, next) => {
   }
   res.sendFile(path.join(distDir, 'index.html'), (err) => {
     if (err) {
-      res.status(200).send('Ludo King Royale API Server running. Run `npm run build` or `npm run dev`.');
+      res.status(200).send('Ludo King Royale API Server running.');
     }
   });
 });

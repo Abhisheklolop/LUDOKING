@@ -16,10 +16,21 @@ import { soundEngine } from '../utils/soundEngine';
 /* ---------- DAILY REWARD & LUCKY SPIN MODAL ---------- */
 export const DailyRewardModal: React.FC<{
   profile: PlayerProfile;
-  onClaimDaily: (amount: number) => void;
+  dailyRewardsOverride?: number[];
+  spinPrizesOverride?: number[];
+  onClaimDaily: (amount: number) => void | Promise<void>;
   onSpinReward: (amount: number) => void;
+  onRequestServerSpin?: () => Promise<{ ok: boolean; prizeIndex?: number; reward?: number; error?: string }>;
   onClose: () => void;
-}> = ({ profile, onClaimDaily, onSpinReward, onClose }) => {
+}> = ({
+  profile,
+  dailyRewardsOverride,
+  spinPrizesOverride,
+  onClaimDaily,
+  onSpinReward,
+  onRequestServerSpin,
+  onClose,
+}) => {
   const today = getTodayKey();
   const canClaim = profile.lastDailyClaimDate !== today;
 
@@ -40,27 +51,51 @@ export const DailyRewardModal: React.FC<{
   const spinRemainingMs = getSpinRemainingMs(profile.lastSpinAt, nowMs);
   const canSpin = spinRemainingMs === 0;
 
-  const prizes = [200, 500, 350, 1000, 250, 750];
+  const dailyList =
+    Array.isArray(dailyRewardsOverride) && dailyRewardsOverride.length === 7
+      ? dailyRewardsOverride
+      : DAILY_REWARDS;
+  const prizes =
+    Array.isArray(spinPrizesOverride) && spinPrizesOverride.length === 6
+      ? spinPrizesOverride
+      : [200, 500, 350, 1000, 250, 750];
 
-  const handleSpin = () => {
+  const handleSpin = async () => {
     if (!canSpin || spinning) return;
     setSpinning(true);
     setSpinResult(null);
     soundEngine.playDiceRoll();
 
-    const prizeIdx = Math.floor(Math.random() * prizes.length);
+    let prizeIdx = Math.floor(Math.random() * prizes.length);
+    let reward = prizes[prizeIdx];
+    let serverHandled = false;
+
+    if (onRequestServerSpin) {
+      const srv = await onRequestServerSpin();
+      if (!srv.ok) {
+        setSpinning(false);
+        return;
+      }
+      if (typeof srv.prizeIndex === 'number' && typeof srv.reward === 'number') {
+        prizeIdx = srv.prizeIndex % prizes.length;
+        reward = srv.reward;
+        serverHandled = true;
+      }
+    }
+
     const sliceCenterDeg = prizeIdx * 60 + 30;
     const targetMod = (360 - sliceCenterDeg) % 360;
     const currentMod = ((spinAngle % 360) + 360) % 360;
     const delta = ((targetMod - currentMod + 360) % 360) + 360 * 5;
     setSpinAngle((prev) => prev + delta);
 
-    const reward = prizes[prizeIdx];
     spinTimerRef.current = window.setTimeout(() => {
       setSpinning(false);
       setSpinResult(reward);
       soundEngine.playHomeReached();
-      onSpinReward(reward);
+      if (!serverHandled) {
+        onSpinReward(reward);
+      }
     }, 2400);
   };
 
@@ -84,7 +119,7 @@ export const DailyRewardModal: React.FC<{
 
         {/* 7-Day Streak Grid */}
         <div className="grid grid-cols-4 gap-2 mb-4">
-          {DAILY_REWARDS.map((amt, idx) => {
+          {dailyList.map((amt, idx) => {
             const claimed = idx < profile.dailyClaimDay;
             const isNext = idx === profile.dailyClaimDay && canClaim;
             return (
@@ -110,14 +145,14 @@ export const DailyRewardModal: React.FC<{
           type="button"
           disabled={!canClaim}
           onClick={() => {
-            const amt = DAILY_REWARDS[profile.dailyClaimDay % DAILY_REWARDS.length];
+            const amt = dailyList[profile.dailyClaimDay % dailyList.length];
             soundEngine.playHomeReached();
             onClaimDaily(amt);
           }}
           className="w-full py-2.5 rounded-2xl bg-gradient-to-b from-emerald-400 to-emerald-600 disabled:opacity-45 text-slate-950 font-extrabold text-sm mb-5 shadow"
         >
           {canClaim
-            ? `Claim Day ${profile.dailyClaimDay + 1} Bonus (+${DAILY_REWARDS[profile.dailyClaimDay % DAILY_REWARDS.length]} 🪙)`
+            ? `Claim Day ${profile.dailyClaimDay + 1} Bonus (+${dailyList[profile.dailyClaimDay % dailyList.length]} 🪙)`
             : 'Daily Bonus Claimed Today ✓'}
         </button>
 

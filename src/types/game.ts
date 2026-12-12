@@ -54,6 +54,7 @@ export interface RoomState {
   consecutiveSixes: number;
   rankings: PlayerColor[];
   turnDeadline: number | null;
+  turnDurationMs?: number;
   serverNow?: number;
   lastEvent?: Record<string, unknown> | null;
   chatHistory: ChatMessage[];

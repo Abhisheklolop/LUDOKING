@@ -67,6 +67,7 @@ interface GameArenaProps {
   soundEnabled: boolean;
   onToggleSound: () => void;
   onOpenSettings: () => void;
+  onReportPlayer?: (targetPlayerId: string, targetName: string, reason: string) => void;
 }
 
 export const GameArena: React.FC<GameArenaProps> = ({
@@ -99,6 +100,7 @@ export const GameArena: React.FC<GameArenaProps> = ({
   soundEnabled,
   onToggleSound,
   onOpenSettings,
+  onReportPlayer,
 }) => {
   const [chatOpen, setChatOpen] = useState(false);
   const [unreadCount, setUnreadCount] = useState(0);
@@ -136,13 +138,14 @@ export const GameArena: React.FC<GameArenaProps> = ({
     prevMsgCountRef.current = room.chatHistory.length;
   }, [chatOpen, room.chatHistory.length]);
 
+  const effectiveTurnMs = room.turnDurationMs || TURN_DURATION_MS;
   const timeRemainingMs = useMemo(() => {
-    if (!room.turnDeadline || room.status !== 'playing') return TURN_DURATION_MS;
+    if (!room.turnDeadline || room.status !== 'playing') return effectiveTurnMs;
     return Math.max(0, room.turnDeadline - nowMs);
-  }, [nowMs, room.status, room.turnDeadline]);
+  }, [effectiveTurnMs, nowMs, room.status, room.turnDeadline]);
 
   const timeRemainingSec = timeRemainingMs / 1000;
-  const timerPct = timeRemainingMs / TURN_DURATION_MS;
+  const timerPct = timeRemainingMs / effectiveTurnMs;
 
   // Tick warning sound on last 3 seconds
   useEffect(() => {
@@ -570,6 +573,20 @@ export const GameArena: React.FC<GameArenaProps> = ({
               </button>
             ))}
           </div>
+
+          {onReportPlayer && effectiveGiftTarget && playerByColor[effectiveGiftTarget] && playerByColor[effectiveGiftTarget]!.playerId !== myPlayerId && !playerByColor[effectiveGiftTarget]!.isBot && (
+            <button
+              type="button"
+              onClick={() => {
+                const target = playerByColor[effectiveGiftTarget]!;
+                onReportPlayer(target.playerId, target.name, 'In-game player report');
+                setGiftPanelOpen(false);
+              }}
+              className="mt-2.5 w-full py-1.5 rounded-xl bg-red-500/20 hover:bg-red-500/30 border border-red-400/40 text-red-200 text-[10px] font-bold"
+            >
+              Report {playerByColor[effectiveGiftTarget]!.name}
+            </button>
+          )}
         </div>
       )}
 

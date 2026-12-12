@@ -32,6 +32,8 @@ interface LobbyScreenProps {
   canClaimDaily: boolean;
   canSpinToday: boolean;
   connectionError?: string | null;
+  announcement?: string;
+  maintenanceMode?: boolean;
 }
 
 const AVATARS = ['👑', '😎', '🦁', '🦊', '🐼', '🐯', '🚀', '💎', '🦋', '🔥'];
@@ -51,6 +53,8 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
   canClaimDaily,
   canSpinToday,
   connectionError,
+  announcement,
+  maintenanceMode,
 }) => {
   const [activeSheet, setActiveSheet] = useState<'none' | 'online' | 'friends' | 'computer' | 'passplay'>('none');
   const [playerCount, setPlayerCount] = useState<2 | 3 | 4>(4);
@@ -174,6 +178,18 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
       {connectionError && (
         <div className="relative z-20 max-w-lg mx-auto mt-3 px-4 py-2 rounded-xl bg-red-600/90 border border-red-300 text-xs sm:text-sm font-bold text-center shadow-lg">
           {connectionError}
+        </div>
+      )}
+
+      {(maintenanceMode || announcement) && (
+        <div
+          className={`relative z-20 max-w-xl w-[92%] mx-auto mt-2.5 px-4 py-2 rounded-xl text-xs font-extrabold text-center shadow-lg border ${
+            maintenanceMode
+              ? 'bg-amber-500/90 border-yellow-200 text-slate-950'
+              : 'bg-blue-950/85 border-amber-400/50 text-amber-200'
+          }`}
+        >
+          {maintenanceMode ? '🛠️ Server Maintenance Mode is active — online rooms paused briefly.' : `📢 ${announcement}`}
         </div>
       )}
 

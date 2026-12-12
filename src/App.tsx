@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { io } from 'socket.io-client';
 import { P2PRoomClient } from './utils/p2pRoomClient';
+import { getConfiguredBackendUrl, hasBackendServer } from './config/backend';
+import { AdminPanel } from './components/AdminPanel';
 import {
   TURN_DURATION_MS,
   chooseBestBotMove,
@@ -65,6 +67,20 @@ function storeSeatToken(code: string, seatToken?: string) {
 }
 
 export function App() {
+  const [isAdminRoute, setIsAdminRoute] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    const p = window.location.pathname.toLowerCase();
+    const h = window.location.hash.toLowerCase();
+    const q = new URLSearchParams(window.location.search);
+    return p === '/admin' || p.endsWith('/admin') || h.startsWith('#/admin') || q.get('admin') === '1';
+  });
+  const [serverConfig, setServerConfig] = useState<{
+    dailyRewards?: number[];
+    spinPrizes?: number[];
+    announcement?: string;
+    maintenanceMode?: boolean;
+    turnDurationSec?: number;
+  } | null>(null);
   const [profile, setProfile] = useState<PlayerProfile>(() => loadProfile());
   const [room, setRoom] = useState<RoomState | null>(null);
   const [isRolling, setIsRolling] = useState(false);
@@ -103,6 +119,61 @@ export function App() {
   useEffect(() => {
     soundEngine.enabled = profile.soundEnabled;
   }, [profile.soundEnabled]);
+
+  useEffect(() => {
+    const syncRoute = () => {
+      const p = window.location.pathname.toLowerCase();
+      const h = window.location.hash.toLowerCase();
+      const q = new URLSearchParams(window.location.search);
+      setIsAdminRoute(p === '/admin' || p.endsWith('/admin') || h.startsWith('#/admin') || q.get('admin') === '1');
+    };
+    window.addEventListener('hashchange', syncRoute);
+    window.addEventListener('popstate', syncRoute);
+    return () => {
+      window.removeEventListener('hashchange', syncRoute);
+      window.removeEventListener('popstate', syncRoute);
+    };
+  }, []);
+
+  // Sync player profile & live config with backend server when configured
+  useEffect(() => {
+    if (isAdminRoute || !hasBackendServer()) return;
+    const base = getConfiguredBackendUrl();
+    fetch(`${base}/api/player/sync`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        playerId: profile.playerId,
+        name: profile.name,
+        avatar: profile.avatar,
+        country: profile.country,
+      }),
+    })
+      .then((r) => r.json())
+      .then((res) => {
+        if (res?.ok && res.player) {
+          setProfile((prev) => {
+            const next: PlayerProfile = {
+              ...prev,
+              coins: Number.isFinite(res.player.coins) ? res.player.coins : prev.coins,
+              xp: Number.isFinite(res.player.xp) ? res.player.xp : prev.xp,
+              wins: Number.isFinite(res.player.wins) ? res.player.wins : prev.wins,
+              matchesPlayed: Number.isFinite(res.player.matchesPlayed) ? res.player.matchesPlayed : prev.matchesPlayed,
+              dailyClaimDay: Number.isFinite(res.player.dailyClaimDay) ? res.player.dailyClaimDay : prev.dailyClaimDay,
+              lastDailyClaimDate: res.player.lastDailyClaimDate ?? prev.lastDailyClaimDate,
+              lastSpinAt: res.player.lastSpinAt ?? prev.lastSpinAt,
+            };
+            saveProfile(next);
+            return next;
+          });
+        }
+        if (res?.config) {
+          setServerConfig(res.config);
+        }
+      })
+      .catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isAdminRoute]);
 
   const updateProfile = useCallback((patch: Partial<PlayerProfile> | ((prev: PlayerProfile) => PlayerProfile)) => {
     setProfile((prev) => {
@@ -184,26 +255,25 @@ export function App() {
     []
   );
 
-  // Socket.IO (when Node server is present) or PeerJS P2P (on static GitHub Pages)
+  // Socket.IO (when Node backend is configured) or PeerJS P2P (on static GitHub Pages without backend URL)
   const ensureSocket = useCallback(() => {
     if (socketRef.current) return socketRef.current;
 
-    const isStaticPages =
-      typeof window !== 'undefined' &&
-      (window.location.hostname.endsWith('github.io') || window.location.protocol === 'file:');
+    const useBackend = hasBackendServer();
+    const backendUrl = getConfiguredBackendUrl();
 
-    const socket = isStaticPages
-      ? new P2PRoomClient()
-      : io({
+    const socket = useBackend
+      ? io(backendUrl || undefined, {
           transports: ['websocket', 'polling'],
-        });
+        })
+      : new P2PRoomClient();
     socketRef.current = socket;
 
     socket.on('connect_error', () => {
       setConnectionError(
-        isStaticPages
+        !useBackend
           ? 'Peer connection interrupted. Check your internet connection or ask the host to recreate the room.'
-          : 'Unable to reach multiplayer server. Start server with `npm run dev` or play offline modes.'
+          : 'Unable to reach multiplayer server. Start server or check Backend URL.'
       );
     });
 
@@ -300,6 +370,33 @@ export function App() {
         });
       }
     );
+
+    socket.on('server_config_update', (cfg: any) => {
+      if (cfg) setServerConfig(cfg);
+    });
+
+    socket.on('player_economy_sync', (upd: { coins?: number; lastSpinAt?: number | null }) => {
+      updateProfile((prev) => ({
+        ...prev,
+        coins: typeof upd.coins === 'number' ? upd.coins : prev.coins,
+        lastSpinAt: upd.lastSpinAt !== undefined ? upd.lastSpinAt : prev.lastSpinAt,
+      }));
+    });
+
+    socket.on('player_moderation', (mod: { kicked?: boolean; message?: string }) => {
+      if (mod?.message) {
+        showToast(mod.message, 3500);
+        setConnectionError(mod.message);
+      }
+      if (mod?.kicked) {
+        setRoom(null);
+      }
+    });
+
+    socket.on('room_closed_by_admin', (info: { reason?: string }) => {
+      setRoom(null);
+      setConnectionError(info?.reason || 'Room was closed by an administrator.');
+    });
 
     return socket;
   }, [runStepAnimation, showToast, triggerGiftPop, triggerSpeechBubble, updateProfile]);
@@ -783,6 +880,21 @@ export function App() {
   const canClaimDaily = profile.lastDailyClaimDate !== today;
   const canSpinToday = getSpinRemainingMs(profile.lastSpinAt) === 0;
 
+  if (isAdminRoute) {
+    return (
+      <AdminPanel
+        onExitToGame={() => {
+          if (window.location.pathname.endsWith('/admin')) {
+            window.history.pushState({}, '', '/');
+          } else {
+            window.location.hash = '';
+          }
+          setIsAdminRoute(false);
+        }}
+      />
+    );
+  }
+
   // Render Waiting Lobby for Online / Play With Friends
   if (room && room.status === 'waiting') {
     const me = room.players.find((p) => p.playerId === profile.playerId);
@@ -895,6 +1007,26 @@ export function App() {
           soundEnabled={profile.soundEnabled}
           onToggleSound={() => updateProfile({ soundEnabled: !profile.soundEnabled })}
           onOpenSettings={() => setModal('settings')}
+          onReportPlayer={
+            hasBackendServer()
+              ? (targetPlayerId, targetName, reason) => {
+                  const base = getConfiguredBackendUrl();
+                  fetch(`${base}/api/report`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                      reporterId: profile.playerId,
+                      targetPlayerId,
+                      targetName,
+                      roomCode: room.code,
+                      reason,
+                    }),
+                  })
+                    .then(() => showToast(`Reported ${targetName} to moderators.`))
+                    .catch(() => {});
+                }
+              : undefined
+          }
         />
 
         {modal === 'settings' && (
@@ -926,18 +1058,69 @@ export function App() {
         canClaimDaily={canClaimDaily}
         canSpinToday={canSpinToday}
         connectionError={connectionError}
+        announcement={serverConfig?.announcement}
+        maintenanceMode={serverConfig?.maintenanceMode}
       />
 
       {modal === 'daily' && (
         <DailyRewardModal
           profile={profile}
-          onClaimDaily={(amt) =>
+          dailyRewardsOverride={serverConfig?.dailyRewards}
+          spinPrizesOverride={serverConfig?.spinPrizes}
+          onClaimDaily={async (amt) => {
+            if (hasBackendServer()) {
+              try {
+                const res = await fetch(`${getConfiguredBackendUrl()}/api/player/daily-claim`, {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ playerId: profile.playerId }),
+                }).then((r) => r.json());
+                if (res?.ok && res.player) {
+                  updateProfile((prev) => ({
+                    ...prev,
+                    coins: res.player.coins,
+                    dailyClaimDay: res.player.dailyClaimDay,
+                    lastDailyClaimDate: res.player.lastDailyClaimDate,
+                  }));
+                  return;
+                }
+              } catch {
+                // fallback offline
+              }
+            }
             updateProfile((prev) => ({
               ...prev,
               coins: prev.coins + amt,
               dailyClaimDay: (prev.dailyClaimDay + 1) % 7,
               lastDailyClaimDate: today,
-            }))
+            }));
+          }}
+          onRequestServerSpin={
+            hasBackendServer()
+              ? async () => {
+                  try {
+                    const res = await fetch(`${getConfiguredBackendUrl()}/api/player/spin`, {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({ playerId: profile.playerId }),
+                    }).then((r) => r.json());
+                    if (res?.ok && res.player) {
+                      window.setTimeout(() => {
+                        updateProfile((prev) => ({
+                          ...prev,
+                          coins: res.player.coins,
+                          lastSpinDate: res.player.lastSpinDate,
+                          lastSpinAt: res.player.lastSpinAt,
+                        }));
+                      }, 2400);
+                      return { ok: true, prizeIndex: res.prizeIndex, reward: res.reward };
+                    }
+                    return { ok: false, error: res?.error };
+                  } catch {
+                    return { ok: false, error: 'Network error' };
+                  }
+                }
+              : undefined
           }
           onSpinReward={(amt) =>
             updateProfile((prev) => ({

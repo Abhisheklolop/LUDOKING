@@ -1,6 +1,6 @@
 services:
   - type: web
-    name: ludo-king-royale
+    name: ludo-king-royale-backend
     runtime: node
     plan: free
     buildCommand: npm install && npm run build
@@ -9,7 +9,15 @@ services:
     envVars:
       - key: NODE_ENV
         value: production
+      - key: DATABASE_URL
+        sync: false
       - key: VIDEO_ROOM_PASSKEY
         sync: false
-      - key: ALLOWED_ORIGINS
+      - key: SUPER_ADMIN_USERNAME
         sync: false
+      - key: SUPER_ADMIN_PASSWORD
+        sync: false
+      - key: ADMIN_SESSION_TTL_HOURS
+        value: "8"
+      - key: ALLOWED_ORIGINS
+        value: https://abhisheklolop.github.io
