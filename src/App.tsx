@@ -323,7 +323,10 @@ export function App() {
       setConnectionError(null);
       const latest = loadProfile();
       if (latest.identitySet && latest.playerId) {
-        socket.emit('register_socket_identity', { playerId: latest.playerId });
+        socket.emit('register_socket_identity', {
+          playerId: latest.playerId,
+          sessionToken: latest.sessionToken,
+        });
       }
     });
 
@@ -484,6 +487,7 @@ export function App() {
         {
           code: inviteCode,
           playerId: profile.playerId,
+          sessionToken: profile.sessionToken,
           seatToken: getStoredSeatToken(inviteCode),
           name: profile.name,
           avatar: profile.avatar,
@@ -850,6 +854,7 @@ export function App() {
       'find_online_match',
       {
         playerId: profile.playerId,
+        sessionToken: profile.sessionToken,
         name: profile.name,
         avatar: profile.avatar,
         country: profile.country,
@@ -876,6 +881,7 @@ export function App() {
       'create_room',
       {
         playerId: profile.playerId,
+        sessionToken: profile.sessionToken,
         name: profile.name,
         avatar: profile.avatar,
         country: profile.country,
@@ -902,6 +908,7 @@ export function App() {
       {
         code,
         playerId: profile.playerId,
+        sessionToken: profile.sessionToken,
         seatToken: getStoredSeatToken(code),
         name: profile.name,
         avatar: profile.avatar,
@@ -983,7 +990,10 @@ export function App() {
         lastSpinAt: p.lastSpinAt ?? prev.lastSpinAt,
       }));
       if (socketRef.current) {
-        socketRef.current.emit('register_socket_identity', { playerId: p.playerId });
+        socketRef.current.emit('register_socket_identity', {
+          playerId: p.playerId,
+          sessionToken: res.sessionToken ?? profile.sessionToken,
+        });
       }
       showToast(`Welcome back, ${p.name} (${p.playerId})!`, 2600);
     },
@@ -1061,7 +1071,10 @@ export function App() {
         }
 
         if (socketRef.current) {
-          socketRef.current.emit('register_socket_identity', { playerId: res.player.playerId });
+          socketRef.current.emit('register_socket_identity', {
+            playerId: res.player.playerId,
+            sessionToken: res.sessionToken ?? profile.sessionToken,
+          });
         }
         return { ok: true };
       } catch {
@@ -1409,9 +1422,11 @@ export function App() {
           onClaimDaily={async (amt) => {
             if (hasBackendServer()) {
               try {
+                const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+                if (profile.sessionToken) headers['x-player-token'] = profile.sessionToken;
                 const res = await fetch(`${getConfiguredBackendUrl()}/api/player/daily-claim`, {
                   method: 'POST',
-                  headers: { 'Content-Type': 'application/json' },
+                  headers,
                   body: JSON.stringify({ playerId: profile.playerId }),
                 }).then((r) => r.json());
                 if (res?.ok && res.player) {
@@ -1438,9 +1453,11 @@ export function App() {
             hasBackendServer()
               ? async () => {
                   try {
+                    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+                    if (profile.sessionToken) headers['x-player-token'] = profile.sessionToken;
                     const res = await fetch(`${getConfiguredBackendUrl()}/api/player/spin`, {
                       method: 'POST',
-                      headers: { 'Content-Type': 'application/json' },
+                      headers,
                       body: JSON.stringify({ playerId: profile.playerId }),
                     }).then((r) => r.json());
                     if (res?.ok && res.player) {

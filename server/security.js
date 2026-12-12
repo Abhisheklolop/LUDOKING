@@ -130,15 +130,15 @@ export function isOriginAllowed(origin, hostHeader, allowedOrigins) {
 export function getClientIp(socketOrReq) {
   const headers = socketOrReq?.handshake?.headers || socketOrReq?.headers || {};
   const forwarded = headers['x-forwarded-for'];
-  if (typeof forwarded === 'string' && forwarded.length > 0) {
-    return forwarded.split(',')[0].trim();
-  }
-  return (
-    socketOrReq?.handshake?.address ||
-    socketOrReq?.ip ||
-    socketOrReq?.socket?.remoteAddress ||
-    'unknown'
-  );
+  const raw =
+    typeof forwarded === 'string' && forwarded.length > 0
+      ? forwarded.split(',')[0].trim()
+      : socketOrReq?.handshake?.address ||
+        socketOrReq?.ip ||
+        socketOrReq?.socket?.remoteAddress ||
+        'unknown';
+  if (raw === '::1' || raw === '::ffff:127.0.0.1') return '127.0.0.1';
+  return raw.startsWith('::ffff:') ? raw.slice(7) : raw;
 }
 
 export function sanitizeRoomCode(code) {

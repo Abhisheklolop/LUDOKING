@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
+import { io as createClient } from 'socket.io-client';
 
 const TEST_PORT = 3229;
 const SERVER_URL = `http://localhost:${TEST_PORT}`;
@@ -217,6 +218,25 @@ test('Email 6-digit OTP auth, guest P001 linking, cross-device restore, session 
     assert.equal(accRes.player.recoveryCodeHash, undefined);
     assert.match(accRes.player.maskedEmail, /^ne\*\*\*+@example\.com$/);
     assert.ok(accRes.loginActivity.length >= 3);
+
+    // 8. Socket.IO impersonation of email-protected P001 without sessionToken is blocked
+    const sock = createClient(SERVER_URL, { transports: ['websocket'] });
+    try {
+      await new Promise((res) => sock.on('connect', res));
+      const hijackRoom = await new Promise((res) =>
+        sock.emit('create_room', { playerId: 'P001', name: 'Hacker' }, res)
+      );
+      assert.equal(hijackRoom.ok, false);
+      assert.equal(hijackRoom.requiresReauth, true);
+
+      const legitRoom = await new Promise((res) =>
+        sock.emit('create_room', { playerId: 'P001', sessionToken: recOk.sessionToken }, res)
+      );
+      assert.equal(legitRoom.ok, true);
+      assert.equal(legitRoom.room.players[0].name, 'AkashGuest');
+    } finally {
+      sock.disconnect();
+    }
   } finally {
     proc.kill();
     fs.rmSync(tmpDir, { recursive: true, force: true });

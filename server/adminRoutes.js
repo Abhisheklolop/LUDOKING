@@ -597,11 +597,17 @@ export function createApiRouter({
       return res.status(401).json({ ok: false, error: 'Sign in with Email OTP or Google to manage sessions.' });
     }
     const pid = found.player.playerId;
+    const maskIp = (ipStr) => {
+      const s = String(ipStr || '');
+      if (!s || s === 'unknown') return 'hidden';
+      const parts = s.split('.');
+      return parts.length === 4 ? `${parts[0]}.${parts[1]}.*.*` : `${s.slice(0, 8)}***`;
+    };
     res.json({
       ok: true,
       currentSessionId: found.session.id,
-      sessions: db.getPlayerSessions(pid),
-      loginActivity: found.player.loginActivity || [],
+      sessions: db.getPlayerSessions(pid).map((s) => ({ ...s, ip: maskIp(s.ip) })),
+      loginActivity: (found.player.loginActivity || []).map((a) => ({ ...a, ip: maskIp(a.ip) })),
       renameHistory: (db.state.renameHistory || []).filter((h) => h.playerId === pid),
     });
   });
@@ -1000,8 +1006,12 @@ export function createApiRouter({
   });
 
   router.post('/player/daily-claim', async (req, res) => {
-    const playerId = sanitizePlayerId(req.body?.playerId, '');
-    if (!playerId) return res.status(400).json({ ok: false, error: 'Valid playerId required.' });
+    const requestedId = sanitizePlayerId(req.body?.playerId, '');
+    const access = resolvePlayerAccess(req, requestedId);
+    if (!access.ok) {
+      return res.status(access.status).json({ ok: false, error: access.error, needsReauth: access.needsReauth });
+    }
+    const playerId = access.player.playerId;
     const player = await db.upsertPlayer(playerId, { lastIp: getClientIp(req) });
     if (player.banned) return res.status(403).json({ ok: false, error: 'Account banned.' });
 
@@ -1017,12 +1027,16 @@ export function createApiRouter({
       lastDailyClaimDate: today,
     });
     await db.addTransaction({ playerId, amount: amt, reason: `Daily Reward Day ${player.dailyClaimDay + 1}`, actor: 'system' });
-    res.json({ ok: true, reward: amt, player: updated });
+    res.json({ ok: true, reward: amt, player: decoratePlayerForClient(db, updated) });
   });
 
   router.post('/player/spin', async (req, res) => {
-    const playerId = sanitizePlayerId(req.body?.playerId, '');
-    if (!playerId) return res.status(400).json({ ok: false, error: 'Valid playerId required.' });
+    const requestedId = sanitizePlayerId(req.body?.playerId, '');
+    const access = resolvePlayerAccess(req, requestedId);
+    if (!access.ok) {
+      return res.status(access.status).json({ ok: false, error: access.error, needsReauth: access.needsReauth });
+    }
+    const playerId = access.player.playerId;
     const player = await db.upsertPlayer(playerId, { lastIp: getClientIp(req) });
     if (player.banned) return res.status(403).json({ ok: false, error: 'Account banned.' });
 
@@ -1041,7 +1055,7 @@ export function createApiRouter({
       lastSpinDate: getTodayKey(),
     });
     await db.addTransaction({ playerId, amount: reward, reason: '12-Hour Lucky Wheel Spin', actor: 'system' });
-    res.json({ ok: true, prizeIndex, reward, player: updated });
+    res.json({ ok: true, prizeIndex, reward, player: decoratePlayerForClient(db, updated) });
   });
 
   router.post('/report', async (req, res) => {
@@ -1065,16 +1079,21 @@ export function createApiRouter({
   /* ---------------- ADMIN AUTHENTICATION ---------------- */
   router.post('/admin/login', async (req, res) => {
     const ip = getClientIp(req);
-    if (rateLimiter.isLimited(`admin_login_fail:${ip}`, 5, 15 * 60 * 1000)) {
+    const username = String(req.body?.username || '').trim();
+    const password = String(req.body?.password || '');
+
+    if (
+      rateLimiter.isLimited(`admin_login_fail:${ip}`, 5, 15 * 60 * 1000) ||
+      (username && rateLimiter.isLimited(`admin_login_fail_user:${username}`, 5, 15 * 60 * 1000))
+    ) {
       return res.status(429).json({ ok: false, error: 'Too many failed login attempts. Try again in 15 minutes.' });
     }
 
-    const username = String(req.body?.username || '').trim();
-    const password = String(req.body?.password || '');
     const admin = db.state.admins.find((a) => a.username === username);
 
     if (!admin || !admin.active || !verifyPassword(password, admin.passwordHash)) {
       rateLimiter.recordFailure(`admin_login_fail:${ip}`, 15 * 60 * 1000);
+      if (username) rateLimiter.recordFailure(`admin_login_fail_user:${username}`, 15 * 60 * 1000);
       await db.addLoginHistory({
         username,
         role: admin?.role || 'unknown',

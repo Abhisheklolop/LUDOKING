@@ -146,6 +146,17 @@ function unbindSocketIdentity(socket) {
   }
 }
 
+function sanitizePlayerForSocket(player) {
+  if (!player) return null;
+  const { recoveryCodeHash, loginActivity, lastIp, email, ...safe } = player;
+  return {
+    ...safe,
+    emailVerified: Boolean(player.emailVerified),
+    nextUsernameChangeAt: db.getNextUsernameChangeAt(player),
+    serverNow: Date.now(),
+  };
+}
+
 function syncPlayerIdentityAcrossRooms(player, reason = 'sync') {
   if (!player?.playerId) return;
   for (const room of rooms.values()) {
@@ -176,11 +187,7 @@ function syncPlayerIdentityAcrossRooms(player, reason = 'sync') {
 
   const sockets = playerSockets.get(player.playerId);
   if (sockets && sockets.size > 0) {
-    const decorated = {
-      ...player,
-      nextUsernameChangeAt: db.getNextUsernameChangeAt(player),
-      serverNow: Date.now(),
-    };
+    const decorated = sanitizePlayerForSocket(player);
     for (const s of sockets) {
       s.emit('player_identity_sync', { player: decorated, reason });
     }
@@ -191,6 +198,17 @@ async function resolveAuthorizedIdentity(socket, payload, clientIp) {
   const candidateId = sanitizePlayerId(payload?.playerId, '');
   const existing = candidateId ? db.getPlayer(candidateId) : null;
   if (existing && existing.identitySet) {
+    if (existing.emailVerified) {
+      const tok = String(payload?.sessionToken || '').trim();
+      const sess = tok ? db.getPlayerSession(tok) : null;
+      if (!sess || sess.player.playerId !== existing.playerId) {
+        return {
+          ok: false,
+          requiresReauth: true,
+          error: 'Authentication required for this protected account. Please sign in again.',
+        };
+      }
+    }
     bindSocketIdentity(socket, existing.playerId);
     const updated = await db.upsertPlayer(existing.playerId, {
       country: sanitizeCountry(payload?.country || existing.country),
@@ -660,20 +678,20 @@ io.on('connection', (socket) => {
   const clientIp = getClientIp(socket);
   socket.emit('server_config_update', getPublicConfig(db.getConfig()));
 
-  socket.on('register_socket_identity', ({ playerId } = {}) => {
+  socket.on('register_socket_identity', ({ playerId, sessionToken } = {}) => {
+    if (!rateLimiter.allow(`sock_id:${clientIp}`, 30, 60000)) return;
     const cleanId = sanitizePlayerId(playerId, '');
-    if (cleanId && db.getPlayer(cleanId)?.identitySet) {
-      bindSocketIdentity(socket, cleanId);
-      const pl = db.getPlayer(cleanId);
-      socket.emit('player_identity_sync', {
-        player: {
-          ...pl,
-          nextUsernameChangeAt: db.getNextUsernameChangeAt(pl),
-          serverNow: Date.now(),
-        },
-        reason: 'connect',
-      });
+    const pl = cleanId ? db.getPlayer(cleanId) : null;
+    if (!pl || !pl.identitySet) return;
+    if (pl.emailVerified) {
+      const sess = sessionToken ? db.getPlayerSession(String(sessionToken).trim()) : null;
+      if (!sess || sess.player.playerId !== cleanId) return;
     }
+    bindSocketIdentity(socket, cleanId);
+    socket.emit('player_identity_sync', {
+      player: sanitizePlayerForSocket(pl),
+      reason: 'connect',
+    });
   });
 
   socket.on('verify_video_passkey', (payload = {}, ack) => {
@@ -745,7 +763,14 @@ io.on('connection', (socket) => {
 
     const resolved = await resolveAuthorizedIdentity(socket, payload, clientIp);
     if (!resolved.ok) {
-      if (ack) ack({ ok: false, requiresIdentity: resolved.requiresIdentity, error: resolved.error });
+      if (ack) {
+        ack({
+          ok: false,
+          requiresIdentity: resolved.requiresIdentity,
+          requiresReauth: resolved.requiresReauth,
+          error: resolved.error,
+        });
+      }
       return;
     }
     const { playerId, storedPlayer } = resolved;
@@ -890,7 +915,14 @@ io.on('connection', (socket) => {
 
     const resolved = await resolveAuthorizedIdentity(socket, payload, clientIp);
     if (!resolved.ok) {
-      if (ack) ack({ ok: false, requiresIdentity: resolved.requiresIdentity, error: resolved.error });
+      if (ack) {
+        ack({
+          ok: false,
+          requiresIdentity: resolved.requiresIdentity,
+          requiresReauth: resolved.requiresReauth,
+          error: resolved.error,
+        });
+      }
       return;
     }
     const { playerId: finalPlayerId, storedPlayer } = resolved;
@@ -955,7 +987,14 @@ io.on('connection', (socket) => {
 
     const resolved = await resolveAuthorizedIdentity(socket, payload, clientIp);
     if (!resolved.ok) {
-      if (ack) ack({ ok: false, requiresIdentity: resolved.requiresIdentity, error: resolved.error });
+      if (ack) {
+        ack({
+          ok: false,
+          requiresIdentity: resolved.requiresIdentity,
+          requiresReauth: resolved.requiresReauth,
+          error: resolved.error,
+        });
+      }
       return;
     }
     const { playerId: cleanPlayerId, storedPlayer } = resolved;
