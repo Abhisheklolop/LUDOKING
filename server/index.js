@@ -72,13 +72,12 @@ app.use(
     contentSecurityPolicy: {
       directives: {
         defaultSrc: ["'self'"],
-        scriptSrc: ["'self'", 'https://accounts.google.com/gsi/client'],
-        styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com', 'https://accounts.google.com/gsi/style'],
+        scriptSrc: ["'self'"],
+        styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
         fontSrc: ["'self'", 'https://fonts.gstatic.com', 'data:'],
         imgSrc: ["'self'", 'data:', 'blob:', 'https:'],
         mediaSrc: ["'self'", 'blob:', 'mediastream:'],
         connectSrc: ["'self'", 'ws:', 'wss:', 'https:'],
-        frameSrc: ["'self'", 'https://accounts.google.com'],
         objectSrc: ["'none'"],
         frameAncestors: ["'none'"],
       },
@@ -151,7 +150,6 @@ function sanitizePlayerForSocket(player) {
   const { recoveryCodeHash, loginActivity, lastIp, email, ...safe } = player;
   return {
     ...safe,
-    emailVerified: Boolean(player.emailVerified),
     nextUsernameChangeAt: db.getNextUsernameChangeAt(player),
     serverNow: Date.now(),
   };
@@ -198,17 +196,6 @@ async function resolveAuthorizedIdentity(socket, payload, clientIp) {
   const candidateId = sanitizePlayerId(payload?.playerId, '');
   const existing = candidateId ? db.getPlayer(candidateId) : null;
   if (existing && existing.identitySet) {
-    if (existing.emailVerified) {
-      const tok = String(payload?.sessionToken || '').trim();
-      const sess = tok ? db.getPlayerSession(tok) : null;
-      if (!sess || sess.player.playerId !== existing.playerId) {
-        return {
-          ok: false,
-          requiresReauth: true,
-          error: 'Authentication required for this protected account. Please sign in again.',
-        };
-      }
-    }
     bindSocketIdentity(socket, existing.playerId);
     const updated = await db.upsertPlayer(existing.playerId, {
       country: sanitizeCountry(payload?.country || existing.country),
@@ -678,15 +665,11 @@ io.on('connection', (socket) => {
   const clientIp = getClientIp(socket);
   socket.emit('server_config_update', getPublicConfig(db.getConfig()));
 
-  socket.on('register_socket_identity', ({ playerId, sessionToken } = {}) => {
+  socket.on('register_socket_identity', ({ playerId } = {}) => {
     if (!rateLimiter.allow(`sock_id:${clientIp}`, 30, 60000)) return;
     const cleanId = sanitizePlayerId(playerId, '');
     const pl = cleanId ? db.getPlayer(cleanId) : null;
     if (!pl || !pl.identitySet) return;
-    if (pl.emailVerified) {
-      const sess = sessionToken ? db.getPlayerSession(String(sessionToken).trim()) : null;
-      if (!sess || sess.player.playerId !== cleanId) return;
-    }
     bindSocketIdentity(socket, cleanId);
     socket.emit('player_identity_sync', {
       player: sanitizePlayerForSocket(pl),

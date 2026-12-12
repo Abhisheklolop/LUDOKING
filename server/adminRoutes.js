@@ -1,20 +1,7 @@
-import crypto from 'node:crypto';
+﻿import crypto from 'node:crypto';
 import express from 'express';
 import { AVATAR_RARITY_META, STARTER_AVATARS } from '../shared/avatarCatalog.js';
 import { hashPassword, verifyPassword } from './db.js';
-import {
-  generateBackupRecoveryCode,
-  generateOtpCode,
-  getAuthProviderStatus,
-  getLastTestOtpForTests,
-  hashOtp,
-  maskEmail,
-  parseDeviceLabel,
-  sendOtpEmail,
-  validateEmail,
-  verifyGoogleIdToken,
-  verifyOtpHash,
-} from './emailAuth.js';
 import {
   getClientIp,
   sanitizeAvatar,
@@ -24,39 +11,17 @@ import {
   validateUsername,
 } from './security.js';
 
-function decoratePlayerForClient(db, player, { includeSelfEmail = false } = {}) {
+function decoratePlayerForClient(db, player) {
   if (!player) return null;
-  const { recoveryCodeHash, loginActivity, email, ...safe } = player;
+  const { recoveryCodeHash, loginActivity, lastIp, email, ...safe } = player;
   return {
     ...safe,
-    email: includeSelfEmail ? email || null : email ? maskEmail(email) : null,
-    maskedEmail: email ? maskEmail(email) : null,
-    hasRecoveryCode: Boolean(recoveryCodeHash),
     nextUsernameChangeAt: db.getNextUsernameChangeAt(player),
     serverNow: Date.now(),
   };
 }
 
-function decoratePlayerForAdmin(db, player, onlineRoom = null) {
-  const { recoveryCodeHash, email, loginActivity, ...safe } = player;
-  const isSuspended = Boolean(player.suspendedUntil && player.suspendedUntil > Date.now());
-  return {
-    ...safe,
-    email: undefined,
-    maskedEmail: email ? maskEmail(email) : null,
-    hasRecoveryCode: Boolean(recoveryCodeHash),
-    accountStatus: player.banned ? 'banned' : isSuspended ? 'suspended' : 'active',
-    onlineRoom,
-    isOnline: Boolean(onlineRoom),
-    activeSessionsCount: db.getPlayerSessions(player.playerId).length,
-    loginActivityCount: Array.isArray(loginActivity) ? loginActivity.length : 0,
-    nextUsernameChangeAt: db.getNextUsernameChangeAt(player),
-    renameCount: (db.state.renameHistory || []).filter((h) => h.playerId === player.playerId).length,
-  };
-}
-
 export function getPublicConfig(config) {
-  const providers = getAuthProviderStatus();
   return {
     videoEnabled: Boolean(config.videoEnabled),
     voiceEnabled: Boolean(config.voiceEnabled),
@@ -68,11 +33,6 @@ export function getPublicConfig(config) {
     maintenanceMode: Boolean(config.maintenanceMode),
     features: { ...config.features },
     rules: { ...config.rules },
-    authProviders: {
-      emailOtpEnabled: providers.emailOtpEnabled,
-      googleEnabled: providers.googleEnabled,
-      googleClientId: providers.googleClientId,
-    },
   };
 }
 
@@ -135,511 +95,9 @@ export function createApiRouter({
     });
   };
 
-  const extractPlayerToken = (req) => {
-    const hdr = String(req.headers['x-player-token'] || '').trim();
-    if (hdr) return hdr;
-    const bodyTok = String(req.body?.sessionToken || '').trim();
-    return bodyTok;
-  };
-
-  const resolvePlayerAccess = (req, requestedPlayerId) => {
-    const tok = extractPlayerToken(req);
-    if (tok) {
-      const found = db.getPlayerSession(tok);
-      if (found) {
-        if (!requestedPlayerId || found.player.playerId === requestedPlayerId) {
-          return { ok: true, player: found.player, session: found.session, rawToken: tok };
-        }
-      }
-    }
-    if (!requestedPlayerId) return { ok: false, status: 400, error: 'Valid playerId required.' };
-    const pl = db.getPlayer(requestedPlayerId);
-    if (!pl) return { ok: false, status: 404, error: 'Player not found.' };
-    if (pl.emailVerified) {
-      return {
-        ok: false,
-        status: 401,
-        needsReauth: true,
-        error: 'Session expired. Please sign in again with Email OTP or Google.',
-      };
-    }
-    return { ok: true, player: pl, session: null, rawToken: null };
-  };
-
-  const pendingOtps = new Map();
-  const verifiedEmailGrants = new Map();
-
-  /* ---------------- PUBLIC CONFIG & SERVER-VALIDATED PLAYER IDENTITY / AUTH / AVATARS ---------------- */
+  /* ---------------- PUBLIC CONFIG & SERVER-VALIDATED PLAYER IDENTITY / ECONOMY / AVATARS ---------------- */
   router.get('/public-config', (_req, res) => {
     res.json({ ok: true, config: getPublicConfig(db.getConfig()) });
-  });
-
-  router.get('/auth/providers', (_req, res) => {
-    const providers = getAuthProviderStatus();
-    res.json({
-      ok: true,
-      emailOtpEnabled: providers.emailOtpEnabled,
-      googleEnabled: providers.googleEnabled,
-      googleClientId: providers.googleClientId,
-    });
-  });
-
-  if (process.env.OTP_TEST_MODE === 'true' && process.env.NODE_ENV !== 'production') {
-    router.get('/auth/test-last-otp', (_req, res) => {
-      res.json({ ok: true, lastOtp: getLastTestOtpForTests() });
-    });
-  }
-
-  router.post('/auth/email/send-otp', async (req, res) => {
-    const ip = getClientIp(req);
-    if (!rateLimiter.allow(`otp_send_ip:${ip}`, 8, 15 * 60 * 1000)) {
-      return res.status(429).json({ ok: false, error: 'Too many OTP requests from this IP. Wait a few minutes.' });
-    }
-
-    const emailCheck = validateEmail(req.body?.email);
-    if (!emailCheck.ok) return res.status(400).json({ ok: false, error: emailCheck.error });
-    const email = emailCheck.email;
-
-    if (!rateLimiter.allow(`otp_send_em:${email}`, 4, 5 * 60 * 1000)) {
-      return res.status(429).json({ ok: false, error: 'Too many OTP emails sent to this address. Please wait.' });
-    }
-
-    const purpose = ['login', 'link', 'change_email', 'recover', 'recover_new_email'].includes(req.body?.purpose)
-      ? req.body.purpose
-      : 'login';
-
-    const key = `${purpose}:${email}`;
-    const existingOtp = pendingOtps.get(key);
-    const now = Date.now();
-    if (existingOtp && now < existingOtp.resendAvailableAt) {
-      const waitSec = Math.ceil((existingOtp.resendAvailableAt - now) / 1000);
-      return res.status(429).json({
-        ok: false,
-        error: `Please wait ${waitSec}s before requesting another OTP.`,
-        resendAvailableAt: existingOtp.resendAvailableAt,
-        serverNow: now,
-      });
-    }
-
-    if (purpose === 'link' || purpose === 'change_email' || purpose === 'recover_new_email') {
-      const targetPlayerId = sanitizePlayerId(req.body?.playerId, '');
-      const owner = db.findPlayerByEmail(email);
-      if (owner && owner.playerId !== targetPlayerId) {
-        return res.status(409).json({ ok: false, error: 'This email is already linked to another Ludo King Royale account.' });
-      }
-    }
-
-    const code = generateOtpCode();
-    const salt = crypto.randomBytes(16).toString('hex');
-    const otpHash = hashOtp(email, code, salt);
-
-    try {
-      const purposeLabel =
-        purpose === 'link'
-          ? 'Link Your Ludo Account'
-          : purpose === 'change_email'
-            ? 'Change Account Email'
-            : purpose === 'recover_new_email'
-              ? 'Account Email Recovery'
-              : 'Ludo King Royale Sign In';
-      const sent = await sendOtpEmail({ to: email, code, purpose: purposeLabel });
-      if (!sent.ok) {
-        return res.status(503).json({ ok: false, error: sent.error, notConfigured: Boolean(sent.notConfigured) });
-      }
-    } catch (err) {
-      return res.status(502).json({ ok: false, error: `Could not send OTP email: ${err.message}` });
-    }
-
-    const expiresAt = now + 5 * 60 * 1000;
-    const resendAvailableAt = now + 45 * 1000;
-    pendingOtps.set(key, {
-      otpHash,
-      salt,
-      expiresAt,
-      resendAvailableAt,
-      attempts: 0,
-      email,
-      purpose,
-    });
-
-    res.json({
-      ok: true,
-      expiresAt,
-      resendAvailableAt,
-      serverNow: now,
-    });
-  });
-
-  router.post('/auth/email/verify-otp', async (req, res) => {
-    const ip = getClientIp(req);
-    if (!rateLimiter.allow(`otp_ver_ip:${ip}`, 20, 15 * 60 * 1000)) {
-      return res.status(429).json({ ok: false, error: 'Too many verification attempts. Wait 15 minutes.' });
-    }
-
-    const emailCheck = validateEmail(req.body?.email);
-    if (!emailCheck.ok) return res.status(400).json({ ok: false, error: emailCheck.error });
-    const email = emailCheck.email;
-    const code = String(req.body?.code || '').trim();
-    const purpose = ['login', 'link', 'change_email', 'recover'].includes(req.body?.purpose)
-      ? req.body.purpose
-      : 'login';
-    const rememberMe = req.body?.rememberMe !== false;
-
-    const key = `${purpose}:${email}`;
-    const challenge = pendingOtps.get(key);
-    const now = Date.now();
-    if (!challenge) {
-      return res.status(400).json({ ok: false, error: 'No active OTP found. Please request a new code.' });
-    }
-    if (now > challenge.expiresAt) {
-      pendingOtps.delete(key);
-      return res.status(400).json({ ok: false, error: 'OTP has expired. Request a new 6-digit code.' });
-    }
-
-    if (!verifyOtpHash(email, code, challenge.salt, challenge.otpHash)) {
-      challenge.attempts += 1;
-      if (challenge.attempts >= 5) {
-        pendingOtps.delete(key);
-        return res.status(429).json({ ok: false, error: 'Too many wrong attempts. Request a new OTP code.' });
-      }
-      return res.status(400).json({
-        ok: false,
-        error: `Invalid OTP code (${5 - challenge.attempts} attempts left).`,
-      });
-    }
-
-    pendingOtps.delete(key);
-    const device = parseDeviceLabel(req.headers['user-agent']);
-
-    if (purpose === 'link') {
-      const playerId = sanitizePlayerId(req.body?.playerId, '');
-      const player = playerId ? db.getPlayer(playerId) : null;
-      if (!player || !player.identitySet) {
-        return res.status(404).json({ ok: false, error: 'Create your Player Identity first.' });
-      }
-      const owner = db.findPlayerByEmail(email);
-      if (owner && owner.playerId !== playerId) {
-        return res.status(409).json({ ok: false, error: 'This email is already linked to another account.' });
-      }
-      const backupCode = generateBackupRecoveryCode();
-      const updated = await db.upsertPlayer(playerId, {
-        email,
-        emailVerified: true,
-        authMethod: 'email_otp',
-        recoveryCodeHash: hashPassword(backupCode),
-        lastIp: ip,
-      });
-      await db.recordPlayerLogin(playerId, { method: 'email_link', ip, device });
-      const { rawToken, session } = await db.createPlayerSession({
-        playerId,
-        device,
-        ip,
-        method: 'email_otp',
-        rememberMe,
-      });
-      return res.json({
-        ok: true,
-        isNewAccount: false,
-        player: decoratePlayerForClient(db, updated, { includeSelfEmail: true }),
-        sessionToken: rawToken,
-        sessionId: session.id,
-        backupRecoveryCode: backupCode,
-        avatars: (db.state.avatars || []).filter((a) => a.enabled),
-        config: getPublicConfig(db.getConfig()),
-      });
-    }
-
-    if (purpose === 'change_email') {
-      const rawTok = extractPlayerToken(req);
-      const sessFound = db.getPlayerSession(rawTok);
-      if (!sessFound) {
-        return res.status(401).json({ ok: false, error: 'Sign in first before changing your email.' });
-      }
-      const owner = db.findPlayerByEmail(email);
-      if (owner && owner.playerId !== sessFound.player.playerId) {
-        return res.status(409).json({ ok: false, error: 'That email belongs to another account.' });
-      }
-      const updated = await db.upsertPlayer(sessFound.player.playerId, {
-        email,
-        emailVerified: true,
-        authMethod: 'email_otp',
-        lastIp: ip,
-      });
-      await db.recordPlayerLogin(sessFound.player.playerId, { method: 'email_change', ip, device });
-      return res.json({
-        ok: true,
-        player: decoratePlayerForClient(db, updated, { includeSelfEmail: true }),
-      });
-    }
-
-    // login or recover
-    const existing = db.findPlayerByEmail(email);
-    if (existing) {
-      if (existing.banned) {
-        return res.status(403).json({ ok: false, error: existing.banReason || 'Account banned.' });
-      }
-      if (existing.suspendedUntil && existing.suspendedUntil > now) {
-        return res.status(403).json({ ok: false, error: 'Account temporarily suspended.' });
-      }
-      await db.recordPlayerLogin(existing.playerId, { method: purpose === 'recover' ? 'email_recover' : 'email_otp', ip, device });
-      const { rawToken, session } = await db.createPlayerSession({
-        playerId: existing.playerId,
-        device,
-        ip,
-        method: 'email_otp',
-        rememberMe,
-      });
-      const refreshed = db.getPlayer(existing.playerId);
-      const renameHistory = (db.state.renameHistory || []).filter((h) => h.playerId === existing.playerId);
-      return res.json({
-        ok: true,
-        isNewAccount: false,
-        player: decoratePlayerForClient(db, refreshed, { includeSelfEmail: true }),
-        sessionToken: rawToken,
-        sessionId: session.id,
-        renameHistory,
-        avatars: (db.state.avatars || []).filter((a) => a.enabled),
-        config: getPublicConfig(db.getConfig()),
-      });
-    }
-
-    if (purpose === 'recover') {
-      return res.status(404).json({ ok: false, error: 'No account is registered with that email address.' });
-    }
-
-    // Brand new email verified -> issue 15-min grant to finish registration username step
-    const grantToken = `veg_${crypto.randomBytes(24).toString('hex')}`;
-    verifiedEmailGrants.set(grantToken, {
-      email,
-      googleSub: null,
-      authMethod: 'email_otp',
-      rememberMe,
-      expiresAt: now + 15 * 60 * 1000,
-    });
-    res.json({
-      ok: true,
-      isNewAccount: true,
-      email,
-      verifiedEmailToken: grantToken,
-    });
-  });
-
-  router.post('/auth/google', async (req, res) => {
-    const ip = getClientIp(req);
-    if (!rateLimiter.allow(`google_auth:${ip}`, 15, 15 * 60 * 1000)) {
-      return res.status(429).json({ ok: false, error: 'Too many sign-in attempts. Wait a moment.' });
-    }
-    const providers = getAuthProviderStatus();
-    if (!providers.googleEnabled) {
-      return res.status(503).json({ ok: false, error: 'Google Sign-In is not configured on this server yet.' });
-    }
-
-    const g = await verifyGoogleIdToken(req.body?.credential, providers.googleClientId);
-    if (!g.ok) return res.status(401).json({ ok: false, error: g.error });
-
-    const rememberMe = req.body?.rememberMe !== false;
-    const device = parseDeviceLabel(req.headers['user-agent']);
-    const now = Date.now();
-    const linkPlayerId = sanitizePlayerId(req.body?.linkPlayerId, '');
-
-    let existing = db.findPlayerByGoogleSub(g.sub) || db.findPlayerByEmail(g.email);
-    if (linkPlayerId && !existing) {
-      const guest = db.getPlayer(linkPlayerId);
-      if (guest && guest.identitySet) {
-        const backupCode = guest.recoveryCodeHash ? null : generateBackupRecoveryCode();
-        const updated = await db.upsertPlayer(guest.playerId, {
-          email: g.email,
-          emailVerified: true,
-          googleSub: g.sub,
-          authMethod: 'google',
-          ...(backupCode ? { recoveryCodeHash: hashPassword(backupCode) } : {}),
-          lastIp: ip,
-        });
-        await db.recordPlayerLogin(updated.playerId, { method: 'google_link', ip, device });
-        const { rawToken, session } = await db.createPlayerSession({
-          playerId: updated.playerId,
-          device,
-          ip,
-          method: 'google',
-          rememberMe,
-        });
-        return res.json({
-          ok: true,
-          isNewAccount: false,
-          player: decoratePlayerForClient(db, updated, { includeSelfEmail: true }),
-          sessionToken: rawToken,
-          sessionId: session.id,
-          ...(backupCode ? { backupRecoveryCode: backupCode } : {}),
-          avatars: (db.state.avatars || []).filter((a) => a.enabled),
-          config: getPublicConfig(db.getConfig()),
-        });
-      }
-    }
-
-    if (existing) {
-      if (existing.banned) {
-        return res.status(403).json({ ok: false, error: existing.banReason || 'Account banned.' });
-      }
-      if (existing.suspendedUntil && existing.suspendedUntil > now) {
-        return res.status(403).json({ ok: false, error: 'Account temporarily suspended.' });
-      }
-      if (!existing.googleSub) {
-        await db.upsertPlayer(existing.playerId, { googleSub: g.sub, emailVerified: true });
-      }
-      await db.recordPlayerLogin(existing.playerId, { method: 'google', ip, device });
-      const { rawToken, session } = await db.createPlayerSession({
-        playerId: existing.playerId,
-        device,
-        ip,
-        method: 'google',
-        rememberMe,
-      });
-      const refreshed = db.getPlayer(existing.playerId);
-      const renameHistory = (db.state.renameHistory || []).filter((h) => h.playerId === existing.playerId);
-      return res.json({
-        ok: true,
-        isNewAccount: false,
-        player: decoratePlayerForClient(db, refreshed, { includeSelfEmail: true }),
-        sessionToken: rawToken,
-        sessionId: session.id,
-        renameHistory,
-        avatars: (db.state.avatars || []).filter((a) => a.enabled),
-        config: getPublicConfig(db.getConfig()),
-      });
-    }
-
-    const grantToken = `veg_${crypto.randomBytes(24).toString('hex')}`;
-    verifiedEmailGrants.set(grantToken, {
-      email: g.email,
-      googleSub: g.sub,
-      authMethod: 'google',
-      rememberMe,
-      expiresAt: now + 15 * 60 * 1000,
-    });
-    res.json({
-      ok: true,
-      isNewAccount: true,
-      email: g.email,
-      suggestedName: g.name,
-      verifiedEmailToken: grantToken,
-    });
-  });
-
-  router.post('/auth/recover-with-code', async (req, res) => {
-    const ip = getClientIp(req);
-    if (!rateLimiter.allow(`recover_code:${ip}`, 6, 15 * 60 * 1000)) {
-      return res.status(429).json({ ok: false, error: 'Too many recovery attempts. Wait 15 minutes.' });
-    }
-    const identifier = String(req.body?.identifier || '').trim();
-    const backupCode = String(req.body?.backupCode || '').trim().toUpperCase();
-    const emailCheck = validateEmail(req.body?.newEmail);
-    const otpCode = String(req.body?.otpCode || '').trim();
-    if (!identifier || !backupCode || !emailCheck.ok || !otpCode) {
-      return res.status(400).json({ ok: false, error: 'Account ID/Old Email, Backup Code, New Email, and OTP are required.' });
-    }
-
-    const newEmail = emailCheck.email;
-    const challengeKey = `recover_new_email:${newEmail}`;
-    const challenge = pendingOtps.get(challengeKey);
-    const now = Date.now();
-    if (!challenge || now > challenge.expiresAt || !verifyOtpHash(newEmail, otpCode, challenge.salt, challenge.otpHash)) {
-      return res.status(400).json({ ok: false, error: 'Invalid or expired OTP for the new email address.' });
-    }
-
-    const target = /^P\d+$/i.test(identifier)
-      ? db.getPlayer(identifier.toUpperCase())
-      : db.findPlayerByEmail(identifier);
-
-    if (!target || !target.recoveryCodeHash || !verifyPassword(backupCode, target.recoveryCodeHash)) {
-      return res.status(401).json({ ok: false, error: 'Invalid Account ID/Email or Backup Recovery Code.' });
-    }
-
-    const conflict = db.findPlayerByEmail(newEmail);
-    if (conflict && conflict.playerId !== target.playerId) {
-      return res.status(409).json({ ok: false, error: 'New email is already registered to another account.' });
-    }
-
-    pendingOtps.delete(challengeKey);
-    const nextBackup = generateBackupRecoveryCode();
-    await db.revokeAllPlayerSessions(target.playerId);
-    const updated = await db.upsertPlayer(target.playerId, {
-      email: newEmail,
-      emailVerified: true,
-      authMethod: 'email_otp',
-      recoveryCodeHash: hashPassword(nextBackup),
-      lastIp: ip,
-    });
-    const device = parseDeviceLabel(req.headers['user-agent']);
-    await db.recordPlayerLogin(target.playerId, { method: 'backup_code_recover', ip, device });
-    const { rawToken, session } = await db.createPlayerSession({
-      playerId: target.playerId,
-      device,
-      ip,
-      method: 'recovery',
-      rememberMe: true,
-    });
-
-    res.json({
-      ok: true,
-      player: decoratePlayerForClient(db, updated, { includeSelfEmail: true }),
-      sessionToken: rawToken,
-      sessionId: session.id,
-      backupRecoveryCode: nextBackup,
-      avatars: (db.state.avatars || []).filter((a) => a.enabled),
-      config: getPublicConfig(db.getConfig()),
-    });
-  });
-
-  router.get('/auth/sessions', (req, res) => {
-    const rawTok = extractPlayerToken(req);
-    const found = db.getPlayerSession(rawTok);
-    if (!found) {
-      return res.status(401).json({ ok: false, error: 'Sign in with Email OTP or Google to manage sessions.' });
-    }
-    const pid = found.player.playerId;
-    const maskIp = (ipStr) => {
-      const s = String(ipStr || '');
-      if (!s || s === 'unknown') return 'hidden';
-      const parts = s.split('.');
-      return parts.length === 4 ? `${parts[0]}.${parts[1]}.*.*` : `${s.slice(0, 8)}***`;
-    };
-    res.json({
-      ok: true,
-      currentSessionId: found.session.id,
-      sessions: db.getPlayerSessions(pid).map((s) => ({ ...s, ip: maskIp(s.ip) })),
-      loginActivity: (found.player.loginActivity || []).map((a) => ({ ...a, ip: maskIp(a.ip) })),
-      renameHistory: (db.state.renameHistory || []).filter((h) => h.playerId === pid),
-    });
-  });
-
-  router.post('/auth/logout', async (req, res) => {
-    const rawTok = extractPlayerToken(req);
-    if (rawTok) await db.deletePlayerSession(rawTok);
-    res.json({ ok: true });
-  });
-
-  router.post('/auth/sessions/revoke', async (req, res) => {
-    const rawTok = extractPlayerToken(req);
-    const found = db.getPlayerSession(rawTok);
-    if (!found) return res.status(401).json({ ok: false, error: 'Unauthorized session.' });
-    if (req.body?.revokeOthers) {
-      await db.revokeOtherPlayerSessions(found.player.playerId, found.session.id);
-    } else if (req.body?.sessionId) {
-      await db.deletePlayerSessionById(found.player.playerId, String(req.body.sessionId));
-    }
-    res.json({
-      ok: true,
-      sessions: db.getPlayerSessions(found.player.playerId),
-    });
-  });
-
-  router.post('/auth/regenerate-recovery-code', async (req, res) => {
-    const rawTok = extractPlayerToken(req);
-    const found = db.getPlayerSession(rawTok);
-    if (!found) return res.status(401).json({ ok: false, error: 'Sign in first.' });
-    const nextBackup = generateBackupRecoveryCode();
-    await db.upsertPlayer(found.player.playerId, { recoveryCodeHash: hashPassword(nextBackup) });
-    res.json({ ok: true, backupRecoveryCode: nextBackup });
   });
 
   router.get('/avatars', (_req, res) => {
@@ -683,23 +141,9 @@ export function createApiRouter({
       : '👑';
 
     const now = Date.now();
-    const verifiedToken = String(req.body?.verifiedEmailToken || '').trim();
-    const emailGrant = verifiedToken ? verifiedEmailGrants.get(verifiedToken) : null;
-    if (verifiedToken && (!emailGrant || emailGrant.expiresAt < now)) {
-      return res.status(400).json({ ok: false, error: 'Email verification expired. Please verify your email again.' });
-    }
-    if (emailGrant) {
-      const emailOwner = db.findPlayerByEmail(emailGrant.email);
-      if (emailOwner) {
-        return res.status(409).json({ ok: false, error: 'That email already belongs to an existing account.' });
-      }
-    }
-
     const newPlayerId = existing && /^P\d+$/.test(existing.playerId)
       ? existing.playerId
       : await db.allocatePlayerId();
-
-    const backupCode = emailGrant ? generateBackupRecoveryCode() : null;
 
     const migrated = await db.upsertPlayer(newPlayerId, {
       name: val.name,
@@ -726,11 +170,6 @@ export function createApiRouter({
       banReason: existing?.banReason || '',
       suspendedUntil: existing?.suspendedUntil ?? null,
       muted: Boolean(existing?.muted),
-      email: emailGrant ? emailGrant.email : existing?.email ?? null,
-      emailVerified: Boolean(emailGrant || existing?.emailVerified),
-      googleSub: emailGrant ? emailGrant.googleSub : existing?.googleSub ?? null,
-      authMethod: emailGrant ? emailGrant.authMethod : existing?.authMethod || 'guest',
-      recoveryCodeHash: backupCode ? hashPassword(backupCode) : existing?.recoveryCodeHash ?? null,
       lastIp: ip,
       createdAt: existing?.createdAt || now,
     });
@@ -739,25 +178,9 @@ export function createApiRouter({
       await db.deletePlayer(existing.playerId);
     }
 
-    let sessionData = null;
-    if (emailGrant) {
-      verifiedEmailGrants.delete(verifiedToken);
-      const device = parseDeviceLabel(req.headers['user-agent']);
-      await db.recordPlayerLogin(migrated.playerId, { method: emailGrant.authMethod, ip, device });
-      sessionData = await db.createPlayerSession({
-        playerId: migrated.playerId,
-        device,
-        ip,
-        method: emailGrant.authMethod,
-        rememberMe: emailGrant.rememberMe,
-      });
-    }
-
     res.json({
       ok: true,
-      player: decoratePlayerForClient(db, db.getPlayer(migrated.playerId), { includeSelfEmail: Boolean(emailGrant) }),
-      ...(sessionData ? { sessionToken: sessionData.rawToken, sessionId: sessionData.session.id } : {}),
-      ...(backupCode ? { backupRecoveryCode: backupCode } : {}),
+      player: decoratePlayerForClient(db, migrated),
       config: getPublicConfig(db.getConfig()),
       avatars: (db.state.avatars || []).filter((a) => a.enabled),
       serverNow: now,
@@ -765,9 +188,7 @@ export function createApiRouter({
   });
 
   router.post('/player/sync', async (req, res) => {
-    const rawTok = extractPlayerToken(req);
-    const tokSession = rawTok ? db.getPlayerSession(rawTok) : null;
-    const playerId = tokSession?.player?.playerId || sanitizePlayerId(req.body?.playerId, '');
+    const playerId = sanitizePlayerId(req.body?.playerId, '');
     const avatars = (db.state.avatars || []).filter((a) => a.enabled);
     if (!playerId) {
       return res.json({
@@ -792,23 +213,6 @@ export function createApiRouter({
       });
     }
 
-    // If account is protected by Email/Google auth, require a valid session token
-    if (existing.emailVerified && !tokSession) {
-      return res.json({
-        ok: true,
-        needsIdentity: true,
-        needsReauth: true,
-        player: null,
-        config: getPublicConfig(db.getConfig()),
-        avatars,
-        serverNow: Date.now(),
-      });
-    }
-
-    if (tokSession) {
-      tokSession.session.lastActiveAt = Date.now();
-    }
-
     // Never trust client-sent name, coins, or ownedAvatars on sync; keep server authoritative
     const player = await db.upsertPlayer(playerId, {
       country: sanitizeCountry(req.body?.country || existing.country),
@@ -817,8 +221,7 @@ export function createApiRouter({
     res.json({
       ok: true,
       needsIdentity: false,
-      player: decoratePlayerForClient(db, player, { includeSelfEmail: Boolean(tokSession) }),
-      renameHistory: (db.state.renameHistory || []).filter((h) => h.playerId === playerId),
+      player: decoratePlayerForClient(db, player),
       config: getPublicConfig(db.getConfig()),
       avatars,
       serverNow: Date.now(),
@@ -827,17 +230,14 @@ export function createApiRouter({
 
   router.post('/player/change-username', async (req, res) => {
     const ip = getClientIp(req);
-    const requestedId = sanitizePlayerId(req.body?.playerId, '');
-    const access = resolvePlayerAccess(req, requestedId);
-    if (!access.ok) {
-      return res.status(access.status).json({ ok: false, error: access.error, needsReauth: access.needsReauth });
-    }
-    const player = access.player;
-    const playerId = player.playerId;
+    const playerId = sanitizePlayerId(req.body?.playerId, '');
+    if (!playerId) return res.status(400).json({ ok: false, error: 'Valid playerId required.' });
     if (!rateLimiter.allow(`rename_ip:${ip}`, 10, 60000) || !rateLimiter.allow(`rename_pid:${playerId}`, 6, 3600000)) {
       return res.status(429).json({ ok: false, error: 'Too many username change attempts. Please wait.' });
     }
-    if (!player.identitySet) {
+
+    const player = db.getPlayer(playerId);
+    if (!player || !player.identitySet) {
       return res.status(404).json({ ok: false, error: 'Player identity not registered yet.' });
     }
     if (player.banned) {
@@ -895,19 +295,14 @@ export function createApiRouter({
     if (!rateLimiter.allow(`avatar_buy:${ip}`, 15, 60000)) {
       return res.status(429).json({ ok: false, error: 'Too many requests. Please wait.' });
     }
-    const requestedId = sanitizePlayerId(req.body?.playerId, '');
+    const playerId = sanitizePlayerId(req.body?.playerId, '');
     const avatarId = String(req.body?.avatarId || '').trim();
-    if (!requestedId || !avatarId) {
+    if (!playerId || !avatarId) {
       return res.status(400).json({ ok: false, error: 'playerId and avatarId required.' });
     }
 
-    const access = resolvePlayerAccess(req, requestedId);
-    if (!access.ok) {
-      return res.status(access.status).json({ ok: false, error: access.error, needsReauth: access.needsReauth });
-    }
-    const player = access.player;
-    const playerId = player.playerId;
-    if (!player.identitySet) {
+    const player = db.getPlayer(playerId);
+    if (!player || !player.identitySet) {
       return res.status(404).json({ ok: false, error: 'Register your Player Identity first.' });
     }
     if (player.banned) {
@@ -957,14 +352,10 @@ export function createApiRouter({
   });
 
   router.post('/player/avatars/equip', async (req, res) => {
-    const requestedId = sanitizePlayerId(req.body?.playerId, '');
-    const access = resolvePlayerAccess(req, requestedId);
-    if (!access.ok) {
-      return res.status(access.status).json({ ok: false, error: access.error, needsReauth: access.needsReauth });
-    }
-    const player = access.player;
-    const playerId = player.playerId;
-    if (!player.identitySet) {
+    const playerId = sanitizePlayerId(req.body?.playerId, '');
+    if (!playerId) return res.status(400).json({ ok: false, error: 'Valid playerId required.' });
+    const player = db.getPlayer(playerId);
+    if (!player || !player.identitySet) {
       return res.status(404).json({ ok: false, error: 'Register your Player Identity first.' });
     }
 
@@ -1006,12 +397,8 @@ export function createApiRouter({
   });
 
   router.post('/player/daily-claim', async (req, res) => {
-    const requestedId = sanitizePlayerId(req.body?.playerId, '');
-    const access = resolvePlayerAccess(req, requestedId);
-    if (!access.ok) {
-      return res.status(access.status).json({ ok: false, error: access.error, needsReauth: access.needsReauth });
-    }
-    const playerId = access.player.playerId;
+    const playerId = sanitizePlayerId(req.body?.playerId, '');
+    if (!playerId) return res.status(400).json({ ok: false, error: 'Valid playerId required.' });
     const player = await db.upsertPlayer(playerId, { lastIp: getClientIp(req) });
     if (player.banned) return res.status(403).json({ ok: false, error: 'Account banned.' });
 
@@ -1027,16 +414,12 @@ export function createApiRouter({
       lastDailyClaimDate: today,
     });
     await db.addTransaction({ playerId, amount: amt, reason: `Daily Reward Day ${player.dailyClaimDay + 1}`, actor: 'system' });
-    res.json({ ok: true, reward: amt, player: decoratePlayerForClient(db, updated) });
+    res.json({ ok: true, reward: amt, player: updated });
   });
 
   router.post('/player/spin', async (req, res) => {
-    const requestedId = sanitizePlayerId(req.body?.playerId, '');
-    const access = resolvePlayerAccess(req, requestedId);
-    if (!access.ok) {
-      return res.status(access.status).json({ ok: false, error: access.error, needsReauth: access.needsReauth });
-    }
-    const playerId = access.player.playerId;
+    const playerId = sanitizePlayerId(req.body?.playerId, '');
+    if (!playerId) return res.status(400).json({ ok: false, error: 'Valid playerId required.' });
     const player = await db.upsertPlayer(playerId, { lastIp: getClientIp(req) });
     if (player.banned) return res.status(403).json({ ok: false, error: 'Account banned.' });
 
@@ -1055,7 +438,7 @@ export function createApiRouter({
       lastSpinDate: getTodayKey(),
     });
     await db.addTransaction({ playerId, amount: reward, reason: '12-Hour Lucky Wheel Spin', actor: 'system' });
-    res.json({ ok: true, prizeIndex, reward, player: decoratePlayerForClient(db, updated) });
+    res.json({ ok: true, prizeIndex, reward, player: updated });
   });
 
   router.post('/report', async (req, res) => {
@@ -1250,85 +633,25 @@ export function createApiRouter({
 
     let list = db.getAllPlayers().map((p) => {
       const onlineRoom = onlineSeatMap.get(p.playerId) || null;
-      return decoratePlayerForAdmin(db, p, onlineRoom);
+      return {
+        ...p,
+        onlineRoom,
+        isOnline: Boolean(onlineRoom),
+        nextUsernameChangeAt: db.getNextUsernameChangeAt(p),
+        renameCount: (db.state.renameHistory || []).filter((h) => h.playerId === p.playerId).length,
+      };
     });
 
     if (q) {
       list = list.filter(
         (p) =>
           p.playerId.toLowerCase().includes(q) ||
-          String(p.name || '').toLowerCase().includes(q) ||
-          String(p.maskedEmail || '').toLowerCase().includes(q)
+          String(p.name || '').toLowerCase().includes(q)
       );
     }
 
     list.sort((a, b) => Number(b.isOnline) - Number(a.isOnline) || (b.lastSeenAt || 0) - (a.lastSeenAt || 0));
     res.json({ ok: true, players: list.slice(0, 200), serverNow: Date.now() });
-  });
-
-  router.get('/admin/players/:playerId/account', requireAdminAuth, (req, res) => {
-    const playerId = sanitizePlayerId(req.params.playerId, '');
-    const player = db.getPlayer(playerId);
-    if (!player) return res.status(404).json({ ok: false, error: 'Player not found.' });
-    res.json({
-      ok: true,
-      player: decoratePlayerForAdmin(db, player),
-      sessions: db.getPlayerSessions(playerId),
-      loginActivity: Array.isArray(player.loginActivity) ? player.loginActivity : [],
-      renameHistory: (db.state.renameHistory || []).filter((h) => h.playerId === playerId),
-    });
-  });
-
-  router.post('/admin/players/:playerId/revoke-sessions', requireAdminAuth, requireSuperAdmin, async (req, res) => {
-    const playerId = sanitizePlayerId(req.params.playerId, '');
-    const player = db.getPlayer(playerId);
-    if (!player) return res.status(404).json({ ok: false, error: 'Player not found.' });
-    await db.revokeAllPlayerSessions(playerId);
-    await audit(req, 'REVOKE_PLAYER_SESSIONS', playerId, 'Cleared all active sessions');
-    res.json({ ok: true });
-  });
-
-  router.post('/admin/players/:playerId/assist-recovery', requireAdminAuth, requireSuperAdmin, async (req, res) => {
-    const playerId = sanitizePlayerId(req.params.playerId, '');
-    const player = db.getPlayer(playerId);
-    if (!player) return res.status(404).json({ ok: false, error: 'Player not found.' });
-
-    const newEmailRaw = req.body?.newEmail ? String(req.body.newEmail).trim() : '';
-    const generateCode = Boolean(req.body?.generateBackupCode);
-    const patch = {};
-    let newRecoveryCode = null;
-
-    if (newEmailRaw) {
-      const check = validateEmail(newEmailRaw);
-      if (!check.ok) return res.status(400).json({ ok: false, error: check.error });
-      const owner = db.findPlayerByEmail(check.email);
-      if (owner && owner.playerId !== playerId) {
-        return res.status(409).json({ ok: false, error: 'That email belongs to another player.' });
-      }
-      patch.email = check.email;
-      patch.emailVerified = true;
-      patch.authMethod = 'email_otp';
-    }
-
-    if (generateCode || !player.recoveryCodeHash) {
-      newRecoveryCode = generateBackupRecoveryCode();
-      patch.recoveryCodeHash = hashPassword(newRecoveryCode);
-    }
-
-    await db.revokeAllPlayerSessions(playerId);
-    const updated = await db.upsertPlayer(playerId, patch);
-    await audit(
-      req,
-      'ASSIST_ACCOUNT_RECOVERY',
-      playerId,
-      `${newEmailRaw ? 'Updated email ' : ''}${newRecoveryCode ? 'Generated new backup recovery code' : ''}`
-    );
-
-    res.json({
-      ok: true,
-      player: decoratePlayerForAdmin(db, updated),
-      ...(newRecoveryCode ? { backupRecoveryCode: newRecoveryCode } : {}),
-    });
   });
 
   router.get('/admin/players/:playerId/history', requireAdminAuth, (req, res) => {

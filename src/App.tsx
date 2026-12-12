@@ -35,7 +35,6 @@ import { useVoiceChat } from './hooks/useVoiceChat';
 import { LobbyScreen } from './components/LobbyScreen';
 import { PlayerIdentityScreen } from './components/PlayerIdentityScreen';
 import { AvatarStoreModal } from './components/AvatarStoreModal';
-import { AuthAccountModal, type AuthProvidersInfo, type AuthSessionResult } from './components/AuthAccountModal';
 import { WaitingRoomModal } from './components/WaitingRoomModal';
 import { GameArena } from './components/GameArena';
 import {
@@ -85,10 +84,8 @@ export function App() {
     announcement?: string;
     maintenanceMode?: boolean;
     turnDurationSec?: number;
-    authProviders?: AuthProvidersInfo;
   } | null>(null);
   const [profile, setProfile] = useState<PlayerProfile>(() => loadProfile());
-  const [needsReauth, setNeedsReauth] = useState(false);
   const [avatarCatalog, setAvatarCatalog] = useState<AvatarCatalogItem[]>(
     () => createDefaultAvatarCatalog() as AvatarCatalogItem[]
   );
@@ -112,7 +109,7 @@ export function App() {
   const [captureFlashCell, setCaptureFlashCell] = useState<{ row: number; col: number; key: number } | null>(null);
   const [connectionError, setConnectionError] = useState<string | null>(null);
 
-  const [modal, setModal] = useState<'none' | 'daily' | 'shop' | 'avatars' | 'account' | 'stats' | 'settings'>('none');
+  const [modal, setModal] = useState<'none' | 'daily' | 'shop' | 'avatars' | 'stats' | 'settings'>('none');
   const [verifiedVideoPasskey, setVerifiedVideoPasskey] = useState<string | null>(null);
   const [passkeyPrompt, setPasskeyPrompt] = useState<{ code: string; error?: string } | null>(null);
   const [passkeyModalInput, setPasskeyModalInput] = useState('');
@@ -150,11 +147,9 @@ export function App() {
   useEffect(() => {
     if (isAdminRoute || !hasBackendServer()) return;
     const base = getConfiguredBackendUrl();
-    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-    if (profile.sessionToken) headers['x-player-token'] = profile.sessionToken;
     fetch(`${base}/api/player/sync`, {
       method: 'POST',
-      headers,
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         playerId: profile.playerId,
         country: profile.country,
@@ -169,18 +164,12 @@ export function App() {
           setAvatarCatalog(res.avatars);
         }
         if (res?.ok && res.needsIdentity) {
-          setNeedsReauth(Boolean(res.needsReauth));
           setProfile((prev) => {
-            const next: PlayerProfile = {
-              ...prev,
-              identitySet: false,
-              sessionToken: res.needsReauth ? null : prev.sessionToken,
-            };
+            const next: PlayerProfile = { ...prev, identitySet: false };
             saveProfile(next);
             return next;
           });
         } else if (res?.ok && res.player) {
-          setNeedsReauth(false);
           setProfile((prev) => {
             const next: PlayerProfile = {
               ...prev,
@@ -190,10 +179,6 @@ export function App() {
               identityRegisteredAt: res.player.identityRegisteredAt ?? prev.identityRegisteredAt,
               lastUsernameChangeAt: res.player.lastUsernameChangeAt ?? null,
               nextUsernameChangeAt: res.player.nextUsernameChangeAt ?? prev.nextUsernameChangeAt,
-              email: res.player.email ?? prev.email,
-              emailVerified: Boolean(res.player.emailVerified),
-              authMethod: res.player.authMethod || prev.authMethod,
-              hasRecoveryCode: Boolean(res.player.hasRecoveryCode),
               avatar: res.player.avatar || prev.avatar,
               equippedAvatarId: res.player.equippedAvatarId ?? null,
               ownedAvatars: Array.isArray(res.player.ownedAvatars) ? res.player.ownedAvatars : prev.ownedAvatars,
@@ -323,10 +308,7 @@ export function App() {
       setConnectionError(null);
       const latest = loadProfile();
       if (latest.identitySet && latest.playerId) {
-        socket.emit('register_socket_identity', {
-          playerId: latest.playerId,
-          sessionToken: latest.sessionToken,
-        });
+        socket.emit('register_socket_identity', { playerId: latest.playerId });
       }
     });
 
@@ -487,7 +469,6 @@ export function App() {
         {
           code: inviteCode,
           playerId: profile.playerId,
-          sessionToken: profile.sessionToken,
           seatToken: getStoredSeatToken(inviteCode),
           name: profile.name,
           avatar: profile.avatar,
@@ -854,7 +835,6 @@ export function App() {
       'find_online_match',
       {
         playerId: profile.playerId,
-        sessionToken: profile.sessionToken,
         name: profile.name,
         avatar: profile.avatar,
         country: profile.country,
@@ -881,7 +861,6 @@ export function App() {
       'create_room',
       {
         playerId: profile.playerId,
-        sessionToken: profile.sessionToken,
         name: profile.name,
         avatar: profile.avatar,
         country: profile.country,
@@ -908,7 +887,6 @@ export function App() {
       {
         code,
         playerId: profile.playerId,
-        sessionToken: profile.sessionToken,
         seatToken: getStoredSeatToken(code),
         name: profile.name,
         avatar: profile.avatar,
@@ -953,73 +931,9 @@ export function App() {
     setRoom(null);
   };
 
-  const applyAuthenticatedSession = useCallback(
-    (res: AuthSessionResult) => {
-      const p = res.player;
-      if (!p) return;
-      if (typeof p.serverNow === 'number') {
-        setServerOffsetMs(p.serverNow - Date.now());
-      }
-      setNeedsReauth(false);
-      updateProfile((prev) => ({
-        ...prev,
-        playerId: p.playerId || prev.playerId,
-        name: p.name || prev.name,
-        identitySet: true,
-        identityRegisteredAt: p.identityRegisteredAt ?? prev.identityRegisteredAt,
-        lastUsernameChangeAt: p.lastUsernameChangeAt ?? null,
-        nextUsernameChangeAt: p.nextUsernameChangeAt ?? null,
-        email: p.email ?? prev.email,
-        emailVerified: Boolean(p.emailVerified),
-        authMethod: p.authMethod || prev.authMethod,
-        hasRecoveryCode: Boolean(p.hasRecoveryCode || res.backupRecoveryCode),
-        sessionToken: res.sessionToken ?? prev.sessionToken,
-        avatar: p.avatar || prev.avatar,
-        equippedAvatarId: p.equippedAvatarId ?? null,
-        ownedAvatars: Array.isArray(p.ownedAvatars) ? p.ownedAvatars : prev.ownedAvatars,
-        coins: Number.isFinite(p.coins) ? p.coins : prev.coins,
-        xp: Number.isFinite(p.xp) ? p.xp : prev.xp,
-        wins: Number.isFinite(p.wins) ? p.wins : prev.wins,
-        matchesPlayed: Number.isFinite(p.matchesPlayed) ? p.matchesPlayed : prev.matchesPlayed,
-        captures: Number.isFinite(p.captures) ? p.captures : prev.captures,
-        sixesRolled: Number.isFinite(p.sixesRolled) ? p.sixesRolled : prev.sixesRolled,
-        winStreak: Number.isFinite(p.winStreak) ? p.winStreak : prev.winStreak,
-        bestStreak: Number.isFinite(p.bestStreak) ? p.bestStreak : prev.bestStreak,
-        dailyClaimDay: Number.isFinite(p.dailyClaimDay) ? p.dailyClaimDay : prev.dailyClaimDay,
-        lastDailyClaimDate: p.lastDailyClaimDate ?? prev.lastDailyClaimDate,
-        lastSpinAt: p.lastSpinAt ?? prev.lastSpinAt,
-      }));
-      if (socketRef.current) {
-        socketRef.current.emit('register_socket_identity', {
-          playerId: p.playerId,
-          sessionToken: res.sessionToken ?? profile.sessionToken,
-        });
-      }
-      showToast(`Welcome back, ${p.name} (${p.playerId})!`, 2600);
-    },
-    [showToast, updateProfile]
-  );
-
-  const handleLogoutAccount = async () => {
-    if (hasBackendServer() && profile.sessionToken) {
-      await fetch(`${getConfiguredBackendUrl()}/api/auth/logout`, {
-        method: 'POST',
-        headers: { 'x-player-token': profile.sessionToken },
-      }).catch(() => {});
-    }
-    setRoom(null);
-    updateProfile((prev) => ({
-      ...prev,
-      identitySet: false,
-      sessionToken: null,
-    }));
-    setNeedsReauth(true);
-  };
-
   const handleRegisterIdentity = async (
     username: string,
-    starterAvatar: string,
-    verifiedEmailToken?: string
+    starterAvatar: string
   ): Promise<{ ok: boolean; error?: string }> => {
     if (hasBackendServer()) {
       try {
@@ -1031,7 +945,6 @@ export function App() {
             avatar: starterAvatar,
             legacyPlayerId: profile.playerId,
             country: profile.country,
-            ...(verifiedEmailToken ? { verifiedEmailToken } : {}),
           }),
         }).then((r) => r.json());
 
@@ -1046,7 +959,6 @@ export function App() {
           setAvatarCatalog(res.avatars);
         }
 
-        setNeedsReauth(false);
         updateProfile((prev) => ({
           ...prev,
           playerId: res.player.playerId,
@@ -1058,23 +970,11 @@ export function App() {
           identityRegisteredAt: res.player.identityRegisteredAt,
           lastUsernameChangeAt: res.player.lastUsernameChangeAt ?? null,
           nextUsernameChangeAt: res.player.nextUsernameChangeAt ?? null,
-          email: res.player.email ?? null,
-          emailVerified: Boolean(res.player.emailVerified),
-          authMethod: res.player.authMethod || 'guest',
-          hasRecoveryCode: Boolean(res.player.hasRecoveryCode || res.backupRecoveryCode),
-          sessionToken: res.sessionToken ?? prev.sessionToken,
           coins: Number.isFinite(res.player.coins) ? res.player.coins : prev.coins,
         }));
 
-        if (res.backupRecoveryCode) {
-          showToast(`Account saved! Backup Code: ${res.backupRecoveryCode}`, 6000);
-        }
-
         if (socketRef.current) {
-          socketRef.current.emit('register_socket_identity', {
-            playerId: res.player.playerId,
-            sessionToken: res.sessionToken ?? profile.sessionToken,
-          });
+          socketRef.current.emit('register_socket_identity', { playerId: res.player.playerId });
         }
         return { ok: true };
       } catch {
@@ -1099,11 +999,9 @@ export function App() {
       return { ok: false, error: 'Connect to server to change username.' };
     }
     try {
-      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-      if (profile.sessionToken) headers['x-player-token'] = profile.sessionToken;
       const res = await fetch(`${getConfiguredBackendUrl()}/api/player/change-username`, {
         method: 'POST',
-        headers,
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ playerId: profile.playerId, newUsername }),
       }).then((r) => r.json());
 
@@ -1145,11 +1043,9 @@ export function App() {
       return { ok: true };
     }
     try {
-      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-      if (profile.sessionToken) headers['x-player-token'] = profile.sessionToken;
       const res = await fetch(`${getConfiguredBackendUrl()}/api/player/avatars/buy`, {
         method: 'POST',
-        headers,
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ playerId: profile.playerId, avatarId }),
       }).then((r) => r.json());
       if (!res?.ok || !res.player) {
@@ -1180,11 +1076,9 @@ export function App() {
       return { ok: true };
     }
     try {
-      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-      if (profile.sessionToken) headers['x-player-token'] = profile.sessionToken;
       const res = await fetch(`${getConfiguredBackendUrl()}/api/player/avatars/equip`, {
         method: 'POST',
-        headers,
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ playerId: profile.playerId, ...opts }),
       }).then((r) => r.json());
       if (!res?.ok || !res.player) {
@@ -1224,10 +1118,7 @@ export function App() {
     return (
       <PlayerIdentityScreen
         initialAvatar={profile.avatar}
-        authProviders={serverConfig?.authProviders}
-        needsReauth={needsReauth}
         onComplete={handleRegisterIdentity}
-        onRestoredSession={applyAuthenticatedSession}
       />
     );
   }
@@ -1397,7 +1288,6 @@ export function App() {
           }
           setModal('avatars');
         }}
-        onOpenAccountModal={() => setModal('account')}
         onPlayOnline={handlePlayOnline}
         onCreateFriendRoom={handleCreateFriendRoom}
         onJoinFriendRoom={handleJoinFriendRoom}
@@ -1422,11 +1312,9 @@ export function App() {
           onClaimDaily={async (amt) => {
             if (hasBackendServer()) {
               try {
-                const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-                if (profile.sessionToken) headers['x-player-token'] = profile.sessionToken;
                 const res = await fetch(`${getConfiguredBackendUrl()}/api/player/daily-claim`, {
                   method: 'POST',
-                  headers,
+                  headers: { 'Content-Type': 'application/json' },
                   body: JSON.stringify({ playerId: profile.playerId }),
                 }).then((r) => r.json());
                 if (res?.ok && res.player) {
@@ -1453,11 +1341,9 @@ export function App() {
             hasBackendServer()
               ? async () => {
                   try {
-                    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-                    if (profile.sessionToken) headers['x-player-token'] = profile.sessionToken;
                     const res = await fetch(`${getConfiguredBackendUrl()}/api/player/spin`, {
                       method: 'POST',
-                      headers,
+                      headers: { 'Content-Type': 'application/json' },
                       body: JSON.stringify({ playerId: profile.playerId }),
                     }).then((r) => r.json());
                     if (res?.ok && res.player) {
@@ -1514,17 +1400,6 @@ export function App() {
           avatars={avatarCatalog}
           onBuyAvatar={handleBuyAvatar}
           onEquipAvatar={handleEquipAvatar}
-          onClose={() => setModal('none')}
-        />
-      )}
-
-      {modal === 'account' && (
-        <AuthAccountModal
-          mode={profile.emailVerified ? 'manage' : 'link'}
-          profile={profile}
-          authProviders={serverConfig?.authProviders}
-          onAuthenticated={applyAuthenticatedSession}
-          onLogout={handleLogoutAccount}
           onClose={() => setModal('none')}
         />
       )}
