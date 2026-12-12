@@ -1,21 +1,34 @@
 import React, { useState } from 'react';
-import { Crown, ShieldCheck, Sparkles, UserCheck } from 'lucide-react';
+import { Crown, Mail, ShieldCheck, Sparkles, UserCheck } from 'lucide-react';
 import { STARTER_AVATARS } from '../../shared/avatarCatalog.js';
 import { validateClientUsername } from '../utils/retentionStore';
+import { AuthAccountModal, type AuthProvidersInfo, type AuthSessionResult } from './AuthAccountModal';
 
 interface PlayerIdentityScreenProps {
   initialAvatar?: string;
-  onComplete: (username: string, starterAvatar: string) => Promise<{ ok: boolean; error?: string }>;
+  authProviders?: AuthProvidersInfo;
+  needsReauth?: boolean;
+  onComplete: (
+    username: string,
+    starterAvatar: string,
+    verifiedEmailToken?: string
+  ) => Promise<{ ok: boolean; error?: string }>;
+  onRestoredSession: (res: AuthSessionResult) => void;
 }
 
 export const PlayerIdentityScreen: React.FC<PlayerIdentityScreenProps> = ({
   initialAvatar = '👑',
+  authProviders,
+  needsReauth = false,
   onComplete,
+  onRestoredSession,
 }) => {
   const [username, setUsername] = useState('');
   const [avatar, setAvatar] = useState(
     STARTER_AVATARS.includes(initialAvatar) ? initialAvatar : '👑'
   );
+  const [verifiedEmail, setVerifiedEmail] = useState<{ email: string; token: string } | null>(null);
+  const [showAuthModal, setShowAuthModal] = useState(needsReauth);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -30,7 +43,7 @@ export const PlayerIdentityScreen: React.FC<PlayerIdentityScreenProps> = ({
 
     setSubmitting(true);
     try {
-      const res = await onComplete(check.name, avatar);
+      const res = await onComplete(check.name, avatar, verifiedEmail?.token);
       if (!res.ok) {
         setError(res.error || 'Could not save your Player Identity. Please try again.');
       }
@@ -57,9 +70,28 @@ export const PlayerIdentityScreen: React.FC<PlayerIdentityScreenProps> = ({
             Create Player Identity
           </h1>
           <p className="text-xs text-blue-100/80 mt-1">
-            Choose your unique username & starter avatar so friends recognize you on every board.
+            Enter a quick username to play immediately, or sign in with Email OTP / Google to restore your saved account.
           </p>
         </div>
+
+        {needsReauth && (
+          <div className="mb-3 rounded-xl bg-amber-500/20 border border-amber-400/60 px-3.5 py-2 text-xs font-bold text-amber-200">
+            Session expired on this protected account. Sign in with Email OTP or Google to continue.
+          </div>
+        )}
+
+        {verifiedEmail && (
+          <div className="mb-3 rounded-xl bg-emerald-500/20 border border-emerald-400/60 px-3.5 py-2 text-xs font-bold text-emerald-200 flex items-center justify-between gap-2">
+            <span>✓ Verified email: {verifiedEmail.email}</span>
+            <button
+              type="button"
+              onClick={() => setVerifiedEmail(null)}
+              className="text-[10px] underline text-emerald-100"
+            >
+              Clear
+            </button>
+          </div>
+        )}
 
         <form onSubmit={handleSubmit} className="space-y-4">
           <div>
@@ -68,7 +100,7 @@ export const PlayerIdentityScreen: React.FC<PlayerIdentityScreenProps> = ({
             </label>
             <input
               type="text"
-              autoFocus
+              autoFocus={!needsReauth}
               maxLength={18}
               value={username}
               onChange={(e) => {
@@ -109,8 +141,8 @@ export const PlayerIdentityScreen: React.FC<PlayerIdentityScreenProps> = ({
           <div className="rounded-2xl bg-blue-950/75 border border-blue-400/30 p-3 text-[11px] text-blue-100/90 flex items-start gap-2">
             <ShieldCheck className="w-4 h-4 text-emerald-300 shrink-0 mt-0.5" />
             <span>
-              First-time setup assigns your permanent Player ID. After setup, usernames can be changed once every{' '}
-              <strong className="text-amber-300">7 days</strong>. Unlock Premium Avatars later with coins!
+              Assigns your permanent Player ID (<strong className="text-sky-300">P001+</strong>). After setup, usernames can be changed once every{' '}
+              <strong className="text-amber-300">7 days</strong>.
             </span>
           </div>
 
@@ -136,7 +168,33 @@ export const PlayerIdentityScreen: React.FC<PlayerIdentityScreenProps> = ({
             )}
           </button>
         </form>
+
+        <div className="mt-4 pt-4 border-t border-blue-400/25">
+          <button
+            type="button"
+            onClick={() => setShowAuthModal(true)}
+            className="w-full py-2.5 px-3 rounded-2xl bg-blue-950/85 hover:bg-blue-900 border border-sky-400/45 text-sky-200 font-extrabold text-xs flex items-center justify-center gap-2 transition"
+          >
+            <Mail className="w-4 h-4 text-amber-300" />
+            Returning Player / Sync Account? Sign in with Email OTP or Google
+          </button>
+        </div>
       </div>
+
+      {showAuthModal && (
+        <AuthAccountModal
+          mode="login"
+          authProviders={authProviders}
+          onAuthenticated={(res) => onRestoredSession(res)}
+          onNewEmailVerified={({ email, verifiedEmailToken, suggestedName }) => {
+            setVerifiedEmail({ email, token: verifiedEmailToken });
+            if (suggestedName && !username) {
+              setUsername(suggestedName.replace(/[^a-zA-Z0-9 _-]/g, '').slice(0, 18));
+            }
+          }}
+          onClose={() => setShowAuthModal(false)}
+        />
+      )}
     </div>
   );
 };

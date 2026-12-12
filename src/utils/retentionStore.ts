@@ -5,6 +5,12 @@ export interface PlayerProfile {
   identityRegisteredAt: number | null;
   lastUsernameChangeAt: number | null;
   nextUsernameChangeAt: number | null;
+  email: string | null;
+  maskedEmail?: string | null;
+  emailVerified: boolean;
+  authMethod: 'guest' | 'email_otp' | 'google';
+  hasRecoveryCode: boolean;
+  sessionToken: string | null;
   avatar: string;
   equippedAvatarId: string | null;
   ownedAvatars: string[];
@@ -170,6 +176,11 @@ export function loadProfile(): PlayerProfile {
           typeof parsed.nextUsernameChangeAt === 'number' && Number.isFinite(parsed.nextUsernameChangeAt)
             ? parsed.nextUsernameChangeAt
             : null,
+        email: typeof parsed.email === 'string' ? parsed.email : null,
+        emailVerified: Boolean(parsed.emailVerified),
+        authMethod: parsed.authMethod === 'email_otp' || parsed.authMethod === 'google' ? parsed.authMethod : 'guest',
+        hasRecoveryCode: Boolean(parsed.hasRecoveryCode),
+        sessionToken: typeof parsed.sessionToken === 'string' ? parsed.sessionToken : null,
         avatar: parsed.avatar || '👑',
         equippedAvatarId: parsed.equippedAvatarId || null,
         ownedAvatars: Array.isArray(parsed.ownedAvatars) ? parsed.ownedAvatars : [],
@@ -205,6 +216,11 @@ export function loadProfile(): PlayerProfile {
     identityRegisteredAt: null,
     lastUsernameChangeAt: null,
     nextUsernameChangeAt: null,
+    email: null,
+    emailVerified: false,
+    authMethod: 'guest',
+    hasRecoveryCode: false,
+    sessionToken: null,
     avatar: '👑',
     equippedAvatarId: null,
     ownedAvatars: [],

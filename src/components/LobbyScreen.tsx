@@ -12,6 +12,7 @@ import {
   Smartphone,
   Flame,
   Lock,
+  ShieldCheck,
   Video,
 } from 'lucide-react';
 import type { PlayerProfile } from '../utils/retentionStore';
@@ -32,6 +33,7 @@ interface LobbyScreenProps {
   onChangeUsername: (newUsername: string) => Promise<{ ok: boolean; error?: string }>;
   onEquipStarterAvatar: (emoji: string) => Promise<{ ok: boolean; error?: string }>;
   onOpenAvatarStore: () => void;
+  onOpenAccountModal: () => void;
   onPlayOnline: (playerCount: 2 | 4) => void;
   onCreateFriendRoom: (playerCount: 2 | 3 | 4, roomType?: 'standard' | 'video', passkey?: string) => void;
   onJoinFriendRoom: (code: string, passkey?: string) => void;
@@ -56,6 +58,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
   onChangeUsername,
   onEquipStarterAvatar,
   onOpenAvatarStore,
+  onOpenAccountModal,
   onPlayOnline,
   onCreateFriendRoom,
   onJoinFriendRoom,
@@ -277,12 +280,60 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
               ))}
             </div>
           </div>
+          <div className="flex items-center justify-between pt-2 border-t border-blue-400/25">
+            <div className="text-[11px] font-bold">
+              {profile.emailVerified ? (
+                <span className="text-emerald-300">✓ Synced ({profile.email || profile.authMethod})</span>
+              ) : (
+                <span className="text-amber-200/80">Guest ID — save progress across devices</span>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setEditingProfile(false);
+                onOpenAccountModal();
+              }}
+              className={`px-3 py-1.5 rounded-xl text-[11px] font-extrabold flex items-center gap-1 ${
+                profile.emailVerified
+                  ? 'bg-emerald-500/20 border border-emerald-400/50 text-emerald-200'
+                  : 'bg-sky-500 text-slate-950'
+              }`}
+            >
+              <ShieldCheck className="w-3.5 h-3.5" />
+              {profile.emailVerified ? 'Account & Devices' : 'Save / Sync Account'}
+            </button>
+          </div>
         </div>
       )}
 
       {connectionError && (
         <div className="relative z-20 max-w-lg mx-auto mt-3 px-4 py-2 rounded-xl bg-red-600/90 border border-red-300 text-xs sm:text-sm font-bold text-center shadow-lg">
           {connectionError}
+          <div className="flex items-center justify-between pt-2 border-t border-blue-400/25">
+            <div className="text-[11px] font-bold">
+              {profile.emailVerified ? (
+                <span className="text-emerald-300">✓ Synced ({profile.email || profile.authMethod})</span>
+              ) : (
+                <span className="text-amber-200/80">Guest ID — save progress across devices</span>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setEditingProfile(false);
+                onOpenAccountModal();
+              }}
+              className={`px-3 py-1.5 rounded-xl text-[11px] font-extrabold flex items-center gap-1 ${
+                profile.emailVerified
+                  ? 'bg-emerald-500/20 border border-emerald-400/50 text-emerald-200'
+                  : 'bg-sky-500 text-slate-950'
+              }`}
+            >
+              <ShieldCheck className="w-3.5 h-3.5" />
+              {profile.emailVerified ? 'Account & Devices' : 'Save / Sync Account'}
+            </button>
+          </div>
         </div>
       )}
 
@@ -295,6 +346,30 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
           }`}
         >
           {maintenanceMode ? '🛠️ Server Maintenance Mode is active — online rooms paused briefly.' : `📢 ${announcement}`}
+          <div className="flex items-center justify-between pt-2 border-t border-blue-400/25">
+            <div className="text-[11px] font-bold">
+              {profile.emailVerified ? (
+                <span className="text-emerald-300">✓ Synced ({profile.email || profile.authMethod})</span>
+              ) : (
+                <span className="text-amber-200/80">Guest ID — save progress across devices</span>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setEditingProfile(false);
+                onOpenAccountModal();
+              }}
+              className={`px-3 py-1.5 rounded-xl text-[11px] font-extrabold flex items-center gap-1 ${
+                profile.emailVerified
+                  ? 'bg-emerald-500/20 border border-emerald-400/50 text-emerald-200'
+                  : 'bg-sky-500 text-slate-950'
+              }`}
+            >
+              <ShieldCheck className="w-3.5 h-3.5" />
+              {profile.emailVerified ? 'Account & Devices' : 'Save / Sync Account'}
+            </button>
+          </div>
         </div>
       )}
 
@@ -552,6 +627,30 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                 Start Match Now
               </button>
             )}
+          </div>
+          <div className="flex items-center justify-between pt-2 border-t border-blue-400/25">
+            <div className="text-[11px] font-bold">
+              {profile.emailVerified ? (
+                <span className="text-emerald-300">✓ Synced ({profile.email || profile.authMethod})</span>
+              ) : (
+                <span className="text-amber-200/80">Guest ID — save progress across devices</span>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setEditingProfile(false);
+                onOpenAccountModal();
+              }}
+              className={`px-3 py-1.5 rounded-xl text-[11px] font-extrabold flex items-center gap-1 ${
+                profile.emailVerified
+                  ? 'bg-emerald-500/20 border border-emerald-400/50 text-emerald-200'
+                  : 'bg-sky-500 text-slate-950'
+              }`}
+            >
+              <ShieldCheck className="w-3.5 h-3.5" />
+              {profile.emailVerified ? 'Account & Devices' : 'Save / Sync Account'}
+            </button>
           </div>
         </div>
       )}

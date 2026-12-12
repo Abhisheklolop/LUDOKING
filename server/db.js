@@ -62,6 +62,7 @@ export class DataStore {
     this.state = {
       admins: [],
       sessions: [],
+      playerSessions: [],
       players: {},
       transactions: [],
       reports: [],
@@ -92,6 +93,7 @@ export class DataStore {
 
   normalizeLoadedState() {
     if (!Array.isArray(this.state.renameHistory)) this.state.renameHistory = [];
+    if (!Array.isArray(this.state.playerSessions)) this.state.playerSessions = [];
     if (!Array.isArray(this.state.avatars) || this.state.avatars.length === 0) {
       this.state.avatars = createDefaultAvatarCatalog();
     }
@@ -113,6 +115,12 @@ export class DataStore {
         pl.identityRegisteredAt = pl.createdAt || Date.now();
       }
       if (pl.lastUsernameChangeAt === undefined) pl.lastUsernameChangeAt = null;
+      if (pl.email === undefined) pl.email = null;
+      if (pl.emailVerified === undefined) pl.emailVerified = Boolean(pl.email);
+      if (pl.googleSub === undefined) pl.googleSub = null;
+      if (pl.authMethod === undefined) pl.authMethod = pl.email ? 'email_otp' : 'guest';
+      if (pl.recoveryCodeHash === undefined) pl.recoveryCodeHash = null;
+      if (!Array.isArray(pl.loginActivity)) pl.loginActivity = [];
     }
     this.state.meta.nextPlayerSeq = Math.max(1, maxSeq + 1);
   }
@@ -227,6 +235,22 @@ export class DataStore {
     return Object.values(this.state.players);
   }
 
+  findPlayerByEmail(email) {
+    const clean = String(email || '').trim().toLowerCase();
+    if (!clean) return null;
+    return (
+      Object.values(this.state.players).find(
+        (p) => p.email && String(p.email).trim().toLowerCase() === clean
+      ) || null
+    );
+  }
+
+  findPlayerByGoogleSub(sub) {
+    const clean = String(sub || '').trim();
+    if (!clean) return null;
+    return Object.values(this.state.players).find((p) => p.googleSub === clean) || null;
+  }
+
   async allocatePlayerId() {
     if (!this.state.meta) this.state.meta = { nextPlayerSeq: 1 };
     let seq = Math.max(1, Number(this.state.meta.nextPlayerSeq || 1));
@@ -295,6 +319,12 @@ export class DataStore {
         banReason: patch.banReason || '',
         suspendedUntil: patch.suspendedUntil ?? null,
         muted: Boolean(patch.muted),
+        email: patch.email ?? null,
+        emailVerified: Boolean(patch.emailVerified),
+        googleSub: patch.googleSub ?? null,
+        authMethod: patch.authMethod || (patch.email ? 'email_otp' : 'guest'),
+        recoveryCodeHash: patch.recoveryCodeHash ?? null,
+        loginActivity: Array.isArray(patch.loginActivity) ? patch.loginActivity : [],
         lastIp: patch.lastIp || '',
         lastSeenAt: now,
         createdAt: patch.createdAt || now,
@@ -307,6 +337,11 @@ export class DataStore {
           ? patch.ownedAvatars
           : Array.isArray(prev.ownedAvatars)
             ? prev.ownedAvatars
+            : [],
+        loginActivity: Array.isArray(patch.loginActivity)
+          ? patch.loginActivity
+          : Array.isArray(prev.loginActivity)
+            ? prev.loginActivity
             : [],
         lastSeenAt: now,
       };
@@ -447,5 +482,110 @@ export class DataStore {
       ? this.state.sessions.filter((s) => s.token === exceptToken)
       : [];
     await this.saveKey('sessions');
+  }
+
+  /* ---------------- PLAYER AUTH SESSIONS & LOGIN ACTIVITY ---------------- */
+  hashPlayerToken(rawToken) {
+    return crypto.createHash('sha256').update(String(rawToken || '')).digest('hex');
+  }
+
+  async createPlayerSession({ playerId, device = 'Browser', ip = '', method = 'email_otp', rememberMe = true }) {
+    const rawToken = `ps_${crypto.randomBytes(32).toString('hex')}`;
+    const now = Date.now();
+    const ttlMs = (rememberMe ? 30 * 24 : 24) * 60 * 60 * 1000;
+    this.state.playerSessions = (this.state.playerSessions || []).filter((s) => s.expiresAt > now);
+    const session = {
+      id: `sess_${crypto.randomBytes(6).toString('hex')}`,
+      tokenHash: this.hashPlayerToken(rawToken),
+      playerId,
+      device: String(device || 'Device').slice(0, 80),
+      ip: String(ip || 'unknown').slice(0, 64),
+      method,
+      rememberMe: Boolean(rememberMe),
+      createdAt: now,
+      lastActiveAt: now,
+      expiresAt: now + ttlMs,
+    };
+    this.state.playerSessions.push(session);
+    if (this.state.playerSessions.length > 2000) {
+      this.state.playerSessions = this.state.playerSessions.slice(-2000);
+    }
+    await this.saveKey('playerSessions');
+    return { rawToken, session };
+  }
+
+  getPlayerSession(rawToken) {
+    if (!rawToken) return null;
+    const now = Date.now();
+    const tokenHash = this.hashPlayerToken(rawToken);
+    const sess = (this.state.playerSessions || []).find(
+      (s) => s.tokenHash === tokenHash && s.expiresAt > now
+    );
+    if (!sess) return null;
+    const player = this.state.players[sess.playerId];
+    if (!player) return null;
+    return { session: sess, player };
+  }
+
+  getPlayerSessions(playerId) {
+    const now = Date.now();
+    return (this.state.playerSessions || [])
+      .filter((s) => s.playerId === playerId && s.expiresAt > now)
+      .map((s) => ({
+        id: s.id,
+        device: s.device,
+        ip: s.ip,
+        method: s.method,
+        rememberMe: s.rememberMe,
+        createdAt: s.createdAt,
+        lastActiveAt: s.lastActiveAt,
+        expiresAt: s.expiresAt,
+      }));
+  }
+
+  async deletePlayerSession(rawToken) {
+    if (!rawToken) return;
+    const tokenHash = this.hashPlayerToken(rawToken);
+    this.state.playerSessions = (this.state.playerSessions || []).filter(
+      (s) => s.tokenHash !== tokenHash
+    );
+    await this.saveKey('playerSessions');
+  }
+
+  async deletePlayerSessionById(playerId, sessionId) {
+    const before = (this.state.playerSessions || []).length;
+    this.state.playerSessions = (this.state.playerSessions || []).filter(
+      (s) => !(s.playerId === playerId && s.id === sessionId)
+    );
+    if (this.state.playerSessions.length !== before) {
+      await this.saveKey('playerSessions');
+    }
+  }
+
+  async revokeOtherPlayerSessions(playerId, keepSessionId) {
+    this.state.playerSessions = (this.state.playerSessions || []).filter(
+      (s) => s.playerId !== playerId || s.id === keepSessionId
+    );
+    await this.saveKey('playerSessions');
+  }
+
+  async revokeAllPlayerSessions(playerId) {
+    this.state.playerSessions = (this.state.playerSessions || []).filter(
+      (s) => s.playerId !== playerId
+    );
+    await this.saveKey('playerSessions');
+  }
+
+  async recordPlayerLogin(playerId, { method, ip, device }) {
+    const pl = this.getPlayer(playerId);
+    if (!pl) return;
+    const entry = {
+      at: Date.now(),
+      method: String(method || 'otp'),
+      ip: String(ip || 'unknown').slice(0, 64),
+      device: String(device || 'Device').slice(0, 80),
+    };
+    const nextList = [entry, ...(Array.isArray(pl.loginActivity) ? pl.loginActivity : [])].slice(0, 20);
+    await this.upsertPlayer(playerId, { loginActivity: nextList, lastIp: entry.ip });
   }
 }
