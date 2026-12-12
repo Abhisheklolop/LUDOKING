@@ -1,4 +1,5 @@
 const BACKEND_STORAGE_KEY = 'ludo_backend_url_v1';
+const DEFAULT_PRODUCTION_BACKEND_URL = 'https://ludo-king-royale-backend.onrender.com';
 
 export function getConfiguredBackendUrl(): string {
   if (typeof window === 'undefined') return '';
@@ -33,7 +34,7 @@ export function getConfiguredBackendUrl(): string {
     return '';
   }
 
-  return '';
+  return DEFAULT_PRODUCTION_BACKEND_URL;
 }
 
 export function setConfiguredBackendUrl(url: string) {
