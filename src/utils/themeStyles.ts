@@ -1,9 +1,22 @@
 import type { PlayerColor } from '../types/game';
+import jungleBg from '../assets/themes/jungle-bg.jpg';
+import frostBg from '../assets/themes/frost-bg.jpg';
+import cryptBg from '../assets/themes/crypt-bg.jpg';
+import spaceBg from '../assets/themes/space-bg.jpg';
+import alpineBg from '../assets/themes/alpine-bg.jpg';
+import jungleBoard from '../assets/themes/jungle-board.jpg';
+import frostBoard from '../assets/themes/frost-board.jpg';
+import cryptBoard from '../assets/themes/crypt-board.jpg';
+import spaceBoard from '../assets/themes/space-board.jpg';
+import alpineBoard from '../assets/themes/alpine-board.jpg';
 
 export interface ArenaThemeVisuals {
   id: string;
   isClassic: boolean;
   isDarkTrack: boolean;
+  backdropUrl?: string;
+  boardArtUrl?: string;
+  boardInset?: { top: number; right: number; bottom: number; left: number };
   arenaBgClass: string;
   boardFrameClass: string;
   boardBorderColor: string;
@@ -120,18 +133,21 @@ const THEME_MAP: Record<string, ArenaThemeVisuals> = {
     yardColors: CLASSIC_YARDS,
   },
 
-  /* ==================== THE 5 PREMIUM FULL-MATCH THEMES ==================== */
+  /* ==================== THE 5 PREMIUM ILLUSTRATED FULL-MATCH THEMES ==================== */
   jungle: {
     id: 'jungle',
     isClassic: false,
     isDarkTrack: false,
+    backdropUrl: jungleBg,
+    boardArtUrl: jungleBoard,
+    boardInset: { top: 3.4, right: 3.4, bottom: 3.2, left: 3.5 },
     arenaBgClass: 'theme-arena-jungle',
     boardFrameClass: 'theme-board-frame-jungle',
     boardBorderColor: '#9c672e',
-    boardBgClass: 'bg-[#d8c9a3]',
+    boardBgClass: 'bg-[#2a1a0d]',
     podFrameClass: 'theme-pod-jungle',
     podActiveClass: 'theme-pod-active-jungle scale-[1.02]',
-    emptySeatClass: 'theme-empty-jungle text-amber-100/80',
+    emptySeatClass: 'theme-empty-jungle text-amber-100/90',
     hudBtnClass: 'theme-hud-jungle text-amber-200',
     giftBtnClass: 'bg-gradient-to-b from-amber-700 to-stone-900 hover:brightness-110 border-amber-400/90 text-amber-100',
     diceBadgeClass: 'bg-[#3b210e]/95 text-amber-300 border-amber-400/75',
@@ -152,13 +168,16 @@ const THEME_MAP: Record<string, ArenaThemeVisuals> = {
     id: 'frost',
     isClassic: false,
     isDarkTrack: false,
+    backdropUrl: frostBg,
+    boardArtUrl: frostBoard,
+    boardInset: { top: 2.2, right: 2.0, bottom: 2.2, left: 1.8 },
     arenaBgClass: 'theme-arena-frost',
     boardFrameClass: 'theme-board-frame-frost',
     boardBorderColor: '#9bd4f0',
-    boardBgClass: 'bg-[#cde2f0]',
+    boardBgClass: 'bg-[#12334d]',
     podFrameClass: 'theme-pod-frost',
     podActiveClass: 'theme-pod-active-frost scale-[1.02]',
-    emptySeatClass: 'theme-empty-frost text-sky-100/85',
+    emptySeatClass: 'theme-empty-frost text-sky-100/90',
     hudBtnClass: 'theme-hud-frost text-sky-100',
     giftBtnClass: 'bg-gradient-to-b from-sky-700 to-slate-900 hover:brightness-110 border-sky-200 text-sky-50',
     diceBadgeClass: 'bg-[#12334d]/95 text-sky-200 border-sky-300/80',
@@ -179,13 +198,16 @@ const THEME_MAP: Record<string, ArenaThemeVisuals> = {
     id: 'crypt',
     isClassic: false,
     isDarkTrack: false,
+    backdropUrl: cryptBg,
+    boardArtUrl: cryptBoard,
+    boardInset: { top: 3.6, right: 4.3, bottom: 3.8, left: 4.2 },
     arenaBgClass: 'theme-arena-crypt',
     boardFrameClass: 'theme-board-frame-crypt',
     boardBorderColor: '#8a2323',
-    boardBgClass: 'bg-[#211a18]',
+    boardBgClass: 'bg-[#170c0c]',
     podFrameClass: 'theme-pod-crypt',
     podActiveClass: 'theme-pod-active-crypt scale-[1.02]',
-    emptySeatClass: 'theme-empty-crypt text-red-100/75',
+    emptySeatClass: 'theme-empty-crypt text-red-100/85',
     hudBtnClass: 'theme-hud-crypt text-amber-200',
     giftBtnClass: 'bg-gradient-to-b from-red-900 to-stone-950 hover:brightness-110 border-red-400/80 text-amber-100',
     diceBadgeClass: 'bg-[#1b0b0b]/95 text-red-300 border-red-500/75',
@@ -206,13 +228,16 @@ const THEME_MAP: Record<string, ArenaThemeVisuals> = {
     id: 'space',
     isClassic: false,
     isDarkTrack: true,
+    backdropUrl: spaceBg,
+    boardArtUrl: spaceBoard,
+    boardInset: { top: 3.2, right: 4.1, bottom: 3.8, left: 3.5 },
     arenaBgClass: 'theme-arena-space',
     boardFrameClass: 'theme-board-frame-space',
     boardBorderColor: '#38bdf8',
-    boardBgClass: 'bg-[#0e1726]',
+    boardBgClass: 'bg-[#091220]',
     podFrameClass: 'theme-pod-space',
     podActiveClass: 'theme-pod-active-space scale-[1.02]',
-    emptySeatClass: 'theme-empty-space text-cyan-200/85',
+    emptySeatClass: 'theme-empty-space text-cyan-200/90',
     hudBtnClass: 'theme-hud-space text-cyan-200',
     giftBtnClass: 'bg-gradient-to-b from-cyan-700 to-slate-900 hover:brightness-110 border-cyan-300 text-cyan-100',
     diceBadgeClass: 'bg-[#071324]/95 text-cyan-300 border-cyan-400/80',
@@ -233,13 +258,16 @@ const THEME_MAP: Record<string, ArenaThemeVisuals> = {
     id: 'alpine',
     isClassic: false,
     isDarkTrack: false,
+    backdropUrl: alpineBg,
+    boardArtUrl: alpineBoard,
+    boardInset: { top: 2.7, right: 3.5, bottom: 3.5, left: 3.2 },
     arenaBgClass: 'theme-arena-alpine',
     boardFrameClass: 'theme-board-frame-alpine',
     boardBorderColor: '#93b4cc',
-    boardBgClass: 'bg-[#364758]',
+    boardBgClass: 'bg-[#2a3846]',
     podFrameClass: 'theme-pod-alpine',
     podActiveClass: 'theme-pod-active-alpine scale-[1.02]',
-    emptySeatClass: 'theme-empty-alpine text-cyan-100/85',
+    emptySeatClass: 'theme-empty-alpine text-cyan-100/90',
     hudBtnClass: 'theme-hud-alpine text-sky-100',
     giftBtnClass: 'bg-gradient-to-b from-slate-600 to-slate-900 hover:brightness-110 border-sky-200 text-amber-200',
     diceBadgeClass: 'bg-[#1a2838]/95 text-amber-200 border-sky-300/80',

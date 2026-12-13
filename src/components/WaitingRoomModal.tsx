@@ -61,8 +61,19 @@ export const WaitingRoomModal: React.FC<WaitingRoomModalProps> = ({
   };
 
   return (
-    <div className={`min-h-screen w-full ${visuals.arenaBgClass} flex items-center justify-center p-4`}>
-      <div className={`w-full max-w-lg rounded-3xl ${visuals.podFrameClass} p-6 relative`}>
+    <div className={`relative min-h-screen w-full ${visuals.arenaBgClass} flex items-center justify-center p-4 overflow-hidden`}>
+      {visuals.backdropUrl && (
+        <>
+          <img
+            src={visuals.backdropUrl}
+            alt=""
+            aria-hidden="true"
+            className="absolute inset-0 w-full h-full object-cover object-center pointer-events-none select-none z-0"
+          />
+          <div className="absolute inset-0 bg-slate-950/25 pointer-events-none z-0" />
+        </>
+      )}
+      <div className={`w-full max-w-lg rounded-3xl ${visuals.podFrameClass} p-6 relative z-10`}>
         <div className="flex items-center justify-between mb-4">
           <div className="flex items-center gap-2">
             {room.roomType === 'video' ? (

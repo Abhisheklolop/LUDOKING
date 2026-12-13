@@ -14,6 +14,7 @@ import {
   type ThemeCatalogItem,
 } from '../utils/retentionStore';
 import { soundEngine } from '../utils/soundEngine';
+import { getArenaThemeVisuals } from '../utils/themeStyles';
 import { AvatarDisplay } from './AvatarDisplay';
 
 /* ---------- DAILY REWARD & LUCKY SPIN MODAL ---------- */
@@ -345,21 +346,40 @@ export const ThemeShopModal: React.FC<{
               >
                 <div className="flex items-start justify-between gap-3">
                   <div className="flex items-start gap-3 min-w-0">
-                    {/* Mini Theme Board Swatch Preview */}
-                    <div
-                      className="w-14 h-14 shrink-0 rounded-xl border-2 p-1 grid grid-cols-2 grid-rows-2 gap-0.5 shadow-inner relative overflow-hidden"
-                      style={{
-                        borderColor: t.borderColor,
-                        backgroundColor: swatch[0],
-                      }}
-                    >
-                      <span className="rounded-sm" style={{ backgroundColor: swatch[1] }} />
-                      <span className="rounded-sm" style={{ backgroundColor: swatch[2] }} />
-                      <span className="rounded-sm" style={{ backgroundColor: swatch[3] }} />
-                      <span className="rounded-sm bg-slate-900/45 flex items-center justify-center text-xs">
-                        {t.emblem || '👑'}
-                      </span>
-                    </div>
+                    {/* Live Theme Board Thumbnail Preview */}
+                    {(() => {
+                      const vis = getArenaThemeVisuals(t.id);
+                      if (vis.boardArtUrl) {
+                        return (
+                          <div
+                            className="w-16 h-16 shrink-0 rounded-xl border-2 shadow-lg relative overflow-hidden"
+                            style={{ borderColor: t.borderColor }}
+                          >
+                            <img
+                              src={vis.boardArtUrl}
+                              alt={t.name}
+                              className="w-full h-full object-cover"
+                            />
+                          </div>
+                        );
+                      }
+                      return (
+                        <div
+                          className="w-16 h-16 shrink-0 rounded-xl border-2 p-1 grid grid-cols-2 grid-rows-2 gap-0.5 shadow-inner relative overflow-hidden"
+                          style={{
+                            borderColor: t.borderColor,
+                            backgroundColor: swatch[0],
+                          }}
+                        >
+                          <span className="rounded-sm" style={{ backgroundColor: swatch[1] }} />
+                          <span className="rounded-sm" style={{ backgroundColor: swatch[2] }} />
+                          <span className="rounded-sm" style={{ backgroundColor: swatch[3] }} />
+                          <span className="rounded-sm bg-slate-900/45 flex items-center justify-center text-xs">
+                            {t.emblem || '👑'}
+                          </span>
+                        </div>
+                      );
+                    })()}
 
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-1.5">

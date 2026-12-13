@@ -307,9 +307,20 @@ export const GameArena: React.FC<GameArenaProps> = ({
   }, [activeThemeId, profile.boardTheme]);
 
   return (
-    <div className={`h-[100dvh] max-h-[100dvh] w-full ${visuals.arenaBgClass} flex flex-col items-center justify-between py-1.5 sm:py-2.5 px-1.5 sm:px-4 overflow-hidden touch-manipulation`}>
+    <div className={`relative h-[100dvh] max-h-[100dvh] w-full ${visuals.arenaBgClass} flex flex-col items-center justify-between py-1.5 sm:py-2.5 px-1.5 sm:px-4 overflow-hidden touch-manipulation`}>
+      {visuals.backdropUrl && (
+        <>
+          <img
+            src={visuals.backdropUrl}
+            alt=""
+            aria-hidden="true"
+            className="absolute inset-0 w-full h-full object-cover object-center pointer-events-none select-none z-0"
+          />
+          <div className="absolute inset-0 bg-slate-950/15 pointer-events-none z-0" />
+        </>
+      )}
       {/* Top HUD Bar */}
-      <header className="w-full max-w-[520px] flex items-center justify-between gap-2 z-20">
+      <header className="relative w-full max-w-[520px] flex items-center justify-between gap-2 z-20">
         <div className="flex items-center gap-2">
           <button
             type="button"
@@ -403,7 +414,7 @@ export const GameArena: React.FC<GameArenaProps> = ({
       </header>
 
       {/* Main Arena Column (fitted to 100dvh so complete match is visible on phone screens) */}
-      <main className="relative w-full max-w-[490px] flex-1 min-h-0 flex flex-col items-center justify-center gap-1.5 sm:gap-2 my-0.5">
+      <main className="relative z-10 w-full max-w-[490px] flex-1 min-h-0 flex flex-col items-center justify-center gap-1.5 sm:gap-2 my-0.5">
         {/* Toast Banner (Captures, Home, Timeouts, Triple 6, Mic/Cam warnings) */}
         {(bannerToast || cameraError || micError) && (
           <div className="absolute top-12 z-40 px-4 py-1.5 rounded-full bg-slate-950/90 border-2 border-amber-300 text-amber-300 font-extrabold text-xs sm:text-sm shadow-2xl animate-bounce pointer-events-none">
@@ -469,9 +480,15 @@ export const GameArena: React.FC<GameArenaProps> = ({
           </button>
         </div>
 
-        <div className="flex-1 text-right text-[11px] sm:text-xs font-bold text-blue-100/90 truncate">
+        <div className="flex-1 text-right text-[11px] sm:text-xs font-bold text-blue-100/90 truncate flex justify-end">
           {room.status === 'playing' && (
-            <>
+            <span
+              className={
+                visuals.isClassic
+                  ? 'truncate'
+                  : 'inline-block px-2.5 py-1 rounded-full bg-black/55 border border-white/15 backdrop-blur-[2px] truncate shadow'
+              }
+            >
               <span style={{ color: COLOR_META[room.turnColor].lightHex }}>
                 {activePlayer?.name || room.turnColor}
               </span>
@@ -485,7 +502,7 @@ export const GameArena: React.FC<GameArenaProps> = ({
                     ? 'Tap glowing cork!'
                     : 'Moving...'
                   : 'Stepping...'}
-            </>
+            </span>
           )}
         </div>
       </footer>
@@ -505,7 +522,7 @@ export const GameArena: React.FC<GameArenaProps> = ({
 
       {/* Quick Chat Popup Tray (anchored near bottom Chat dock) */}
       {quickChatOpen && (
-        <div className="fixed bottom-14 left-3 z-40 w-[90%] max-w-xs rounded-2xl ludo-pod-frame p-3 shadow-2xl">
+        <div className={`fixed bottom-14 left-3 z-40 w-[90%] max-w-xs rounded-2xl ${visuals.podFrameClass} p-3 shadow-2xl`}>
           <div className="flex items-center justify-between mb-2">
             <span className="text-xs font-extrabold text-amber-300">Quick Chat Bubble</span>
             <button type="button" onClick={() => setQuickChatOpen(false)} className="text-blue-200 hover:text-white">
@@ -532,7 +549,7 @@ export const GameArena: React.FC<GameArenaProps> = ({
 
       {/* Side Gift Reaction Drawer */}
       {giftPanelOpen && (
-        <div className="fixed right-2 sm:right-4 top-1/2 -translate-y-1/2 z-50 w-64 rounded-3xl ludo-pod-frame p-3.5 shadow-2xl">
+        <div className={`fixed right-2 sm:right-4 top-1/2 -translate-y-1/2 z-50 w-64 rounded-3xl ${visuals.podFrameClass} p-3.5 shadow-2xl`}>
           <div className="flex items-center justify-between mb-2">
             <h4 className="font-display text-base font-extrabold text-amber-300 flex items-center gap-1.5">
               <Gift className="w-4 h-4" /> Send Gift

@@ -75,7 +75,7 @@ export const PlayerPod: React.FC<PlayerPodProps> = ({
   if (!player) {
     return (
       <div
-        className={`w-[162px] sm:w-[194px] h-[84px] flex items-center justify-center text-xs font-semibold ${visuals.emptySeatClass}`}
+        className={`w-[48.5%] max-w-[202px] h-[80px] sm:h-[84px] flex items-center justify-center text-xs font-semibold ${visuals.emptySeatClass}`}
       >
         Empty Seat
       </div>
@@ -244,23 +244,31 @@ export const PlayerPod: React.FC<PlayerPodProps> = ({
         isTurn ? visuals.podActiveClass : 'opacity-95'
       }`}
     >
+      {visuals.backdropUrl && (
+        <div className="absolute inset-0 rounded-2xl overflow-hidden pointer-events-none" aria-hidden="true">
+          <div
+            className="w-full h-full opacity-30 bg-cover bg-center"
+            style={{ backgroundImage: `url(${visuals.backdropUrl})` }}
+          />
+        </div>
+      )}
       {/* Top Info Strip: Country flag + Coins + Podium Rank */}
-      <div className="flex items-center justify-between text-[10px] font-bold text-blue-100/90 mb-1 px-0.5">
+      <div className="relative z-10 flex items-center justify-between text-[10px] font-bold text-blue-100/90 mb-1 px-0.5">
         <span className="flex items-center gap-1 truncate max-w-[105px]">
           <span>{FLAG_MAP[player.country] || '🌍'}</span>
-          <span className="truncate text-white">{player.name}</span>
+          <span className="truncate text-white drop-shadow">{player.name}</span>
         </span>
         {rankBadge ? (
           <span className="px-1.5 py-0.5 rounded bg-amber-400 text-slate-950 font-extrabold">
             #{rankBadge} 🏆
           </span>
         ) : (
-          <span className="text-amber-300 font-bold">🪙 {player.coins.toLocaleString()}</span>
+          <span className="text-amber-300 font-bold drop-shadow">🪙 {player.coins.toLocaleString()}</span>
         )}
       </div>
 
       {/* Main Row: Avatar + Dedicated Dice Box (mirrored based on left/right side like Image 2) */}
-      <div className={`flex items-center justify-between gap-2 ${side === 'right' ? 'flex-row-reverse' : ''}`}>
+      <div className={`relative z-10 flex items-center justify-between gap-2 ${side === 'right' ? 'flex-row-reverse' : ''}`}>
         {avatarBlock}
         {diceBlock}
       </div>

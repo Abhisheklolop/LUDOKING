@@ -11,6 +11,146 @@ import {
 import type { PlayerColor, StepAnimationState } from '../types/game';
 import { getArenaThemeVisuals } from '../utils/themeStyles';
 
+const ILLUSTRATED_YARD_SLOTS: Record<PlayerColor, Array<[number, number]>> = {
+  red: [
+    [1.95, 1.95],
+    [1.95, 4.05],
+    [4.05, 1.95],
+    [4.05, 4.05],
+  ],
+  green: [
+    [1.95, 10.95],
+    [1.95, 13.05],
+    [4.05, 10.95],
+    [4.05, 13.05],
+  ],
+  yellow: [
+    [10.95, 10.95],
+    [10.95, 13.05],
+    [13.05, 10.95],
+    [13.05, 13.05],
+  ],
+  blue: [
+    [10.95, 1.95],
+    [10.95, 4.05],
+    [13.05, 1.95],
+    [13.05, 4.05],
+  ],
+};
+
+function renderThemedPawnSvg(
+  pawnStyle: 'classic' | 'tiki' | 'frost' | 'crypt' | 'space' | 'alpine',
+  color: PlayerColor
+) {
+  const meta = COLOR_META[color];
+
+  if (pawnStyle === 'tiki' || pawnStyle === 'frost') {
+    const frostHighlight = pawnStyle === 'frost';
+    return (
+      <svg viewBox="0 0 44 52" className="w-[128%] h-[128%] -mt-[26%] overflow-visible">
+        <ellipse cx="22" cy="46" rx="13" ry="4.5" fill="rgba(0,0,0,0.45)" />
+        {/* Wooden / Colored Carved Tiki Idol */}
+        <path
+          d="M11 43 L13 18 C13 10 31 10 31 18 L33 43 C33 46 28 48 22 48 C16 48 11 46 11 43 Z"
+          fill={meta.hex}
+          stroke="#271206"
+          strokeWidth="2.2"
+        />
+        {/* Tiki Crown Crest */}
+        <path
+          d="M13 15 L15 7 L19 11 L22 5 L25 11 L29 7 L31 15 Z"
+          fill={frostHighlight ? '#e0f2fe' : '#facc15'}
+          stroke="#271206"
+          strokeWidth="1.6"
+        />
+        {/* Brow Ridge */}
+        <rect x="13.5" y="16.5" width="17" height="4" rx="2" fill={meta.darkHex} />
+        {/* Sculpted Glowing Tiki Eyes */}
+        <polygon points="15,24 20.5,22.5 20,27.5 15.5,27" fill={frostHighlight ? '#bae6fd' : '#fef08a'} stroke="#271206" strokeWidth="1" />
+        <polygon points="29,24 23.5,22.5 24,27.5 28.5,27" fill={frostHighlight ? '#bae6fd' : '#fef08a'} stroke="#271206" strokeWidth="1" />
+        {/* Tiki Grimace */}
+        <rect x="15" y="31" width="14" height="5.5" rx="2" fill="#fef3c7" stroke="#271206" strokeWidth="1.3" />
+        <line x1="19" y1="31" x2="19" y2="36.5" stroke="#271206" strokeWidth="1.1" />
+        <line x1="22" y1="31" x2="22" y2="36.5" stroke="#271206" strokeWidth="1.1" />
+        <line x1="25" y1="31" x2="25" y2="36.5" stroke="#271206" strokeWidth="1.1" />
+        {/* Gold Collar Ring */}
+        <ellipse cx="22" cy="42.5" rx="11" ry="2.8" fill={frostHighlight ? '#bae6fd' : '#f59e0b'} stroke="#271206" strokeWidth="1.4" />
+      </svg>
+    );
+  }
+
+  if (pawnStyle === 'crypt') {
+    return (
+      <svg viewBox="0 0 44 52" className="w-[128%] h-[128%] -mt-[26%] overflow-visible">
+        <ellipse cx="22" cy="46" rx="13" ry="4.5" fill="rgba(0,0,0,0.55)" />
+        {/* Crypt Pedestal & Mantle */}
+        <path
+          d="M10 43 L14 24 C14 14 30 14 30 24 L34 43 C34 46 29 48 22 48 C15 48 10 46 10 43 Z"
+          fill={meta.hex}
+          stroke="#111827"
+          strokeWidth="2.2"
+        />
+        {/* Bone Skull Mask */}
+        <path
+          d="M14 19 C14 10 30 10 30 19 C30 24 27 27 26 29 L26 33 L18 33 L18 29 C17 27 14 24 14 19 Z"
+          fill="#e7dfd0"
+          stroke="#1c1917"
+          strokeWidth="1.8"
+        />
+        <circle cx="19" cy="20" r="2.2" fill="#dc2626" />
+        <circle cx="25" cy="20" r="2.2" fill="#dc2626" />
+        <line x1="20" y1="29" x2="20" y2="33" stroke="#1c1917" strokeWidth="1.1" />
+        <line x1="22" y1="29" x2="22" y2="33" stroke="#1c1917" strokeWidth="1.1" />
+        <line x1="24" y1="29" x2="24" y2="33" stroke="#1c1917" strokeWidth="1.1" />
+        <ellipse cx="22" cy="42.5" rx="11.5" ry="2.8" fill={meta.darkHex} stroke="#e7dfd0" strokeWidth="1.3" />
+      </svg>
+    );
+  }
+
+  if (pawnStyle === 'space' || pawnStyle === 'alpine') {
+    const visorColor = pawnStyle === 'alpine' ? '#fde047' : '#38bdf8';
+    return (
+      <svg viewBox="0 0 46 54" className="w-[132%] h-[132%] -mt-[28%] overflow-visible">
+        <ellipse cx="23" cy="48" rx="14" ry="4.8" fill="rgba(0,0,0,0.55)" />
+        {/* Circular Trooper Base */}
+        <ellipse cx="23" cy="44.5" rx="13" ry="4.5" fill={meta.darkHex} stroke="#0f172a" strokeWidth="2" />
+        {/* Armored Torso + Heavy Shoulder Pauldrons */}
+        <path
+          d="M9 28 C9 22 14 19 23 19 C32 19 37 22 37 28 L35 42 C35 44 30 46 23 46 C16 46 11 44 11 42 Z"
+          fill={meta.hex}
+          stroke="#0f172a"
+          strokeWidth="2.2"
+        />
+        {/* Pauldron Armor Rim */}
+        <path d="M10 26 C12 22 15 21 17 24" stroke="rgba(255,255,255,0.65)" strokeWidth="2" fill="none" strokeLinecap="round" />
+        <path d="M36 26 C34 22 31 21 29 24" stroke="rgba(255,255,255,0.65)" strokeWidth="2" fill="none" strokeLinecap="round" />
+        {/* Chest Plate */}
+        <polygon points="18,27 28,27 26,37 20,37" fill="#1e293b" stroke={meta.lightHex} strokeWidth="1.2" />
+        <circle cx="23" cy="31.5" r="2" fill={visorColor} />
+        {/* Armored Trooper Helmet */}
+        <circle cx="23" cy="14.5" r="8.2" fill={meta.hex} stroke="#0f172a" strokeWidth="2.2" />
+        <rect x="17" y="12" width="12" height="4.2" rx="2" fill="#0f172a" stroke={visorColor} strokeWidth="1.2" />
+        <rect x="18.5" y="13.2" width="9" height="1.8" rx="0.9" fill={visorColor} />
+      </svg>
+    );
+  }
+
+  // Original Classic Teardrop Pin Cork (unchanged!)
+  return (
+    <svg viewBox="0 0 40 48" className="w-[118%] h-[118%] -mt-[22%] overflow-visible">
+      <path
+        d="M20 46 C20 46 35 30 35 18 C35 9.7 28.3 3 20 3 C11.7 3 5 9.7 5 18 C5 30 20 46 20 46 Z"
+        fill={meta.hex}
+        stroke="#0f172a"
+        strokeWidth="2.5"
+      />
+      <circle cx="20" cy="17.5" r="9.5" fill="#ffffff" stroke={meta.darkHex} strokeWidth="1.5" />
+      <circle cx="20" cy="17.5" r="5" fill={meta.hex} />
+      <ellipse cx="15" cy="11" rx="2.5" ry="1.4" fill="rgba(255,255,255,0.65)" transform="rotate(-25 15 11)" />
+    </svg>
+  );
+}
+
 interface LudoBoardProps {
   activeColors: PlayerColor[];
   tokens: Record<PlayerColor, number[]>;
@@ -115,7 +255,15 @@ export const LudoBoard: React.FC<LudoBoardProps> = ({
           ? stepAnim!.stepPath[stepAnim!.currentStepIdx]
           : arr[i];
 
-        const pos = getTokenGridPos(color, i, displayProgress);
+        const basePos = getTokenGridPos(color, i, displayProgress);
+        const pos =
+          visuals.boardArtUrl && basePos.zone === 'yard'
+            ? {
+                ...basePos,
+                row: ILLUSTRATED_YARD_SLOTS[color][i][0],
+                col: ILLUSTRATED_YARD_SLOTS[color][i][1],
+              }
+            : basePos;
         const isMovable = canSelectToken && color === turnColor && movableTokenIds.includes(i);
 
         items.push({
@@ -161,7 +309,127 @@ export const LudoBoard: React.FC<LudoBoardProps> = ({
         scale: group.length >= 3 ? 0.72 : 0.82,
       };
     });
-  }, [activeColors, canSelectToken, movableTokenIds, stepAnim, tokens, turnColor]);
+  }, [activeColors, canSelectToken, movableTokenIds, stepAnim, tokens, turnColor, visuals.boardArtUrl]);
+
+  const inset = visuals.boardInset || { top: 0, right: 0, bottom: 0, left: 0 };
+
+  if (visuals.boardArtUrl) {
+    return (
+      <div
+        className={`relative w-full aspect-square rounded-2xl overflow-hidden select-none shadow-[0_18px_42px_rgba(0,0,0,0.72)] ${visuals.boardBgClass}`}
+        style={{
+          maxWidth: 'min(90vw, 440px, calc(100dvh - 265px))',
+        }}
+      >
+        <div
+          className="relative w-full h-full transition-transform duration-300"
+          style={{ transform: `rotate(${rotationDeg}deg)` }}
+        >
+          <img
+            src={visuals.boardArtUrl}
+            alt={`${themeId} board`}
+            className="w-full h-full object-fill block select-none pointer-events-none"
+            draggable={false}
+          />
+
+          {/* Exact 15x15 Playable Coordinate Overlay matching generated board interior */}
+          <div
+            className="absolute"
+            style={{
+              top: `${inset.top}%`,
+              right: `${inset.right}%`,
+              bottom: `${inset.bottom}%`,
+              left: `${inset.left}%`,
+            }}
+          >
+            {/* Subtle active-turn highlight on current player's corner yard */}
+            {(
+              [
+                { color: 'red' as PlayerColor, style: { top: 0, left: 0 } },
+                { color: 'green' as PlayerColor, style: { top: 0, right: 0 } },
+                { color: 'yellow' as PlayerColor, style: { bottom: 0, right: 0 } },
+                { color: 'blue' as PlayerColor, style: { bottom: 0, left: 0 } },
+              ] as const
+            ).map(({ color, style }) =>
+              turnColor === color ? (
+                <div
+                  key={`turn-${color}`}
+                  className="absolute w-[40%] h-[40%] rounded-lg pointer-events-none transition-opacity duration-300"
+                  style={{
+                    ...style,
+                    boxShadow: 'inset 0 0 24px rgba(253,224,71,0.58), 0 0 0 2px rgba(253,224,71,0.45)',
+                  }}
+                />
+              ) : null
+            )}
+
+            {/* Capture Impact Burst */}
+            {captureFlashCell && (
+              <div
+                key={captureFlashCell.key}
+                className="absolute z-40 pointer-events-none -translate-x-1/2 -translate-y-1/2 flex items-center justify-center"
+                style={{
+                  top: `${((captureFlashCell.row + 0.5) / 15) * 100}%`,
+                  left: `${((captureFlashCell.col + 0.5) / 15) * 100}%`,
+                }}
+              >
+                <span className="text-2xl sm:text-3xl animate-ping">💥</span>
+              </div>
+            )}
+
+            {/* All Themed Corks / Tokens */}
+            {positionedTokens.map((t) => {
+              const topPct = ((t.row + t.offsetRow + 0.5) / 15) * 100;
+              const leftPct = ((t.col + t.offsetCol + 0.5) / 15) * 100;
+
+              return (
+                <button
+                  key={`${t.color}-${t.tokenIndex}`}
+                  type="button"
+                  disabled={!t.isMovable}
+                  onClick={() => {
+                    if (t.isMovable) onSelectToken(t.tokenIndex);
+                  }}
+                  aria-label={`${t.color} cork ${t.tokenIndex + 1}`}
+                  style={{
+                    top: `${topPct}%`,
+                    left: `${leftPct}%`,
+                    transition: 'top 125ms linear, left 125ms linear, transform 120ms ease',
+                  }}
+                  className={`absolute -translate-x-1/2 -translate-y-1/2 w-[6.6%] h-[6.6%] flex items-center justify-center focus:outline-none ${
+                    t.isAnimating
+                      ? 'z-40'
+                      : t.isMovable
+                        ? 'z-30 cursor-pointer hover:scale-125'
+                        : 'z-20 cursor-default'
+                  }`}
+                >
+                  {t.isMovable && (
+                    <span className="absolute -inset-1.5 rounded-full border-2 border-amber-300 bg-amber-300/35 animate-ping pointer-events-none" />
+                  )}
+
+                  <div
+                    key={t.isAnimating ? `step-${t.animStepKey}` : 'idle'}
+                    className={`w-full h-full flex items-center justify-center ${
+                      t.isAnimating ? 'scale-125 -translate-y-1.5' : ''
+                    }`}
+                    style={{
+                      transform: `scale(${t.scale}) rotate(${-rotationDeg}deg)`,
+                      filter: t.isAnimating
+                        ? 'drop-shadow(0 8px 6px rgba(0,0,0,0.55))'
+                        : 'drop-shadow(0 3px 3px rgba(0,0,0,0.5))',
+                    }}
+                  >
+                    {renderThemedPawnSvg(visuals.pawnStyle, t.color)}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div
@@ -452,7 +720,6 @@ export const LudoBoard: React.FC<LudoBoardProps> = ({
         {positionedTokens.map((t) => {
           const topPct = ((t.row + t.offsetRow + 0.5) / 15) * 100;
           const leftPct = ((t.col + t.offsetCol + 0.5) / 15) * 100;
-          const meta = COLOR_META[t.color];
 
           return (
             <button
@@ -494,46 +761,7 @@ export const LudoBoard: React.FC<LudoBoardProps> = ({
                     : 'drop-shadow(0 3px 3px rgba(0,0,0,0.42))',
                 }}
               >
-                {/* 3D Teardrop Pin Cork (themed emblem for custom arenas, exact original pin for classic) */}
-                <svg viewBox="0 0 40 48" className="w-[118%] h-[118%] -mt-[22%] overflow-visible">
-                  <path
-                    d="M20 46 C20 46 35 30 35 18 C35 9.7 28.3 3 20 3 C11.7 3 5 9.7 5 18 C5 30 20 46 20 46 Z"
-                    fill={meta.hex}
-                    stroke={visuals.pawnStyle === 'space' || visuals.pawnStyle === 'alpine' ? '#e2e8f0' : '#0f172a'}
-                    strokeWidth="2.5"
-                  />
-                  {visuals.pawnStyle === 'classic' ? (
-                    <>
-                      <circle cx="20" cy="17.5" r="9.5" fill="#ffffff" stroke={meta.darkHex} strokeWidth="1.5" />
-                      <circle cx="20" cy="17.5" r="5" fill={meta.hex} />
-                    </>
-                  ) : visuals.pawnStyle === 'tiki' || visuals.pawnStyle === 'frost' ? (
-                    <>
-                      <polygon
-                        points="12,13 15,7 20,11 25,7 28,13"
-                        fill={visuals.pawnStyle === 'frost' ? '#e0f2fe' : '#fde047'}
-                        stroke="#451a03"
-                        strokeWidth="1.2"
-                      />
-                      <circle cx="20" cy="19" r="8.5" fill="#fef3c7" stroke={meta.darkHex} strokeWidth="1.5" />
-                      <circle cx="20" cy="19" r="4.3" fill={meta.hex} />
-                    </>
-                  ) : visuals.pawnStyle === 'crypt' ? (
-                    <>
-                      <circle cx="20" cy="18" r="9.2" fill="#1c1917" stroke="#e7e5e4" strokeWidth="1.5" />
-                      <circle cx="17" cy="16.5" r="1.8" fill="#ef4444" />
-                      <circle cx="23" cy="16.5" r="1.8" fill="#ef4444" />
-                      <rect x="17" y="21" width="6" height="2" rx="1" fill="#e7e5e4" />
-                    </>
-                  ) : (
-                    <>
-                      <circle cx="20" cy="18" r="9.2" fill="#0f172a" stroke="#38bdf8" strokeWidth="1.5" />
-                      <rect x="14" y="14.5" width="12" height="4.2" rx="2" fill="#38bdf8" />
-                      <circle cx="20" cy="22" r="2.2" fill="#facc15" />
-                    </>
-                  )}
-                  <ellipse cx="15" cy="11" rx="2.5" ry="1.4" fill="rgba(255,255,255,0.65)" transform="rotate(-25 15 11)" />
-                </svg>
+                {renderThemedPawnSvg(visuals.pawnStyle, t.color)}
               </div>
             </button>
           );

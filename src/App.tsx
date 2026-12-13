@@ -122,6 +122,7 @@ export function App() {
   const socketRef = useRef<ReturnType<typeof io> | P2PRoomClient | null>(null);
   const localTurnTimerRef = useRef<number | null>(null);
   const localBotTimerRef = useRef<number | null>(null);
+  const localRollTimerRef = useRef<number | null>(null);
   const stepIntervalRef = useRef<number | null>(null);
   const roomRef = useRef<RoomState | null>(null);
   const matchRewardRecordedRef = useRef(false);
@@ -570,6 +571,10 @@ export function App() {
       window.clearTimeout(localBotTimerRef.current);
       localBotTimerRef.current = null;
     }
+    if (localRollTimerRef.current) {
+      window.clearTimeout(localRollTimerRef.current);
+      localRollTimerRef.current = null;
+    }
   }, []);
 
   const startLocalTurnTimer = useCallback(
@@ -702,7 +707,7 @@ export function App() {
       updateProfile({ sixesRolled: loadProfile().sixesRolled + 1 });
     }
 
-    window.setTimeout(() => {
+    localRollTimerRef.current = window.setTimeout(() => {
       setIsRolling(false);
       const latest = roomRef.current;
       if (!latest || latest.status !== 'playing') return;
@@ -733,7 +738,9 @@ export function App() {
           phase: 'ANIMATING',
         };
         setRoom(after);
-        window.setTimeout(() => {
+        localRollTimerRef.current = window.setTimeout(() => {
+          const current = roomRef.current;
+          if (!current || current.status !== 'playing') return;
           const nextState: RoomState = {
             ...after,
             turnColor: nextColor,
@@ -761,7 +768,7 @@ export function App() {
 
       const activeP = latest.players.find((p) => p.color === latest.turnColor);
       if (movable.length === 1 && (profile.autoMoveSingle || activeP?.isBot)) {
-        window.setTimeout(() => handleLocalMove(movable[0]), 380);
+        localBotTimerRef.current = window.setTimeout(() => handleLocalMove(movable[0]), 380);
       } else {
         startLocalTurnTimer(moveState);
       }
@@ -946,6 +953,12 @@ export function App() {
 
   const handleLeaveRoom = () => {
     clearLocalTimers();
+    if (stepIntervalRef.current) {
+      window.clearInterval(stepIntervalRef.current);
+      stepIntervalRef.current = null;
+    }
+    setIsRolling(false);
+    setStepAnim(null);
     voice.stopMic();
     if (isOnlineRoom && room && socketRef.current) {
       socketRef.current.emit('leave_room', { code: room.code });
