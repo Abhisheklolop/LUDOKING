@@ -157,6 +157,77 @@ test('Theme Store: classic free, 5 custom themes purchase-gated, host syncs them
     );
     assert.equal(friendClassicOk.ok, true);
     assert.equal(friendClassicOk.room.themeId, 'classic');
+
+    // 9. Super Admin Theme Management: inspect playerOwnership & update theme price
+    const ownerLogin = await (
+      await fetch(`${SERVER_URL}/api/admin/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: 'owner', password: 'OwnerSecret!99' }),
+      })
+    ).json();
+    assert.equal(ownerLogin.ok, true);
+    const ownerToken = ownerLogin.token;
+
+    // Create a moderator to verify RBAC on theme pricing
+    await fetch(`${SERVER_URL}/api/admin/security/moderators`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${ownerToken}` },
+      body: JSON.stringify({ username: 'moduser', password: 'ModPassword!1' }),
+    });
+    const modLogin = await (
+      await fetch(`${SERVER_URL}/api/admin/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: 'moduser', password: 'ModPassword!1' }),
+      })
+    ).json();
+    const modToken = modLogin.token;
+
+    const adminThemes = await (
+      await fetch(`${SERVER_URL}/api/admin/themes`, {
+        headers: { Authorization: `Bearer ${ownerToken}` },
+      })
+    ).json();
+    assert.equal(adminThemes.ok, true);
+    assert.equal(adminThemes.stats.totalPurchases, 1);
+    assert.equal(adminThemes.stats.totalRevenue, 2000);
+
+    const hostOwnership = adminThemes.playerOwnership.find((p) => p.playerId === regHost.player.playerId);
+    const friendOwnership = adminThemes.playerOwnership.find((p) => p.playerId === regFriend.player.playerId);
+    assert.equal(hostOwnership.purchasedThemeCount, 1);
+    assert.deepEqual(hostOwnership.purchasedThemes, ['jungle']);
+    assert.equal(friendOwnership.purchasedThemeCount, 0);
+    assert.deepEqual(friendOwnership.purchasedThemes, []);
+
+    // Moderator CANNOT change theme prices
+    const modPatch = await fetch(`${SERVER_URL}/api/admin/themes/frost`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${modToken}` },
+      body: JSON.stringify({ price: 1200 }),
+    });
+    assert.equal(modPatch.status, 403);
+
+    // Super Admin CAN change theme price & player buys at updated price
+    const ownerPatch = await (
+      await fetch(`${SERVER_URL}/api/admin/themes/frost`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${ownerToken}` },
+        body: JSON.stringify({ price: 1200 }),
+      })
+    ).json();
+    assert.equal(ownerPatch.ok, true);
+    assert.equal(ownerPatch.theme.price, 1200);
+
+    const buyFrostFriend = await (
+      await fetch(`${SERVER_URL}/api/player/themes/buy`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ playerId: regFriend.player.playerId, themeId: 'frost' }),
+      })
+    ).json();
+    assert.equal(buyFrostFriend.ok, true);
+    assert.equal(buyFrostFriend.player.coins, 1300); // 2500 - 1200
   } finally {
     if (sockHost) sockHost.close();
     if (sockFriend) sockFriend.close();

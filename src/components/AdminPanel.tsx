@@ -18,6 +18,7 @@ import {
   LogOut,
   Menu,
   Mic,
+  Palette,
   RefreshCw,
   RotateCcw,
   Search,
@@ -53,6 +54,7 @@ type AdminTab =
   | 'dashboard'
   | 'players'
   | 'avatars'
+  | 'themes'
   | 'rooms'
   | 'reports'
   | 'video'
@@ -120,6 +122,11 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
   const [newAvImage, setNewAvImage] = useState('⚔️');
   const [editAvTarget, setEditAvTarget] = useState<any | null>(null);
   const [ownersModalAv, setOwnersModalAv] = useState<any | null>(null);
+
+  const [themeAdminData, setThemeAdminData] = useState<{ themes: any[]; playerOwnership: any[]; stats: any } | null>(null);
+  const [themePriceDrafts, setThemePriceDrafts] = useState<Record<string, number>>({});
+  const [themeOwnersModal, setThemeOwnersModal] = useState<any | null>(null);
+  const [themePlayerSearch, setThemePlayerSearch] = useState('');
 
   const [rooms, setRooms] = useState<any[]>([]);
   const [reports, setReports] = useState<any[]>([]);
@@ -214,6 +221,20 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
     } else if (activeTab === 'avatars' && isOwner) {
       const res = await apiFetch('/api/admin/avatars');
       if (res.ok) setAvatarAdminData({ avatars: res.avatars || [], stats: res.stats || {} });
+    } else if (activeTab === 'themes') {
+      const res = await apiFetch('/api/admin/themes');
+      if (res.ok) {
+        setThemeAdminData({
+          themes: res.themes || [],
+          playerOwnership: res.playerOwnership || [],
+          stats: res.stats || {},
+        });
+        const drafts: Record<string, number> = {};
+        for (const t of res.themes || []) {
+          drafts[t.id] = Number(t.price || 0);
+        }
+        setThemePriceDrafts(drafts);
+      }
     } else if (activeTab === 'rooms') {
       const res = await apiFetch('/api/admin/rooms');
       if (res.ok) setRooms(res.rooms || []);
@@ -377,6 +398,7 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
     { id: 'dashboard', label: 'Dashboard', icon: <LayoutDashboard className="w-4 h-4" /> },
     { id: 'players', label: 'Player Management', icon: <Users className="w-4 h-4" /> },
     { id: 'avatars', label: 'Avatar Management', icon: <Sparkles className="w-4 h-4" />, ownerOnly: true },
+    { id: 'themes', label: 'Theme Management', icon: <Palette className="w-4 h-4" /> },
     { id: 'rooms', label: 'Active Rooms', icon: <Activity className="w-4 h-4" /> },
     { id: 'reports', label: 'Reports', icon: <Flag className="w-4 h-4" /> },
     { id: 'video', label: 'Video & Voice', icon: <Video className="w-4 h-4" />, ownerOnly: true },
@@ -658,6 +680,13 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
                               <span>Wins: {pl.wins || 0}/{pl.matchesPlayed || 0}</span>
                               <span>Cuts: {pl.captures || 0}</span>
                               <span>Avatars: {(pl.ownedAvatars || []).length}</span>
+                              <span>
+                                Themes:{' '}
+                                {Array.isArray(pl.unlockedThemes)
+                                  ? pl.unlockedThemes.filter((id: string) => id !== 'classic').length
+                                  : 0}{' '}
+                                bought
+                              </span>
                               <span>
                                 Last rename:{' '}
                                 {pl.lastUsernameChangeAt ? new Date(pl.lastUsernameChangeAt).toLocaleDateString() : 'Never'}
@@ -1249,6 +1278,282 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
                         ownersModalAv.owners.map((o: any) => (
                           <div key={o.playerId} className="bg-white/5 px-3 py-2 rounded-xl flex justify-between">
                             <span className="font-bold text-white">{o.name}</span>
+                            <span className="font-mono text-sky-300">{o.playerId}</span>
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* ---------------- THEME MANAGEMENT ---------------- */}
+          {activeTab === 'themes' && themeAdminData && (
+            <div className="space-y-6">
+              {/* Stats Row */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                {[
+                  { label: 'Total Themes', value: themeAdminData.stats?.totalThemes ?? 0, cls: 'text-purple-300 border-purple-500/40' },
+                  { label: 'Enabled in Store', value: themeAdminData.stats?.enabledThemes ?? 0, cls: 'text-emerald-300 border-emerald-500/40' },
+                  { label: 'Premium Purchases', value: themeAdminData.stats?.totalPurchases ?? 0, cls: 'text-sky-300 border-sky-500/40' },
+                  { label: 'Theme Coins Spent', value: (themeAdminData.stats?.totalRevenue ?? 0).toLocaleString(), cls: 'text-amber-300 border-amber-500/40' },
+                ].map((c) => (
+                  <div key={c.label} className={`rounded-2xl bg-[#0c0e1a] border p-4 ${c.cls}`}>
+                    <div className="text-[11px] text-slate-400 font-bold uppercase">{c.label}</div>
+                    <div className="font-display text-2xl font-extrabold mt-1">{c.value}</div>
+                  </div>
+                ))}
+              </div>
+
+              {/* Theme Catalog + Super Admin Price & Status Controls */}
+              <div className="space-y-3">
+                <div className="flex items-center justify-between">
+                  <h3 className="font-display text-base font-extrabold text-amber-300">
+                    Arena Themes Catalog {isOwner ? '(Super Admin Can Edit Prices & Availability)' : '(View Only)'}
+                  </h3>
+                </div>
+
+                <div className="grid md:grid-cols-2 gap-3">
+                  {themeAdminData.themes.map((t) => {
+                    const isDefault = t.id === 'classic';
+                    const draftPrice = themePriceDrafts[t.id] ?? t.price;
+                    return (
+                      <div
+                        key={t.id}
+                        className="rounded-2xl bg-[#0c0e1a] border border-purple-500/30 p-4 flex flex-col justify-between gap-3"
+                      >
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="flex items-start gap-3">
+                            <div
+                              className="w-12 h-12 rounded-xl border-2 flex items-center justify-center text-xl shrink-0"
+                              style={{
+                                borderColor: t.borderColor || '#f7c331',
+                                backgroundColor: Array.isArray(t.swatch) && t.swatch[0] ? t.swatch[0] : '#1344a6',
+                              }}
+                            >
+                              {t.emblem || '👑'}
+                            </div>
+                            <div>
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="font-extrabold text-sm text-white">{t.name}</span>
+                                <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase bg-purple-500/20 text-purple-200">
+                                  {t.category || 'theme'}
+                                </span>
+                                <span
+                                  className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold ${
+                                    t.enabled !== false ? 'bg-emerald-500/20 text-emerald-300' : 'bg-red-500/20 text-red-300'
+                                  }`}
+                                >
+                                  {t.enabled !== false ? 'Enabled' : 'Disabled'}
+                                </span>
+                              </div>
+                              <div className="text-[11px] text-slate-400 mt-0.5">{t.accent}</div>
+                              <div className="text-xs font-extrabold text-amber-300 mt-1">
+                                {isDefault ? 'Free for all players' : `Current Price: 🪙 ${Number(t.price || 0).toLocaleString()} coins`}
+                              </div>
+                            </div>
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={() => setThemeOwnersModal(t)}
+                            className="px-2.5 py-1.5 rounded-xl bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/35 text-sky-300 text-[11px] font-bold shrink-0"
+                          >
+                            {t.ownerCount ?? (t.owners || []).length} Owners
+                          </button>
+                        </div>
+
+                        {isOwner && !isDefault && (
+                          <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-white/10">
+                            <div className="flex items-center gap-1.5 flex-1 min-w-[180px]">
+                              <span className="text-[11px] text-slate-400 font-bold">Price:</span>
+                              <input
+                                type="number"
+                                min={100}
+                                max={50000}
+                                step={100}
+                                value={draftPrice}
+                                onChange={(e) =>
+                                  setThemePriceDrafts((prev) => ({
+                                    ...prev,
+                                    [t.id]: Number(e.target.value),
+                                  }))
+                                }
+                                className="w-28 px-2.5 py-1.5 rounded-xl bg-[#06070f] border border-purple-500/35 text-xs text-amber-300 font-extrabold"
+                              />
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  const r = await apiFetch(`/api/admin/themes/${t.id}`, {
+                                    method: 'PATCH',
+                                    body: JSON.stringify({ price: draftPrice }),
+                                  });
+                                  if (r.ok) {
+                                    showNotice(`Updated ${t.name} price to ${Number(draftPrice).toLocaleString()} coins`);
+                                    loadTabData();
+                                  } else {
+                                    showNotice(r.error || 'Could not update theme price');
+                                  }
+                                }}
+                                className="px-3 py-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 text-[11px] font-extrabold"
+                              >
+                                Save Price
+                              </button>
+                            </div>
+
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                const nextEnabled = t.enabled === false;
+                                const r = await apiFetch(`/api/admin/themes/${t.id}`, {
+                                  method: 'PATCH',
+                                  body: JSON.stringify({ enabled: nextEnabled }),
+                                });
+                                if (r.ok) {
+                                  showNotice(`${t.name} ${nextEnabled ? 'enabled' : 'disabled'} in Theme Store`);
+                                  loadTabData();
+                                } else {
+                                  showNotice(r.error || 'Failed to toggle theme');
+                                }
+                              }}
+                              className={`px-3 py-1.5 rounded-xl text-[11px] font-extrabold ${
+                                t.enabled !== false
+                                  ? 'bg-red-500/20 hover:bg-red-500/30 text-red-200 border border-red-400/30'
+                                  : 'bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-200 border border-emerald-400/30'
+                              }`}
+                            >
+                              {t.enabled !== false ? 'Disable' : 'Enable'}
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Player Theme Ownership Breakdown Table */}
+              <div className="rounded-2xl bg-[#0c0e1a] border border-purple-500/30 p-4 sm:p-5 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h3 className="font-display text-base font-extrabold text-sky-300">
+                      Player Theme Ownership ({themeAdminData.playerOwnership.length} Players)
+                    </h3>
+                    <p className="text-[11px] text-slate-400">
+                      See total purchased themes and exact unlocked themes for every registered player.
+                    </p>
+                  </div>
+                  <div className="relative w-full sm:w-64">
+                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      value={themePlayerSearch}
+                      onChange={(e) => setThemePlayerSearch(e.target.value)}
+                      placeholder="Filter by username or P001..."
+                      className="w-full pl-8 pr-3 py-1.5 rounded-xl bg-[#06070f] border border-purple-500/30 text-xs text-white"
+                    />
+                  </div>
+                </div>
+
+                <div className="space-y-2 max-h-[420px] overflow-y-auto pr-1">
+                  {themeAdminData.playerOwnership
+                    .filter((po) => {
+                      const q = themePlayerSearch.trim().toLowerCase();
+                      if (!q) return true;
+                      return (
+                        String(po.playerId || '').toLowerCase().includes(q) ||
+                        String(po.name || '').toLowerCase().includes(q)
+                      );
+                    })
+                    .map((po) => {
+                      const themeMap = new Map(themeAdminData.themes.map((t: any) => [t.id, t]));
+                      const activeThemeInfo = themeMap.get(po.boardTheme) || themeMap.get('classic');
+                      return (
+                        <div
+                          key={po.playerId}
+                          className="rounded-xl bg-[#070913] border border-white/10 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                        >
+                          <div className="flex items-center gap-3 min-w-0">
+                            <div className="w-9 h-9 rounded-full bg-blue-950 border border-amber-400/50 flex items-center justify-center overflow-hidden shrink-0">
+                              <AvatarDisplay avatar={po.avatar || '👑'} alt={po.name} emojiClassName="text-lg" />
+                            </div>
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-2">
+                                <span className="font-extrabold text-sm text-white truncate">{po.name}</span>
+                                <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-300">
+                                  {po.playerId}
+                                </span>
+                              </div>
+                              <div className="text-[11px] text-slate-400 flex flex-wrap gap-x-3 mt-0.5">
+                                <span>🪙 {Number(po.coins || 0).toLocaleString()}</span>
+                                <span>
+                                  Equipped:{' '}
+                                  <strong className="text-amber-300">
+                                    {activeThemeInfo ? `${activeThemeInfo.emblem} ${activeThemeInfo.name}` : po.boardTheme}
+                                  </strong>
+                                </span>
+                              </div>
+                            </div>
+                          </div>
+
+                          <div className="flex flex-col sm:items-end gap-1.5">
+                            <div className="flex items-center gap-1.5 text-[11px] font-extrabold">
+                              <span className="px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-400/30">
+                                {po.purchasedThemeCount} Purchased ({po.totalOwnedCount} Total Owned)
+                              </span>
+                            </div>
+                            <div className="flex flex-wrap gap-1 sm:justify-end">
+                              {(po.purchasedThemes || []).length === 0 ? (
+                                <span className="text-[10px] text-slate-500">Classic Royal only (Free)</span>
+                              ) : (
+                                po.purchasedThemes.map((tid: string) => {
+                                  const info = themeMap.get(tid);
+                                  return (
+                                    <span
+                                      key={tid}
+                                      className="px-2 py-0.5 rounded-lg bg-purple-500/20 border border-purple-400/35 text-purple-100 text-[10px] font-bold"
+                                    >
+                                      {info ? `${info.emblem} ${info.name}` : tid}
+                                    </span>
+                                  );
+                                })
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                </div>
+              </div>
+
+              {/* Theme Owners List Modal */}
+              {themeOwnersModal && (
+                <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
+                  <div className="w-full max-w-md rounded-2xl bg-[#0c0e1a] border border-purple-500/40 p-5 space-y-3 shadow-2xl">
+                    <div className="flex items-center justify-between">
+                      <h3 className="font-display text-base font-extrabold text-amber-300">
+                        {themeOwnersModal.emblem} Owners of {themeOwnersModal.name}
+                      </h3>
+                      <button type="button" onClick={() => setThemeOwnersModal(null)} className="text-slate-400 hover:text-white">
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+                    <div className="max-h-64 overflow-y-auto space-y-1.5 text-xs">
+                      {(themeOwnersModal.owners || []).length === 0 ? (
+                        <div className="text-slate-500 py-5 text-center">No players have purchased this theme yet.</div>
+                      ) : (
+                        themeOwnersModal.owners.map((o: any) => (
+                          <div key={o.playerId} className="bg-white/5 px-3 py-2 rounded-xl flex items-center justify-between">
+                            <div>
+                              <span className="font-bold text-white">{o.name}</span>
+                              {o.equipped && (
+                                <span className="ml-2 px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 text-[10px] font-bold">
+                                  Active
+                                </span>
+                              )}
+                            </div>
                             <span className="font-mono text-sky-300">{o.playerId}</span>
                           </div>
                         ))

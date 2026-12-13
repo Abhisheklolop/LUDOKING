@@ -1265,20 +1265,64 @@ export function createApiRouter({
     res.json({ ok: true, avatar });
   });
 
-  /* ---------------- ADMIN THEME MANAGEMENT ---------------- */
+  /* ---------------- ADMIN & SUPER ADMIN: THEME MANAGEMENT ---------------- */
   router.get('/admin/themes', requireAdminAuth, (_req, res) => {
     const players = db.getAllPlayers();
-    const themes = (db.state.themes || []).map((t) => {
+    const themeList = db.state.themes || [];
+    const themeById = new Map(themeList.map((t) => [t.id, t]));
+
+    const themes = themeList.map((t) => {
       const owners = players
         .filter((p) => t.id === DEFAULT_THEME_ID || (Array.isArray(p.unlockedThemes) && p.unlockedThemes.includes(t.id)))
-        .map((p) => ({ playerId: p.playerId, name: p.name }));
+        .map((p) => ({
+          playerId: p.playerId,
+          name: p.name,
+          equipped: (p.boardTheme || DEFAULT_THEME_ID) === t.id,
+        }));
       return {
         ...t,
         ownerCount: owners.length,
-        owners: owners.slice(0, 25),
+        owners,
       };
     });
-    res.json({ ok: true, themes });
+
+    const playerOwnership = players
+      .map((p) => {
+        const rawUnlocked = Array.isArray(p.unlockedThemes) ? p.unlockedThemes : [DEFAULT_THEME_ID];
+        const unlockedThemes = Array.from(new Set([DEFAULT_THEME_ID, ...rawUnlocked]));
+        const purchasedThemes = unlockedThemes.filter((id) => id !== DEFAULT_THEME_ID && themeById.has(id));
+        return {
+          playerId: p.playerId,
+          name: p.name,
+          avatar: p.avatar,
+          coins: p.coins,
+          boardTheme: p.boardTheme || DEFAULT_THEME_ID,
+          purchasedThemeCount: purchasedThemes.length,
+          totalOwnedCount: unlockedThemes.length,
+          purchasedThemes,
+          unlockedThemes,
+          lastSeenAt: p.lastSeenAt || p.createdAt || 0,
+        };
+      })
+      .sort((a, b) => b.purchasedThemeCount - a.purchasedThemeCount || b.lastSeenAt - a.lastSeenAt);
+
+    const totalPurchases = playerOwnership.reduce((acc, p) => acc + p.purchasedThemeCount, 0);
+    const totalRevenue = (db.state.transactions || [])
+      .filter((t) => String(t.reason || '').startsWith('Theme Store:'))
+      .reduce((acc, t) => acc + Math.abs(Number(t.amount || 0)), 0);
+
+    res.json({
+      ok: true,
+      themes,
+      playerOwnership,
+      stats: {
+        totalThemes: themes.length,
+        premiumThemes: themes.filter((t) => t.id !== DEFAULT_THEME_ID).length,
+        enabledThemes: themes.filter((t) => t.enabled !== false).length,
+        totalPurchases,
+        totalRevenue,
+      },
+    });
   });
 
   router.patch('/admin/themes/:id', requireAdminAuth, requireSuperAdmin, async (req, res) => {
@@ -1292,8 +1336,8 @@ export function createApiRouter({
     }
     if (req.body?.price !== undefined) {
       const p = Math.trunc(Number(req.body.price));
-      if (!Number.isFinite(p) || p < 500 || p > 50000) {
-        return res.status(400).json({ ok: false, error: 'Theme price must be between 500 and 50,000 coins.' });
+      if (!Number.isFinite(p) || p < 100 || p > 50000) {
+        return res.status(400).json({ ok: false, error: 'Theme price must be between 100 and 50,000 coins.' });
       }
       theme.price = p;
     }
