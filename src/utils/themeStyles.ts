@@ -17,6 +17,7 @@ export interface ArenaThemeVisuals {
   backdropUrl?: string;
   boardArtUrl?: string;
   boardInset?: { top: number; right: number; bottom: number; left: number };
+  yardSlots?: Record<PlayerColor, Array<[number, number]>>;
   arenaBgClass: string;
   boardFrameClass: string;
   boardBorderColor: string;
@@ -141,6 +142,32 @@ const THEME_MAP: Record<string, ArenaThemeVisuals> = {
     backdropUrl: jungleBg,
     boardArtUrl: jungleBoard,
     boardInset: { top: 3.4, right: 3.4, bottom: 3.2, left: 3.5 },
+    yardSlots: {
+      red: [
+        [1.52, 1.52],
+        [1.52, 3.48],
+        [3.42, 1.52],
+        [3.42, 3.48],
+      ],
+      green: [
+        [1.52, 10.60],
+        [1.52, 12.52],
+        [3.42, 10.60],
+        [3.42, 12.52],
+      ],
+      yellow: [
+        [10.36, 10.60],
+        [10.36, 12.55],
+        [12.26, 10.60],
+        [12.26, 12.55],
+      ],
+      blue: [
+        [10.34, 1.55],
+        [10.34, 3.50],
+        [12.24, 1.55],
+        [12.24, 3.50],
+      ],
+    },
     arenaBgClass: 'theme-arena-jungle',
     boardFrameClass: 'theme-board-frame-jungle',
     boardBorderColor: '#9c672e',
@@ -171,6 +198,32 @@ const THEME_MAP: Record<string, ArenaThemeVisuals> = {
     backdropUrl: frostBg,
     boardArtUrl: frostBoard,
     boardInset: { top: 2.2, right: 2.0, bottom: 2.2, left: 1.8 },
+    yardSlots: {
+      red: [
+        [1.70, 1.42],
+        [1.70, 3.35],
+        [3.48, 1.42],
+        [3.48, 3.35],
+      ],
+      green: [
+        [1.70, 10.68],
+        [1.70, 12.60],
+        [3.48, 10.68],
+        [3.48, 12.60],
+      ],
+      yellow: [
+        [10.64, 10.62],
+        [10.64, 12.60],
+        [12.60, 10.62],
+        [12.60, 12.60],
+      ],
+      blue: [
+        [10.58, 1.58],
+        [10.58, 3.48],
+        [12.54, 1.58],
+        [12.54, 3.48],
+      ],
+    },
     arenaBgClass: 'theme-arena-frost',
     boardFrameClass: 'theme-board-frame-frost',
     boardBorderColor: '#9bd4f0',
@@ -201,6 +254,32 @@ const THEME_MAP: Record<string, ArenaThemeVisuals> = {
     backdropUrl: cryptBg,
     boardArtUrl: cryptBoard,
     boardInset: { top: 3.6, right: 4.3, bottom: 3.8, left: 4.2 },
+    yardSlots: {
+      red: [
+        [1.68, 1.45],
+        [1.68, 3.40],
+        [3.48, 1.45],
+        [3.48, 3.40],
+      ],
+      green: [
+        [1.68, 10.65],
+        [1.68, 12.65],
+        [3.48, 10.65],
+        [3.48, 12.65],
+      ],
+      yellow: [
+        [10.60, 10.72],
+        [10.60, 12.65],
+        [12.56, 10.72],
+        [12.56, 12.65],
+      ],
+      blue: [
+        [10.60, 1.68],
+        [10.60, 3.58],
+        [12.56, 1.68],
+        [12.56, 3.58],
+      ],
+    },
     arenaBgClass: 'theme-arena-crypt',
     boardFrameClass: 'theme-board-frame-crypt',
     boardBorderColor: '#8a2323',
@@ -231,6 +310,32 @@ const THEME_MAP: Record<string, ArenaThemeVisuals> = {
     backdropUrl: spaceBg,
     boardArtUrl: spaceBoard,
     boardInset: { top: 3.2, right: 4.1, bottom: 3.8, left: 3.5 },
+    yardSlots: {
+      red: [
+        [1.52, 1.42],
+        [1.52, 3.35],
+        [3.38, 1.42],
+        [3.38, 3.35],
+      ],
+      green: [
+        [1.52, 10.65],
+        [1.52, 12.56],
+        [3.38, 10.65],
+        [3.38, 12.56],
+      ],
+      yellow: [
+        [10.59, 10.65],
+        [10.59, 12.56],
+        [12.52, 10.65],
+        [12.52, 12.56],
+      ],
+      blue: [
+        [10.54, 1.42],
+        [10.54, 3.35],
+        [12.48, 1.42],
+        [12.48, 3.35],
+      ],
+    },
     arenaBgClass: 'theme-arena-space',
     boardFrameClass: 'theme-board-frame-space',
     boardBorderColor: '#38bdf8',
@@ -261,6 +366,32 @@ const THEME_MAP: Record<string, ArenaThemeVisuals> = {
     backdropUrl: alpineBg,
     boardArtUrl: alpineBoard,
     boardInset: { top: 2.7, right: 3.5, bottom: 3.5, left: 3.2 },
+    yardSlots: {
+      red: [
+        [1.83, 1.45],
+        [1.83, 3.40],
+        [3.68, 1.45],
+        [3.68, 3.40],
+      ],
+      green: [
+        [1.83, 10.60],
+        [1.83, 12.58],
+        [3.68, 10.60],
+        [3.68, 12.58],
+      ],
+      yellow: [
+        [10.64, 10.60],
+        [10.64, 12.58],
+        [12.56, 10.60],
+        [12.56, 12.58],
+      ],
+      blue: [
+        [10.64, 1.48],
+        [10.64, 3.40],
+        [12.56, 1.48],
+        [12.56, 3.40],
+      ],
+    },
     arenaBgClass: 'theme-arena-alpine',
     boardFrameClass: 'theme-board-frame-alpine',
     boardBorderColor: '#93b4cc',

@@ -47,7 +47,11 @@ function renderThemedPawnSvg(
   if (pawnStyle === 'tiki' || pawnStyle === 'frost') {
     const frostHighlight = pawnStyle === 'frost';
     return (
-      <svg viewBox="0 0 44 52" className="w-[128%] h-[128%] -mt-[26%] overflow-visible">
+      <svg
+        viewBox="0 0 44 52"
+        className="w-[128%] h-[128%] overflow-visible"
+        style={{ transform: 'translateY(-32%)' }}
+      >
         <ellipse cx="22" cy="46" rx="13" ry="4.5" fill="rgba(0,0,0,0.45)" />
         {/* Wooden / Colored Carved Tiki Idol */}
         <path
@@ -81,7 +85,11 @@ function renderThemedPawnSvg(
 
   if (pawnStyle === 'crypt') {
     return (
-      <svg viewBox="0 0 44 52" className="w-[128%] h-[128%] -mt-[26%] overflow-visible">
+      <svg
+        viewBox="0 0 44 52"
+        className="w-[128%] h-[128%] overflow-visible"
+        style={{ transform: 'translateY(-32%)' }}
+      >
         <ellipse cx="22" cy="46" rx="13" ry="4.5" fill="rgba(0,0,0,0.55)" />
         {/* Crypt Pedestal & Mantle */}
         <path
@@ -110,7 +118,11 @@ function renderThemedPawnSvg(
   if (pawnStyle === 'space' || pawnStyle === 'alpine') {
     const visorColor = pawnStyle === 'alpine' ? '#fde047' : '#38bdf8';
     return (
-      <svg viewBox="0 0 46 54" className="w-[132%] h-[132%] -mt-[28%] overflow-visible">
+      <svg
+        viewBox="0 0 46 54"
+        className="w-[132%] h-[132%] overflow-visible"
+        style={{ transform: 'translateY(-32%)' }}
+      >
         <ellipse cx="23" cy="48" rx="14" ry="4.8" fill="rgba(0,0,0,0.55)" />
         {/* Circular Trooper Base */}
         <ellipse cx="23" cy="44.5" rx="13" ry="4.5" fill={meta.darkHex} stroke="#0f172a" strokeWidth="2" />
@@ -256,12 +268,13 @@ export const LudoBoard: React.FC<LudoBoardProps> = ({
           : arr[i];
 
         const basePos = getTokenGridPos(color, i, displayProgress);
+        const yardCoords = visuals.yardSlots || ILLUSTRATED_YARD_SLOTS;
         const pos =
           visuals.boardArtUrl && basePos.zone === 'yard'
             ? {
                 ...basePos,
-                row: ILLUSTRATED_YARD_SLOTS[color][i][0],
-                col: ILLUSTRATED_YARD_SLOTS[color][i][1],
+                row: yardCoords[color][i][0],
+                col: yardCoords[color][i][1],
               }
             : basePos;
         const isMovable = canSelectToken && color === turnColor && movableTokenIds.includes(i);
@@ -309,7 +322,7 @@ export const LudoBoard: React.FC<LudoBoardProps> = ({
         scale: group.length >= 3 ? 0.72 : 0.82,
       };
     });
-  }, [activeColors, canSelectToken, movableTokenIds, stepAnim, tokens, turnColor, visuals.boardArtUrl]);
+  }, [activeColors, canSelectToken, movableTokenIds, stepAnim, tokens, turnColor, visuals.boardArtUrl, visuals.yardSlots]);
 
   const inset = visuals.boardInset || { top: 0, right: 0, bottom: 0, left: 0 };
 
