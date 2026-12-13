@@ -32,6 +32,7 @@ import {
 } from '../types/game';
 import { soundEngine } from '../utils/soundEngine';
 import type { PlayerProfile } from '../utils/retentionStore';
+import { getArenaThemeVisuals } from '../utils/themeStyles';
 import { LudoBoard } from './LudoBoard';
 import { PlayerPod } from './PlayerPod';
 import { ChatDrawer } from './ChatDrawer';
@@ -290,12 +291,23 @@ export const GameArena: React.FC<GameArenaProps> = ({
         videoStream={videoStream}
         cameraActive={cameraActive}
         isSelf={isSelf}
+        themeId={activeThemeId}
       />
     );
   };
 
+  const activeThemeId = room.themeId || profile.boardTheme || 'classic';
+  const visuals = getArenaThemeVisuals(activeThemeId);
+
+  useEffect(() => {
+    soundEngine.setTheme(activeThemeId);
+    return () => {
+      soundEngine.setTheme(profile.boardTheme || 'classic');
+    };
+  }, [activeThemeId, profile.boardTheme]);
+
   return (
-    <div className="h-[100dvh] max-h-[100dvh] w-full ludo-royal-bg ludo-royal-pattern flex flex-col items-center justify-between py-1.5 sm:py-2.5 px-1.5 sm:px-4 overflow-hidden touch-manipulation">
+    <div className={`h-[100dvh] max-h-[100dvh] w-full ${visuals.arenaBgClass} flex flex-col items-center justify-between py-1.5 sm:py-2.5 px-1.5 sm:px-4 overflow-hidden touch-manipulation`}>
       {/* Top HUD Bar */}
       <header className="w-full max-w-[520px] flex items-center justify-between gap-2 z-20">
         <div className="flex items-center gap-2">
@@ -303,7 +315,7 @@ export const GameArena: React.FC<GameArenaProps> = ({
             type="button"
             onClick={onExit}
             title="Back to Lobby"
-            className="w-9 h-9 rounded-xl ludo-pod-frame flex items-center justify-center text-white hover:brightness-110"
+            className={`w-9 h-9 rounded-xl ${visuals.hudBtnClass} flex items-center justify-center hover:brightness-110`}
           >
             <ArrowLeft className="w-4 h-4" />
           </button>
@@ -312,7 +324,7 @@ export const GameArena: React.FC<GameArenaProps> = ({
             <button
               type="button"
               onClick={copyRoomCode}
-              className="px-2.5 py-1.5 rounded-xl ludo-pod-frame text-xs font-extrabold flex items-center gap-1.5 text-amber-300"
+              className={`px-2.5 py-1.5 rounded-xl ${visuals.hudBtnClass} text-xs font-extrabold flex items-center gap-1.5`}
             >
               <span>Room: {room.code}</span>
               {copiedCode ? <Check className="w-3.5 h-3.5 text-emerald-300" /> : <Copy className="w-3.5 h-3.5" />}
@@ -326,7 +338,7 @@ export const GameArena: React.FC<GameArenaProps> = ({
             type="button"
             onClick={onToggleSound}
             title={soundEnabled ? 'Mute Game SFX' : 'Enable Game SFX'}
-            className="w-9 h-9 rounded-xl ludo-pod-frame flex items-center justify-center text-amber-300 hover:brightness-110"
+            className={`w-9 h-9 rounded-xl ${visuals.hudBtnClass} flex items-center justify-center hover:brightness-110`}
           >
             {soundEnabled ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4 text-slate-400" />}
           </button>
@@ -341,7 +353,7 @@ export const GameArena: React.FC<GameArenaProps> = ({
                 ? 'bg-blue-950/60 border-blue-400/20 text-blue-200/40 cursor-not-allowed'
                 : isMicOn
                   ? 'bg-emerald-500 border-emerald-200 text-slate-950 shadow-[0_0_14px_rgba(16,185,129,0.65)]'
-                  : 'ludo-pod-frame text-white hover:brightness-110'
+                  : `${visuals.hudBtnClass} hover:brightness-110`
             }`}
           >
             {isMicOn ? <Mic className="w-4 h-4" /> : <MicOff className="w-4 h-4" />}
@@ -356,7 +368,7 @@ export const GameArena: React.FC<GameArenaProps> = ({
               className={`w-9 h-9 rounded-xl border-2 flex items-center justify-center ${
                 isSpeakerMuted
                   ? 'bg-red-500/80 border-red-300 text-white'
-                  : 'ludo-pod-frame text-emerald-300'
+                  : `${visuals.hudBtnClass} text-emerald-300`
               }`}
             >
               {isSpeakerMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
@@ -371,7 +383,7 @@ export const GameArena: React.FC<GameArenaProps> = ({
               className={`px-2.5 h-9 rounded-xl border-2 font-extrabold text-xs flex items-center gap-1 transition shadow ${
                 isCameraOn
                   ? 'bg-sky-400 border-sky-200 text-slate-950 shadow-[0_0_12px_rgba(56,189,248,0.65)]'
-                  : 'ludo-pod-frame text-white hover:brightness-110'
+                  : `${visuals.hudBtnClass} hover:brightness-110`
               }`}
             >
               {isCameraOn ? <Video className="w-4 h-4" /> : <VideoOff className="w-4 h-4" />}
@@ -383,7 +395,7 @@ export const GameArena: React.FC<GameArenaProps> = ({
             type="button"
             onClick={onOpenSettings}
             title="Game Settings"
-            className="w-9 h-9 rounded-xl ludo-pod-frame flex items-center justify-center text-amber-300 hover:brightness-110"
+            className={`w-9 h-9 rounded-xl ${visuals.hudBtnClass} flex items-center justify-center hover:brightness-110`}
           >
             <Settings className="w-4 h-4" />
           </button>
@@ -415,7 +427,7 @@ export const GameArena: React.FC<GameArenaProps> = ({
           onSelectToken={onSelectToken}
           stepAnim={stepAnim}
           captureFlashCell={captureFlashCell}
-          themeId={profile.boardTheme}
+          themeId={activeThemeId}
           rotationDeg={perspective.rotationDeg}
         />
 
@@ -435,7 +447,7 @@ export const GameArena: React.FC<GameArenaProps> = ({
               setChatOpen(true);
               setUnreadCount(0);
             }}
-            className="relative px-3.5 h-9 rounded-xl ludo-pod-frame flex items-center gap-1.5 text-xs font-extrabold text-amber-300 hover:brightness-110"
+            className={`relative px-3.5 h-9 rounded-xl ${visuals.hudBtnClass} flex items-center gap-1.5 text-xs font-extrabold hover:brightness-110`}
           >
             <MessageSquare className="w-4 h-4" />
             <span>Chat</span>
@@ -450,7 +462,7 @@ export const GameArena: React.FC<GameArenaProps> = ({
             type="button"
             onClick={() => setQuickChatOpen((v) => !v)}
             title="Quick Chat Bubble"
-            className="px-2.5 h-9 rounded-xl ludo-pod-frame flex items-center gap-1 text-xs font-extrabold text-sky-300 hover:brightness-110"
+            className={`px-2.5 h-9 rounded-xl ${visuals.hudBtnClass} flex items-center gap-1 text-xs font-extrabold hover:brightness-110`}
           >
             <MessageCircle className="w-4 h-4" />
             <span className="hidden sm:inline">Quick</span>
@@ -484,7 +496,7 @@ export const GameArena: React.FC<GameArenaProps> = ({
           type="button"
           onClick={() => setGiftPanelOpen((v) => !v)}
           title="Send Gift Reaction"
-          className="pl-2 pr-1.5 py-2.5 rounded-l-2xl bg-gradient-to-b from-orange-400 to-red-600 hover:from-orange-300 hover:to-red-500 border-2 border-r-0 border-amber-300 text-white flex flex-col items-center justify-center gap-0.5 shadow-xl transition-transform hover:scale-105"
+          className={`pl-2 pr-1.5 py-2.5 rounded-l-2xl border-2 border-r-0 flex flex-col items-center justify-center gap-0.5 shadow-xl transition-transform hover:scale-105 ${visuals.giftBtnClass}`}
         >
           <Gift className="w-4 h-4 sm:w-5 sm:h-5" />
           <span className="text-[8px] font-extrabold uppercase tracking-tight">Gift</span>

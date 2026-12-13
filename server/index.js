@@ -32,6 +32,12 @@ import {
   secureRandomInt,
   validateUsername,
 } from './security.js';
+import {
+  DEFAULT_THEME_ID,
+  getThemeCatalogItem,
+  playerOwnsTheme,
+  sanitizeThemeId,
+} from '../shared/themeCatalog.js';
 import { DataStore } from './db.js';
 import { createApiRouter, getPublicConfig } from './adminRoutes.js';
 
@@ -277,11 +283,35 @@ function getCurrentTurnDurationMs() {
   return Math.max(5000, Math.min(60000, sec * 1000)) || TURN_DURATION_MS;
 }
 
+function validateRoomThemeForHost(storedPlayer, requestedRaw) {
+  const hasExplicit = requestedRaw !== undefined && requestedRaw !== null && String(requestedRaw).trim() !== '';
+  const themeId = hasExplicit
+    ? sanitizeThemeId(requestedRaw)
+    : playerOwnsTheme(storedPlayer?.unlockedThemes, storedPlayer?.boardTheme)
+      ? sanitizeThemeId(storedPlayer?.boardTheme)
+      : DEFAULT_THEME_ID;
+  if (themeId === DEFAULT_THEME_ID) {
+    return { ok: true, themeId: DEFAULT_THEME_ID, themeName: 'Classic Royal' };
+  }
+  const themeItem = getThemeCatalogItem(db.state.themes, themeId);
+  if (!themeItem || themeItem.id !== themeId || themeItem.enabled === false) {
+    return { ok: false, error: 'Selected theme is currently unavailable.' };
+  }
+  if (!playerOwnsTheme(storedPlayer?.unlockedThemes, themeId)) {
+    return {
+      ok: false,
+      error: `Purchase "${themeItem.name}" in the Theme Store before creating a match with it!`,
+    };
+  }
+  return { ok: true, themeId, themeName: themeItem.name };
+}
+
 function serializeRoom(room) {
   return {
     code: room.code,
     mode: room.mode,
     roomType: room.roomType || 'standard',
+    themeId: room.themeId || DEFAULT_THEME_ID,
     maxPlayers: room.maxPlayers,
     status: room.status,
     activeColors: room.activeColors,
@@ -758,6 +788,12 @@ io.on('connection', (socket) => {
     }
     const { playerId, storedPlayer } = resolved;
 
+    const themeCheck = validateRoomThemeForHost(storedPlayer, payload?.themeId);
+    if (!themeCheck.ok) {
+      if (ack) ack({ ok: false, error: themeCheck.error });
+      return;
+    }
+
     const code = generateRoomCode();
     const clampedPlayers = [2, 3, 4].includes(Number(payload?.maxPlayers)) ? Number(payload.maxPlayers) : 4;
     const activeColors = getActiveColorsForCount(clampedPlayers);
@@ -767,6 +803,7 @@ io.on('connection', (socket) => {
       code,
       mode,
       roomType,
+      themeId: themeCheck.themeId,
       maxPlayers: clampedPlayers,
       status: 'waiting',
       createdAt: Date.now(),
@@ -982,13 +1019,26 @@ io.on('connection', (socket) => {
     }
     const { playerId: cleanPlayerId, storedPlayer } = resolved;
 
+    const themeCheck = validateRoomThemeForHost(storedPlayer, payload?.themeId);
+    if (!themeCheck.ok) {
+      if (ack) ack({ ok: false, error: themeCheck.error });
+      return;
+    }
+
     const playerCount = Number(payload?.maxPlayers) === 2 ? 2 : 4;
     const queue = onlineQueues[playerCount];
 
     let targetRoom = null;
     for (const code of queue) {
       const candidate = rooms.get(code);
-      if (candidate && candidate.status === 'waiting' && candidate.players.length < candidate.maxPlayers) {
+      const matchesRequestedTheme =
+        themeCheck.themeId === DEFAULT_THEME_ID || candidate?.themeId === themeCheck.themeId;
+      if (
+        candidate &&
+        candidate.status === 'waiting' &&
+        candidate.players.length < candidate.maxPlayers &&
+        matchesRequestedTheme
+      ) {
         targetRoom = candidate;
         break;
       }
@@ -1003,6 +1053,7 @@ io.on('connection', (socket) => {
         code,
         mode: 'online',
         roomType: 'standard',
+        themeId: themeCheck.themeId,
         maxPlayers: playerCount,
         status: 'waiting',
         createdAt: Date.now(),

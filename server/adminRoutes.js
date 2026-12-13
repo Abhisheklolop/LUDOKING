@@ -1,6 +1,7 @@
 ﻿import crypto from 'node:crypto';
 import express from 'express';
 import { AVATAR_RARITY_META, STARTER_AVATARS } from '../shared/avatarCatalog.js';
+import { DEFAULT_THEME_ID, THEME_RARITY_META, sanitizeThemeId } from '../shared/themeCatalog.js';
 import { hashPassword, verifyPassword } from './db.js';
 import {
   getClientIp,
@@ -110,6 +111,15 @@ export function createApiRouter({
     });
   });
 
+  router.get('/themes', (_req, res) => {
+    const themes = (db.state.themes || []).filter((t) => t.enabled !== false);
+    res.json({
+      ok: true,
+      themes,
+      rarityMeta: THEME_RARITY_META,
+    });
+  });
+
   router.post('/player/register', async (req, res) => {
     const ip = getClientIp(req);
     if (!rateLimiter.allow(`player_reg:${ip}`, 12, 60000)) {
@@ -124,6 +134,7 @@ export function createApiRouter({
         player: decoratePlayerForClient(db, existing),
         config: getPublicConfig(db.getConfig()),
         avatars: (db.state.avatars || []).filter((a) => a.enabled),
+        themes: (db.state.themes || []).filter((t) => t.enabled !== false),
       });
     }
 
@@ -153,6 +164,8 @@ export function createApiRouter({
       avatar: chosenStarter,
       equippedAvatarId: null,
       ownedAvatars: Array.isArray(existing?.ownedAvatars) ? existing.ownedAvatars : [],
+      boardTheme: sanitizeThemeId(existing?.boardTheme || DEFAULT_THEME_ID),
+      unlockedThemes: Array.isArray(existing?.unlockedThemes) ? existing.unlockedThemes : [DEFAULT_THEME_ID],
       country: sanitizeCountry(req.body?.country || existing?.country),
       coins: Number.isFinite(existing?.coins) ? existing.coins : 2500,
       gems: Number.isFinite(existing?.gems) ? existing.gems : 50,
@@ -183,6 +196,7 @@ export function createApiRouter({
       player: decoratePlayerForClient(db, migrated),
       config: getPublicConfig(db.getConfig()),
       avatars: (db.state.avatars || []).filter((a) => a.enabled),
+      themes: (db.state.themes || []).filter((t) => t.enabled !== false),
       serverNow: now,
     });
   });
@@ -190,6 +204,7 @@ export function createApiRouter({
   router.post('/player/sync', async (req, res) => {
     const playerId = sanitizePlayerId(req.body?.playerId, '');
     const avatars = (db.state.avatars || []).filter((a) => a.enabled);
+    const themes = (db.state.themes || []).filter((t) => t.enabled !== false);
     if (!playerId) {
       return res.json({
         ok: true,
@@ -197,6 +212,7 @@ export function createApiRouter({
         player: null,
         config: getPublicConfig(db.getConfig()),
         avatars,
+        themes,
         serverNow: Date.now(),
       });
     }
@@ -209,11 +225,12 @@ export function createApiRouter({
         player: existing ? decoratePlayerForClient(db, existing) : null,
         config: getPublicConfig(db.getConfig()),
         avatars,
+        themes,
         serverNow: Date.now(),
       });
     }
 
-    // Never trust client-sent name, coins, or ownedAvatars on sync; keep server authoritative
+    // Never trust client-sent name, coins, unlockedThemes, or ownedAvatars on sync; keep server authoritative
     const player = await db.upsertPlayer(playerId, {
       country: sanitizeCountry(req.body?.country || existing.country),
       lastIp: getClientIp(req),
@@ -224,6 +241,7 @@ export function createApiRouter({
       player: decoratePlayerForClient(db, player),
       config: getPublicConfig(db.getConfig()),
       avatars,
+      themes,
       serverNow: Date.now(),
     });
   });
@@ -389,6 +407,97 @@ export function createApiRouter({
       lastIp: getClientIp(req),
     });
     syncPlayerIdentityAcrossRooms?.(updated, 'avatar_equip');
+
+    res.json({
+      ok: true,
+      player: decoratePlayerForClient(db, updated),
+    });
+  });
+
+  router.post('/player/themes/buy', async (req, res) => {
+    const ip = getClientIp(req);
+    if (!rateLimiter.allow(`theme_buy:${ip}`, 15, 60000)) {
+      return res.status(429).json({ ok: false, error: 'Too many requests. Please wait.' });
+    }
+    const playerId = sanitizePlayerId(req.body?.playerId, '');
+    const themeId = sanitizeThemeId(req.body?.themeId);
+    if (!playerId || !req.body?.themeId) {
+      return res.status(400).json({ ok: false, error: 'playerId and themeId required.' });
+    }
+
+    const player = db.getPlayer(playerId);
+    if (!player || !player.identitySet) {
+      return res.status(404).json({ ok: false, error: 'Register your Player Identity first.' });
+    }
+    if (player.banned) {
+      return res.status(403).json({ ok: false, error: 'Account banned.' });
+    }
+
+    const themeItem = (db.state.themes || []).find((t) => t.id === themeId);
+    if (!themeItem || themeItem.enabled === false) {
+      return res.status(404).json({ ok: false, error: 'Theme not found or currently unavailable.' });
+    }
+
+    const owned = Array.isArray(player.unlockedThemes) ? player.unlockedThemes : [DEFAULT_THEME_ID];
+    if (themeId === DEFAULT_THEME_ID || owned.includes(themeId)) {
+      return res.status(400).json({ ok: false, error: 'You already own this theme.' });
+    }
+
+    const price = Math.max(0, Math.trunc(Number(themeItem.price || 0)));
+    if (player.coins < price) {
+      return res.status(400).json({
+        ok: false,
+        error: `Insufficient coins! Need ${price.toLocaleString()} coins (you have ${player.coins.toLocaleString()}).`,
+      });
+    }
+
+    const nextCoins = Math.max(0, player.coins - price);
+    const updated = await db.upsertPlayer(playerId, {
+      coins: nextCoins,
+      unlockedThemes: [...owned, themeId],
+      boardTheme: themeId,
+      lastIp: ip,
+    });
+
+    await db.addTransaction({
+      playerId,
+      amount: -price,
+      reason: `Theme Store: ${themeItem.name} (${themeItem.category || 'premium'})`,
+      actor: 'theme_store',
+    });
+
+    syncPlayerIdentityAcrossRooms?.(updated, 'theme_purchase');
+    res.json({
+      ok: true,
+      theme: themeItem,
+      player: decoratePlayerForClient(db, updated),
+    });
+  });
+
+  router.post('/player/themes/equip', async (req, res) => {
+    const playerId = sanitizePlayerId(req.body?.playerId, '');
+    if (!playerId) return res.status(400).json({ ok: false, error: 'Valid playerId required.' });
+    const player = db.getPlayer(playerId);
+    if (!player || !player.identitySet) {
+      return res.status(404).json({ ok: false, error: 'Register your Player Identity first.' });
+    }
+
+    const themeId = sanitizeThemeId(req.body?.themeId);
+    const owned = Array.isArray(player.unlockedThemes) ? player.unlockedThemes : [DEFAULT_THEME_ID];
+    if (themeId !== DEFAULT_THEME_ID && !owned.includes(themeId)) {
+      return res.status(403).json({ ok: false, error: 'Purchase this theme in the Theme Store before using it!' });
+    }
+
+    const themeItem = (db.state.themes || []).find((t) => t.id === themeId);
+    if (themeId !== DEFAULT_THEME_ID && (!themeItem || themeItem.enabled === false)) {
+      return res.status(404).json({ ok: false, error: 'Theme not available.' });
+    }
+
+    const updated = await db.upsertPlayer(playerId, {
+      boardTheme: themeId,
+      lastIp: getClientIp(req),
+    });
+    syncPlayerIdentityAcrossRooms?.(updated, 'theme_equip');
 
     res.json({
       ok: true,
@@ -1154,6 +1263,46 @@ export function createApiRouter({
 
     await audit(req, 'UPDATE_AVATAR', avatar.id, `${avatar.name} (${avatar.category}, ${avatar.price} coins, enabled=${avatar.enabled})`);
     res.json({ ok: true, avatar });
+  });
+
+  /* ---------------- ADMIN THEME MANAGEMENT ---------------- */
+  router.get('/admin/themes', requireAdminAuth, (_req, res) => {
+    const players = db.getAllPlayers();
+    const themes = (db.state.themes || []).map((t) => {
+      const owners = players
+        .filter((p) => t.id === DEFAULT_THEME_ID || (Array.isArray(p.unlockedThemes) && p.unlockedThemes.includes(t.id)))
+        .map((p) => ({ playerId: p.playerId, name: p.name }));
+      return {
+        ...t,
+        ownerCount: owners.length,
+        owners: owners.slice(0, 25),
+      };
+    });
+    res.json({ ok: true, themes });
+  });
+
+  router.patch('/admin/themes/:id', requireAdminAuth, requireSuperAdmin, async (req, res) => {
+    const theme = (db.state.themes || []).find((t) => t.id === req.params.id);
+    if (!theme) return res.status(404).json({ ok: false, error: 'Theme not found.' });
+    if (theme.id === DEFAULT_THEME_ID) {
+      return res.status(400).json({ ok: false, error: 'Classic Royal default theme stays free and enabled for everyone.' });
+    }
+    if (typeof req.body?.name === 'string' && req.body.name.trim().length >= 2) {
+      theme.name = req.body.name.trim().slice(0, 36);
+    }
+    if (req.body?.price !== undefined) {
+      const p = Math.trunc(Number(req.body.price));
+      if (!Number.isFinite(p) || p < 500 || p > 50000) {
+        return res.status(400).json({ ok: false, error: 'Theme price must be between 500 and 50,000 coins.' });
+      }
+      theme.price = p;
+    }
+    if (typeof req.body?.enabled === 'boolean') {
+      theme.enabled = req.body.enabled;
+    }
+    await db.saveKey('themes');
+    await audit(req, 'UPDATE_THEME', theme.id, `${theme.name} (${theme.price} coins, enabled=${theme.enabled})`);
+    res.json({ ok: true, theme });
   });
 
   router.post('/admin/security/force-logout', requireAdminAuth, requireSuperAdmin, async (req, res) => {

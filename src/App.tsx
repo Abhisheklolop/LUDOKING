@@ -28,8 +28,10 @@ import {
   saveProfile,
   type AvatarCatalogItem,
   type PlayerProfile,
+  type ThemeCatalogItem,
 } from './utils/retentionStore';
 import { createDefaultAvatarCatalog } from '../shared/avatarCatalog.js';
+import { createDefaultThemeCatalog, DEFAULT_THEME_ID } from '../shared/themeCatalog.js';
 import { soundEngine } from './utils/soundEngine';
 import { useVoiceChat } from './hooks/useVoiceChat';
 import { LobbyScreen } from './components/LobbyScreen';
@@ -88,6 +90,9 @@ export function App() {
   const [profile, setProfile] = useState<PlayerProfile>(() => loadProfile());
   const [avatarCatalog, setAvatarCatalog] = useState<AvatarCatalogItem[]>(
     () => createDefaultAvatarCatalog() as AvatarCatalogItem[]
+  );
+  const [themeCatalog, setThemeCatalog] = useState<ThemeCatalogItem[]>(
+    () => createDefaultThemeCatalog() as ThemeCatalogItem[]
   );
   const [serverOffsetMs, setServerOffsetMs] = useState(0);
   const [room, setRoom] = useState<RoomState | null>(null);
@@ -163,6 +168,9 @@ export function App() {
         if (Array.isArray(res?.avatars)) {
           setAvatarCatalog(res.avatars);
         }
+        if (Array.isArray(res?.themes)) {
+          setThemeCatalog(res.themes);
+        }
         if (res?.ok && res.needsIdentity) {
           setProfile((prev) => {
             const next: PlayerProfile = { ...prev, identitySet: false };
@@ -182,6 +190,8 @@ export function App() {
               avatar: res.player.avatar || prev.avatar,
               equippedAvatarId: res.player.equippedAvatarId ?? null,
               ownedAvatars: Array.isArray(res.player.ownedAvatars) ? res.player.ownedAvatars : prev.ownedAvatars,
+              boardTheme: res.player.boardTheme || prev.boardTheme || DEFAULT_THEME_ID,
+              unlockedThemes: Array.isArray(res.player.unlockedThemes) ? res.player.unlockedThemes : prev.unlockedThemes,
               coins: Number.isFinite(res.player.coins) ? res.player.coins : prev.coins,
               xp: Number.isFinite(res.player.xp) ? res.player.xp : prev.xp,
               wins: Number.isFinite(res.player.wins) ? res.player.wins : prev.wins,
@@ -431,6 +441,8 @@ export function App() {
         avatar: srvPl.avatar || prev.avatar,
         equippedAvatarId: srvPl.equippedAvatarId ?? null,
         ownedAvatars: Array.isArray(srvPl.ownedAvatars) ? srvPl.ownedAvatars : prev.ownedAvatars,
+        boardTheme: srvPl.boardTheme || prev.boardTheme || DEFAULT_THEME_ID,
+        unlockedThemes: Array.isArray(srvPl.unlockedThemes) ? srvPl.unlockedThemes : prev.unlockedThemes,
         coins: Number.isFinite(srvPl.coins) ? srvPl.coins : prev.coins,
       }));
       if (payload?.reason === 'admin_rename' || payload?.reason === 'admin_reset') {
@@ -757,8 +769,13 @@ export function App() {
   }, [clearLocalTimers, handleLocalMove, profile.autoMoveSingle, showToast, startLocalTurnTimer, updateProfile]);
 
   /* ---------------- MODE LAUNCHERS ---------------- */
-  const startLocalMode = (mode: 'computer' | 'passplay', count: 2 | 3 | 4) => {
+  const startLocalMode = (mode: 'computer' | 'passplay', count: 2 | 3 | 4, requestedThemeId?: string) => {
     clearLocalTimers();
+    const candidateTheme = requestedThemeId || profile.boardTheme || DEFAULT_THEME_ID;
+    const activeTheme =
+      candidateTheme === DEFAULT_THEME_ID || profile.unlockedThemes.includes(candidateTheme)
+        ? candidateTheme
+        : DEFAULT_THEME_ID;
     const activeColors = getActiveColorsForCount(count) as PlayerColor[];
     const botNames = ['Arjun Bot', 'Priya Bot', 'Kabir Bot'];
     const botAvatars = ['🦁', '🦊', '🐼'];
@@ -800,6 +817,7 @@ export function App() {
     const newRoom: RoomState = {
       code: mode === 'computer' ? 'VS-BOT' : 'PASSPLAY',
       mode,
+      themeId: activeTheme,
       maxPlayers: count,
       status: 'playing',
       activeColors,
@@ -829,8 +847,9 @@ export function App() {
     startLocalTurnTimer(newRoom);
   };
 
-  const handlePlayOnline = (playerCount: 2 | 4) => {
+  const handlePlayOnline = (playerCount: 2 | 4, themeId?: string) => {
     const s = ensureSocket();
+    setConnectionError(null);
     s.emit(
       'find_online_match',
       {
@@ -840,6 +859,7 @@ export function App() {
         country: profile.country,
         coins: profile.coins,
         maxPlayers: playerCount,
+        themeId: themeId || profile.boardTheme || DEFAULT_THEME_ID,
       },
       (res: { ok: boolean; room?: RoomState; seatToken?: string; error?: string }) => {
         if (res?.ok && res.room) {
@@ -853,7 +873,8 @@ export function App() {
   const handleCreateFriendRoom = (
     playerCount: 2 | 3 | 4,
     roomType: 'standard' | 'video' = 'standard',
-    passkey?: string
+    passkey?: string,
+    themeId?: string
   ) => {
     const s = ensureSocket();
     setConnectionError(null);
@@ -869,6 +890,7 @@ export function App() {
         mode: 'friends',
         roomType,
         passkey,
+        themeId: themeId || profile.boardTheme || DEFAULT_THEME_ID,
       },
       (res: { ok: boolean; room?: RoomState; seatToken?: string; error?: string }) => {
         if (res?.ok && res.room) {
@@ -958,6 +980,9 @@ export function App() {
         if (Array.isArray(res.avatars)) {
           setAvatarCatalog(res.avatars);
         }
+        if (Array.isArray(res.themes)) {
+          setThemeCatalog(res.themes);
+        }
 
         updateProfile((prev) => ({
           ...prev,
@@ -966,6 +991,8 @@ export function App() {
           avatar: res.player.avatar,
           equippedAvatarId: res.player.equippedAvatarId ?? null,
           ownedAvatars: Array.isArray(res.player.ownedAvatars) ? res.player.ownedAvatars : prev.ownedAvatars,
+          boardTheme: res.player.boardTheme || prev.boardTheme || DEFAULT_THEME_ID,
+          unlockedThemes: Array.isArray(res.player.unlockedThemes) ? res.player.unlockedThemes : prev.unlockedThemes,
           identitySet: true,
           identityRegisteredAt: res.player.identityRegisteredAt,
           lastUsernameChangeAt: res.player.lastUsernameChangeAt ?? null,
@@ -1095,6 +1122,71 @@ export function App() {
     }
   };
 
+  const handleBuyTheme = async (themeId: string): Promise<{ ok: boolean; error?: string }> => {
+    if (!hasBackendServer()) {
+      const item = themeCatalog.find((t) => t.id === themeId);
+      if (!item || !item.enabled) return { ok: false, error: 'Theme not found.' };
+      if (themeId === DEFAULT_THEME_ID || profile.unlockedThemes.includes(themeId)) {
+        return { ok: false, error: 'Already owned.' };
+      }
+      if (profile.coins < item.price) return { ok: false, error: 'Insufficient coins!' };
+      updateProfile((prev) => ({
+        ...prev,
+        coins: prev.coins - item.price,
+        unlockedThemes: [...prev.unlockedThemes, themeId],
+        boardTheme: themeId,
+      }));
+      return { ok: true };
+    }
+    try {
+      const res = await fetch(`${getConfiguredBackendUrl()}/api/player/themes/buy`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ playerId: profile.playerId, themeId }),
+      }).then((r) => r.json());
+      if (!res?.ok || !res.player) {
+        return { ok: false, error: res?.error || 'Theme purchase failed.' };
+      }
+      updateProfile((prev) => ({
+        ...prev,
+        coins: res.player.coins,
+        unlockedThemes: Array.isArray(res.player.unlockedThemes) ? res.player.unlockedThemes : prev.unlockedThemes,
+        boardTheme: res.player.boardTheme || themeId,
+      }));
+      return { ok: true };
+    } catch {
+      return { ok: false, error: 'Network error while purchasing theme.' };
+    }
+  };
+
+  const handleEquipTheme = async (themeId: string): Promise<{ ok: boolean; error?: string }> => {
+    if (!hasBackendServer()) {
+      if (themeId !== DEFAULT_THEME_ID && !profile.unlockedThemes.includes(themeId)) {
+        return { ok: false, error: 'Purchase this theme first!' };
+      }
+      updateProfile({ boardTheme: themeId });
+      return { ok: true };
+    }
+    try {
+      const res = await fetch(`${getConfiguredBackendUrl()}/api/player/themes/equip`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ playerId: profile.playerId, themeId }),
+      }).then((r) => r.json());
+      if (!res?.ok || !res.player) {
+        return { ok: false, error: res?.error || 'Failed to equip theme.' };
+      }
+      updateProfile((prev) => ({
+        ...prev,
+        unlockedThemes: Array.isArray(res.player.unlockedThemes) ? res.player.unlockedThemes : prev.unlockedThemes,
+        boardTheme: res.player.boardTheme || themeId,
+      }));
+      return { ok: true };
+    } catch {
+      return { ok: false, error: 'Network error while switching theme.' };
+    }
+  };
+
   const today = getTodayKey();
   const canClaimDaily = profile.lastDailyClaimDate !== today;
   const canSpinToday = getSpinRemainingMs(profile.lastSpinAt) === 0;
@@ -1217,7 +1309,11 @@ export function App() {
             if (isOnlineRoom) {
               socketRef.current?.emit('request_rematch', { code: room.code });
             } else {
-              startLocalMode(room.mode === 'computer' ? 'computer' : 'passplay', room.maxPlayers as 2 | 3 | 4);
+              startLocalMode(
+                room.mode === 'computer' ? 'computer' : 'passplay',
+                room.maxPlayers as 2 | 3 | 4,
+                room.themeId
+              );
             }
           }}
           onExit={handleLeaveRoom}
@@ -1273,10 +1369,12 @@ export function App() {
     <>
       <LobbyScreen
         profile={profile}
+        themes={themeCatalog}
         serverOffsetMs={serverOffsetMs}
         onUpdateProfile={updateProfile}
         onChangeUsername={handleChangeUsername}
         onEquipStarterAvatar={(emoji) => handleEquipAvatar({ starterEmoji: emoji })}
+        onSelectTheme={handleEquipTheme}
         onOpenAvatarStore={() => {
           if (hasBackendServer()) {
             fetch(`${getConfiguredBackendUrl()}/api/avatars`)
@@ -1291,10 +1389,20 @@ export function App() {
         onPlayOnline={handlePlayOnline}
         onCreateFriendRoom={handleCreateFriendRoom}
         onJoinFriendRoom={handleJoinFriendRoom}
-        onStartComputer={(cnt) => startLocalMode('computer', cnt)}
-        onStartPassPlay={(cnt) => startLocalMode('passplay', cnt)}
+        onStartComputer={(cnt, tId) => startLocalMode('computer', cnt, tId)}
+        onStartPassPlay={(cnt, tId) => startLocalMode('passplay', cnt, tId)}
         onOpenDailyModal={() => setModal('daily')}
-        onOpenShopModal={() => setModal('shop')}
+        onOpenShopModal={() => {
+          if (hasBackendServer()) {
+            fetch(`${getConfiguredBackendUrl()}/api/themes`)
+              .then((r) => r.json())
+              .then((res) => {
+                if (res?.ok && Array.isArray(res.themes)) setThemeCatalog(res.themes);
+              })
+              .catch(() => {});
+          }
+          setModal('shop');
+        }}
         onOpenStatsModal={() => setModal('stats')}
         onOpenSettingsModal={() => setModal('settings')}
         canClaimDaily={canClaimDaily}
@@ -1379,17 +1487,9 @@ export function App() {
       {modal === 'shop' && (
         <ThemeShopModal
           profile={profile}
-          onUnlockOrEquip={(themeId, price) => {
-            if (profile.unlockedThemes.includes(themeId)) {
-              updateProfile({ boardTheme: themeId });
-            } else if (profile.coins >= price) {
-              updateProfile({
-                coins: profile.coins - price,
-                unlockedThemes: [...profile.unlockedThemes, themeId],
-                boardTheme: themeId,
-              });
-            }
-          }}
+          themes={themeCatalog}
+          onBuyTheme={handleBuyTheme}
+          onEquipTheme={handleEquipTheme}
           onClose={() => setModal('none')}
         />
       )}

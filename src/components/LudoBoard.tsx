@@ -1,5 +1,5 @@
 import React, { useMemo } from 'react';
-import { Crown, Star } from 'lucide-react';
+import { Crown, Skull, Snowflake, Star } from 'lucide-react';
 import {
   COLOR_META,
   OUTER_TRACK,
@@ -9,7 +9,7 @@ import {
   getTokenGridPos,
 } from '../../shared/ludoCore.js';
 import type { PlayerColor, StepAnimationState } from '../types/game';
-import { BOARD_THEMES } from '../utils/retentionStore';
+import { getArenaThemeVisuals } from '../utils/themeStyles';
 
 interface LudoBoardProps {
   activeColors: PlayerColor[];
@@ -20,7 +20,7 @@ interface LudoBoardProps {
   onSelectToken: (tokenIndex: number) => void;
   stepAnim: StepAnimationState | null;
   captureFlashCell?: { row: number; col: number; key: number } | null;
-  themeId: 'classic' | 'emerald' | 'midnight' | 'gold';
+  themeId: string;
   rotationDeg?: 0 | 90 | 180 | 270;
 }
 
@@ -89,8 +89,8 @@ export const LudoBoard: React.FC<LudoBoardProps> = ({
   themeId,
   rotationDeg = 0,
 }) => {
-  const theme = BOARD_THEMES.find((t) => t.id === themeId) || BOARD_THEMES[0];
-  const isDarkTheme = themeId === 'midnight';
+  const visuals = getArenaThemeVisuals(themeId);
+  const isDarkTheme = visuals.isDarkTrack;
 
   // Compute displayed token positions (applying active step-by-step animation!)
   const positionedTokens = useMemo(() => {
@@ -165,9 +165,9 @@ export const LudoBoard: React.FC<LudoBoardProps> = ({
 
   return (
     <div
-      className={`relative w-full aspect-square rounded-2xl p-1 sm:p-2 ludo-gold-frame select-none ${theme.bgClass}`}
+      className={`relative w-full aspect-square rounded-2xl p-1 sm:p-2 select-none ${visuals.boardFrameClass} ${visuals.boardBgClass}`}
       style={{
-        borderColor: theme.borderColor,
+        borderColor: visuals.boardBorderColor,
         maxWidth: 'min(90vw, 440px, calc(100dvh - 265px))',
       }}
     >
@@ -186,23 +186,41 @@ export const LudoBoard: React.FC<LudoBoardProps> = ({
               return <div key={idx} className="pointer-events-none" />;
             }
 
-            let bg = isDarkTheme ? '#1e293b' : '#ffffff';
-            let textColor = isDarkTheme ? '#94a3b8' : '#64748b';
+            let bg = visuals.trackLightBg;
+            let textColor = isDarkTheme ? '#cbd5e1' : '#64748b';
             if (cell.kind === 'stretch' || cell.kind === 'start') {
-              bg = COLOR_META[cell.color!].hex;
+              bg = visuals.isClassic
+                ? COLOR_META[cell.color!].hex
+                : visuals.yardColors[cell.color!].trackBg;
               textColor = '#ffffff';
             }
 
             return (
               <div
                 key={idx}
-                className={`border-[0.5px] ${
-                  isDarkTheme ? 'border-slate-700/80' : 'border-slate-300/90'
-                } flex items-center justify-center relative`}
-                style={{ backgroundColor: bg, color: textColor }}
+                className="border-[0.5px] flex items-center justify-center relative"
+                style={{ backgroundColor: bg, color: textColor, borderColor: visuals.trackBorderColor }}
               >
-                {cell.kind === 'star' && (
-                  <Star className="w-[62%] h-[62%] text-slate-400 fill-slate-200/70 stroke-[1.75]" />
+                {cell.kind === 'star' && visuals.safeMarkerKind === 'star' && (
+                  <Star
+                    className="w-[62%] h-[62%] stroke-[1.75]"
+                    style={{
+                      color: visuals.safeStarColor,
+                      fill: visuals.isClassic ? 'rgba(226,232,240,0.7)' : 'rgba(255,255,255,0.28)',
+                    }}
+                  />
+                )}
+                {cell.kind === 'star' && visuals.safeMarkerKind === 'frost' && (
+                  <Snowflake className="w-[62%] h-[62%] stroke-[2]" style={{ color: visuals.safeStarColor }} />
+                )}
+                {cell.kind === 'star' && visuals.safeMarkerKind === 'skull' && (
+                  <Skull className="w-[58%] h-[58%] stroke-[2]" style={{ color: '#451a1a', fill: '#f5ead6' }} />
+                )}
+                {cell.kind === 'star' && visuals.safeMarkerKind === 'cyber' && (
+                  <Star className="w-[62%] h-[62%] stroke-[1.8]" style={{ color: '#facc15', fill: 'rgba(250,204,21,0.3)' }} />
+                )}
+                {cell.kind === 'star' && visuals.safeMarkerKind === 'alpine' && (
+                  <Star className="w-[60%] h-[60%] stroke-[1.8]" style={{ color: '#475569', fill: 'rgba(148,163,184,0.45)' }} />
                 )}
                 {cell.kind === 'start' && (
                   <span className="text-[10px] sm:text-xs font-black leading-none drop-shadow">
@@ -212,7 +230,11 @@ export const LudoBoard: React.FC<LudoBoardProps> = ({
                 {cell.kind === 'entry' && (
                   <span
                     className="text-[10px] sm:text-xs font-black leading-none"
-                    style={{ color: COLOR_META[cell.color!].hex }}
+                    style={{
+                      color: visuals.isClassic
+                        ? COLOR_META[cell.color!].hex
+                        : visuals.yardColors[cell.color!].trackBg,
+                    }}
                   >
                     {cell.arrow}
                   </span>
@@ -232,21 +254,62 @@ export const LudoBoard: React.FC<LudoBoardProps> = ({
           ] as const
         ).map(({ color, style }) => {
           const meta = COLOR_META[color];
+          const yardTheme = visuals.yardColors[color];
           const isTurn = turnColor === color;
+
+          if (visuals.isClassic || ['emerald', 'midnight', 'gold'].includes(visuals.id)) {
+            return (
+              <div
+                key={color}
+                className="absolute w-[40%] h-[40%] p-[6.666%] border border-slate-800/70 transition-all duration-300"
+                style={{
+                  ...style,
+                  backgroundColor: meta.hex,
+                  boxShadow: isTurn ? `inset 0 0 22px rgba(255,255,255,0.45)` : undefined,
+                }}
+              >
+                <div
+                  className={`w-full h-full rounded-xl ${
+                    isDarkTheme ? 'bg-slate-900' : 'bg-white'
+                  } shadow-[inset_0_2px_6px_rgba(0,0,0,0.2)] border border-slate-800/30`}
+                />
+              </div>
+            );
+          }
+
           return (
             <div
               key={color}
-              className="absolute w-[40%] h-[40%] p-[6.666%] border border-slate-800/70 transition-all duration-300"
+              className="absolute w-[40%] h-[40%] p-[6.666%] border border-slate-950/70 transition-all duration-300 overflow-hidden"
               style={{
                 ...style,
-                backgroundColor: meta.hex,
-                boxShadow: isTurn ? `inset 0 0 22px rgba(255,255,255,0.45)` : undefined,
+                backgroundColor: yardTheme.bg,
+                backgroundImage:
+                  yardTheme.pattern === 'leopard'
+                    ? 'radial-gradient(circle at 22% 24%, rgba(120,53,15,0.38) 4px, transparent 5px), radial-gradient(circle at 78% 20%, rgba(120,53,15,0.34) 5px, transparent 6px), radial-gradient(circle at 18% 76%, rgba(120,53,15,0.36) 5px, transparent 6px), radial-gradient(circle at 82% 80%, rgba(120,53,15,0.35) 4px, transparent 5px)'
+                    : yardTheme.pattern === 'ripples'
+                      ? 'radial-gradient(ellipse 70% 45% at 50% 50%, rgba(186,230,253,0.22), transparent 70%)'
+                      : yardTheme.pattern === 'grid'
+                        ? 'linear-gradient(90deg, rgba(255,255,255,0.08) 1px, transparent 1px), linear-gradient(0deg, rgba(255,255,255,0.08) 1px, transparent 1px)'
+                        : yardTheme.pattern === 'ghost'
+                          ? 'radial-gradient(circle at 30% 35%, rgba(125,211,252,0.24), transparent 45%), radial-gradient(circle at 72% 68%, rgba(186,230,253,0.2), transparent 45%)'
+                          : 'radial-gradient(circle at 50% 50%, rgba(255,255,255,0.12), transparent 72%)',
+                backgroundSize: yardTheme.pattern === 'grid' ? '16px 16px' : undefined,
+                boxShadow: isTurn ? `inset 0 0 24px rgba(253,224,71,0.55)` : 'inset 0 2px 10px rgba(0,0,0,0.45)',
               }}
             >
+              {/* Frosted snow corner cap on Frost / Alpine yards */}
+              {(visuals.id === 'frost' || visuals.id === 'alpine') && (
+                <div
+                  className="absolute inset-x-0 top-0 h-[10%] pointer-events-none"
+                  style={{
+                    background: 'linear-gradient(180deg, rgba(240,249,255,0.85) 0%, rgba(186,230,253,0) 100%)',
+                  }}
+                />
+              )}
               <div
-                className={`w-full h-full rounded-xl ${
-                  isDarkTheme ? 'bg-slate-900' : 'bg-white'
-                } shadow-[inset_0_2px_6px_rgba(0,0,0,0.2)] border border-slate-800/30`}
+                className="w-full h-full rounded-xl shadow-[inset_0_3px_10px_rgba(0,0,0,0.48)] border border-black/35 relative"
+                style={{ backgroundColor: yardTheme.inner }}
               />
             </div>
           );
@@ -261,8 +324,12 @@ export const LudoBoard: React.FC<LudoBoardProps> = ({
               style={{
                 top: `${((r + 0.5) / 15) * 100}%`,
                 left: `${((c + 0.5) / 15) * 100}%`,
-                backgroundColor: COLOR_META[color].hex,
-                borderColor: 'rgba(15,23,42,0.25)',
+                backgroundColor: visuals.isClassic
+                  ? COLOR_META[color].hex
+                  : 'rgba(15, 23, 42, 0.35)',
+                borderColor: visuals.isClassic
+                  ? 'rgba(15,23,42,0.25)'
+                  : visuals.yardColors[color].accent,
                 opacity: activeColors.includes(color) ? 1 : 0.4,
               }}
             />
@@ -275,16 +342,96 @@ export const LudoBoard: React.FC<LudoBoardProps> = ({
           style={{ top: '40%', left: '40%', width: '20%', height: '20%' }}
         >
           <svg viewBox="0 0 100 100" className="w-full h-full block">
-            <polygon points="0,0 100,0 50,50" fill={COLOR_META.green.hex} stroke="#1e293b" strokeWidth="1.5" />
-            <polygon points="100,0 100,100 50,50" fill={COLOR_META.yellow.hex} stroke="#1e293b" strokeWidth="1.5" />
-            <polygon points="100,100 0,100 50,50" fill={COLOR_META.blue.hex} stroke="#1e293b" strokeWidth="1.5" />
-            <polygon points="0,100 0,0 50,50" fill={COLOR_META.red.hex} stroke="#1e293b" strokeWidth="1.5" />
-            <circle cx="50" cy="50" r="16" fill="#fef08a" stroke="#b45309" strokeWidth="2.5" />
+            <polygon
+              points="0,0 100,0 50,50"
+              fill={visuals.isClassic ? COLOR_META.green.hex : visuals.yardColors.green.trackBg}
+              stroke="#1e293b"
+              strokeWidth="1.5"
+            />
+            <polygon
+              points="100,0 100,100 50,50"
+              fill={visuals.isClassic ? COLOR_META.yellow.hex : visuals.yardColors.yellow.trackBg}
+              stroke="#1e293b"
+              strokeWidth="1.5"
+            />
+            <polygon
+              points="100,100 0,100 50,50"
+              fill={visuals.isClassic ? COLOR_META.blue.hex : visuals.yardColors.blue.trackBg}
+              stroke="#1e293b"
+              strokeWidth="1.5"
+            />
+            <polygon
+              points="0,100 0,0 50,50"
+              fill={visuals.isClassic ? COLOR_META.red.hex : visuals.yardColors.red.trackBg}
+              stroke="#1e293b"
+              strokeWidth="1.5"
+            />
+
+            {visuals.centerEmblem === 'classic' && (
+              <circle cx="50" cy="50" r="16" fill="#fef08a" stroke="#b45309" strokeWidth="2.5" />
+            )}
+
+            {(visuals.centerEmblem === 'aztec' || visuals.centerEmblem === 'aztec-frost') && (
+              <g>
+                <circle cx="50" cy="50" r="24" fill="#b89f72" stroke="#5c4223" strokeWidth="2.5" />
+                <circle cx="50" cy="50" r="18" fill="none" stroke="#6f512c" strokeWidth="2" strokeDasharray="4 2" />
+                <circle cx="50" cy="50" r="13" fill="#e6cfa0" stroke="#78350f" strokeWidth="1.8" />
+                {visuals.centerEmblem === 'aztec-frost' && (
+                  <path d="M31 36 Q50 24 69 36 L64 42 Q50 35 36 42 Z" fill="#e0f2fe" opacity="0.92" />
+                )}
+              </g>
+            )}
+
+            {visuals.centerEmblem === 'crypt-skull' && (
+              <g>
+                <line x1="12" y1="12" x2="88" y2="88" stroke="#475569" strokeWidth="5" strokeDasharray="5 3" />
+                <line x1="88" y1="12" x2="12" y2="88" stroke="#475569" strokeWidth="5" strokeDasharray="5 3" />
+                <circle cx="50" cy="50" r="24" fill="#291a19" stroke="#991b1b" strokeWidth="3" />
+                <circle cx="50" cy="50" r="17" fill="#171213" stroke="#d6c6a5" strokeWidth="1.8" />
+              </g>
+            )}
+
+            {visuals.centerEmblem === 'cyber-skull' && (
+              <g>
+                <polygon points="8,44 35,36 35,62 12,56" fill="#94a3b8" stroke="#0f172a" strokeWidth="1.8" />
+                <polygon points="92,44 65,36 65,62 88,56" fill="#94a3b8" stroke="#0f172a" strokeWidth="1.8" />
+                <circle cx="50" cy="50" r="21" fill="#1e293b" stroke="#38bdf8" strokeWidth="2.5" />
+                <circle cx="50" cy="50" r="14" fill="#0f172a" stroke="#ef4444" strokeWidth="1.8" />
+              </g>
+            )}
+
+            {visuals.centerEmblem === 'alpine-crest' && (
+              <g>
+                <line x1="22" y1="22" x2="78" y2="78" stroke="#cbd5e1" strokeWidth="4.5" strokeLinecap="round" />
+                <line x1="78" y1="22" x2="22" y2="78" stroke="#cbd5e1" strokeWidth="4.5" strokeLinecap="round" />
+                <circle cx="50" cy="50" r="20" fill="#334155" stroke="#e2e8f0" strokeWidth="2.5" />
+                <circle cx="50" cy="50" r="13" fill="#1e293b" stroke="#fbbf24" strokeWidth="1.8" />
+              </g>
+            )}
           </svg>
-          <Crown
-            className="w-4 h-4 sm:w-5 sm:h-5 text-amber-700 absolute top-1/2 left-1/2 pointer-events-none"
-            style={{ transform: `translate(-50%, -50%) rotate(${-rotationDeg}deg)` }}
-          />
+
+          {(visuals.centerEmblem === 'classic' ||
+            visuals.centerEmblem === 'aztec' ||
+            visuals.centerEmblem === 'aztec-frost') && (
+            <Crown
+              className="w-4 h-4 sm:w-5 sm:h-5 text-amber-700 absolute top-1/2 left-1/2 pointer-events-none"
+              style={{ transform: `translate(-50%, -50%) rotate(${-rotationDeg}deg)` }}
+            />
+          )}
+          {(visuals.centerEmblem === 'crypt-skull' ||
+            visuals.centerEmblem === 'cyber-skull' ||
+            visuals.centerEmblem === 'alpine-crest') && (
+            <Skull
+              className={`w-4 h-4 sm:w-5 sm:h-5 absolute top-1/2 left-1/2 pointer-events-none ${
+                visuals.centerEmblem === 'crypt-skull'
+                  ? 'text-red-400'
+                  : visuals.centerEmblem === 'cyber-skull'
+                    ? 'text-cyan-300'
+                    : 'text-amber-200'
+              }`}
+              style={{ transform: `translate(-50%, -50%) rotate(${-rotationDeg}deg)` }}
+            />
+          )}
         </div>
 
         {/* Capture Impact Burst */}
@@ -347,16 +494,44 @@ export const LudoBoard: React.FC<LudoBoardProps> = ({
                     : 'drop-shadow(0 3px 3px rgba(0,0,0,0.42))',
                 }}
               >
-                {/* 3D Teardrop Pin Cork matching Image 2 & 3 */}
+                {/* 3D Teardrop Pin Cork (themed emblem for custom arenas, exact original pin for classic) */}
                 <svg viewBox="0 0 40 48" className="w-[118%] h-[118%] -mt-[22%] overflow-visible">
                   <path
                     d="M20 46 C20 46 35 30 35 18 C35 9.7 28.3 3 20 3 C11.7 3 5 9.7 5 18 C5 30 20 46 20 46 Z"
                     fill={meta.hex}
-                    stroke="#0f172a"
+                    stroke={visuals.pawnStyle === 'space' || visuals.pawnStyle === 'alpine' ? '#e2e8f0' : '#0f172a'}
                     strokeWidth="2.5"
                   />
-                  <circle cx="20" cy="17.5" r="9.5" fill="#ffffff" stroke={meta.darkHex} strokeWidth="1.5" />
-                  <circle cx="20" cy="17.5" r="5" fill={meta.hex} />
+                  {visuals.pawnStyle === 'classic' ? (
+                    <>
+                      <circle cx="20" cy="17.5" r="9.5" fill="#ffffff" stroke={meta.darkHex} strokeWidth="1.5" />
+                      <circle cx="20" cy="17.5" r="5" fill={meta.hex} />
+                    </>
+                  ) : visuals.pawnStyle === 'tiki' || visuals.pawnStyle === 'frost' ? (
+                    <>
+                      <polygon
+                        points="12,13 15,7 20,11 25,7 28,13"
+                        fill={visuals.pawnStyle === 'frost' ? '#e0f2fe' : '#fde047'}
+                        stroke="#451a03"
+                        strokeWidth="1.2"
+                      />
+                      <circle cx="20" cy="19" r="8.5" fill="#fef3c7" stroke={meta.darkHex} strokeWidth="1.5" />
+                      <circle cx="20" cy="19" r="4.3" fill={meta.hex} />
+                    </>
+                  ) : visuals.pawnStyle === 'crypt' ? (
+                    <>
+                      <circle cx="20" cy="18" r="9.2" fill="#1c1917" stroke="#e7e5e4" strokeWidth="1.5" />
+                      <circle cx="17" cy="16.5" r="1.8" fill="#ef4444" />
+                      <circle cx="23" cy="16.5" r="1.8" fill="#ef4444" />
+                      <rect x="17" y="21" width="6" height="2" rx="1" fill="#e7e5e4" />
+                    </>
+                  ) : (
+                    <>
+                      <circle cx="20" cy="18" r="9.2" fill="#0f172a" stroke="#38bdf8" strokeWidth="1.5" />
+                      <rect x="14" y="14.5" width="12" height="4.2" rx="2" fill="#38bdf8" />
+                      <circle cx="20" cy="22" r="2.2" fill="#facc15" />
+                    </>
+                  )}
                   <ellipse cx="15" cy="11" rx="2.5" ry="1.4" fill="rgba(255,255,255,0.65)" transform="rotate(-25 15 11)" />
                 </svg>
               </div>

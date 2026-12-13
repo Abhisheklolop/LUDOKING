@@ -14,8 +14,9 @@ import {
   Lock,
   Video,
 } from 'lucide-react';
-import type { PlayerProfile } from '../utils/retentionStore';
+import type { PlayerProfile, ThemeCatalogItem } from '../utils/retentionStore';
 import {
+  BOARD_THEMES,
   formatCountdown,
   formatDaysCountdown,
   getRankFromXp,
@@ -27,16 +28,18 @@ import { AvatarDisplay } from './AvatarDisplay';
 
 interface LobbyScreenProps {
   profile: PlayerProfile;
+  themes?: ThemeCatalogItem[];
   serverOffsetMs: number;
   onUpdateProfile: (patch: Partial<PlayerProfile>) => void;
   onChangeUsername: (newUsername: string) => Promise<{ ok: boolean; error?: string }>;
   onEquipStarterAvatar: (emoji: string) => Promise<{ ok: boolean; error?: string }>;
+  onSelectTheme?: (themeId: string) => Promise<{ ok: boolean; error?: string }>;
   onOpenAvatarStore: () => void;
-  onPlayOnline: (playerCount: 2 | 4) => void;
-  onCreateFriendRoom: (playerCount: 2 | 3 | 4, roomType?: 'standard' | 'video', passkey?: string) => void;
+  onPlayOnline: (playerCount: 2 | 4, themeId?: string) => void;
+  onCreateFriendRoom: (playerCount: 2 | 3 | 4, roomType?: 'standard' | 'video', passkey?: string, themeId?: string) => void;
   onJoinFriendRoom: (code: string, passkey?: string) => void;
-  onStartComputer: (playerCount: 2 | 3 | 4) => void;
-  onStartPassPlay: (playerCount: 2 | 3 | 4) => void;
+  onStartComputer: (playerCount: 2 | 3 | 4, themeId?: string) => void;
+  onStartPassPlay: (playerCount: 2 | 3 | 4, themeId?: string) => void;
   onOpenDailyModal: () => void;
   onOpenShopModal: () => void;
   onOpenStatsModal: () => void;
@@ -52,9 +55,11 @@ const AVATARS = ['👑', '😎', '🦁', '🦊', '🐼', '🐯', '🚀', '💎',
 
 export const LobbyScreen: React.FC<LobbyScreenProps> = ({
   profile,
+  themes,
   serverOffsetMs,
   onChangeUsername,
   onEquipStarterAvatar,
+  onSelectTheme,
   onOpenAvatarStore,
   onPlayOnline,
   onCreateFriendRoom,
@@ -454,6 +459,61 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
               </div>
             </div>
 
+            {/* Arena Theme Selector (only owned themes can be started; locked opens Theme Store) */}
+            <div className="mb-4">
+              <div className="flex items-center justify-between mb-1.5">
+                <label className="block text-xs font-bold uppercase tracking-wider text-blue-200">
+                  Arena Theme
+                </label>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveSheet('none');
+                    onOpenShopModal();
+                  }}
+                  className="text-[11px] font-extrabold text-amber-300 hover:text-amber-200 underline"
+                >
+                  Theme Store →
+                </button>
+              </div>
+              <div className="grid grid-cols-3 gap-1.5 max-h-[120px] overflow-y-auto pr-0.5">
+                {(themes && themes.length > 0 ? themes : BOARD_THEMES).map((t) => {
+                  const unlocked = t.id === 'classic' || profile.unlockedThemes.includes(t.id);
+                  const selected = (profile.boardTheme || 'classic') === t.id;
+                  return (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onClick={() => {
+                        if (unlocked) {
+                          onSelectTheme?.(t.id);
+                        } else {
+                          setActiveSheet('none');
+                          onOpenShopModal();
+                        }
+                      }}
+                      className={`px-2 py-1.5 rounded-xl border text-left transition flex flex-col gap-0.5 ${
+                        selected
+                          ? 'bg-amber-400/20 border-amber-300 text-white shadow'
+                          : unlocked
+                            ? 'bg-blue-950/75 border-blue-400/30 text-blue-100 hover:border-amber-300/60'
+                            : 'bg-slate-900/70 border-slate-600/40 text-slate-300 hover:border-amber-400/60'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-1 text-xs font-extrabold truncate">
+                        <span>{t.emblem || '👑'}</span>
+                        {!unlocked && <Lock className="w-3 h-3 text-amber-300 shrink-0" />}
+                      </div>
+                      <span className="text-[10px] font-bold truncate">{t.name}</span>
+                      {!unlocked && (
+                        <span className="text-[9px] text-amber-300 font-extrabold">🪙 {t.price.toLocaleString()}</span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
             {activeSheet === 'friends' ? (
               <div className="space-y-4">
                 {/* Standard vs Passkey Video Call Room Toggle */}
@@ -502,7 +562,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                   type="button"
                   disabled={roomType === 'video' && videoPasskey.trim().length === 0}
                   onClick={() => {
-                    onCreateFriendRoom(playerCount, roomType, videoPasskey.trim());
+                    onCreateFriendRoom(playerCount, roomType, videoPasskey.trim(), profile.boardTheme || 'classic');
                     setActiveSheet('none');
                   }}
                   className="w-full py-3.5 rounded-2xl bg-gradient-to-b from-emerald-400 to-emerald-600 disabled:opacity-45 border-2 border-amber-300 text-slate-950 font-extrabold text-base shadow-lg hover:brightness-105 transition"
@@ -542,9 +602,10 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
               <button
                 type="button"
                 onClick={() => {
-                  if (activeSheet === 'online') onPlayOnline(playerCount === 3 ? 4 : playerCount);
-                  if (activeSheet === 'computer') onStartComputer(playerCount);
-                  if (activeSheet === 'passplay') onStartPassPlay(playerCount);
+                  const chosenTheme = profile.boardTheme || 'classic';
+                  if (activeSheet === 'online') onPlayOnline(playerCount === 3 ? 4 : playerCount, chosenTheme);
+                  if (activeSheet === 'computer') onStartComputer(playerCount, chosenTheme);
+                  if (activeSheet === 'passplay') onStartPassPlay(playerCount, chosenTheme);
                   setActiveSheet('none');
                 }}
                 className="w-full py-3.5 rounded-2xl bg-gradient-to-b from-amber-300 to-amber-500 border-2 border-yellow-100 text-slate-950 font-extrabold text-base shadow-lg hover:brightness-105 transition"

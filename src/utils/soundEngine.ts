@@ -1,12 +1,19 @@
 class SoundEngine {
   private ctx: AudioContext | null = null;
   public enabled = true;
+  public themeId: string = 'classic';
+
+  setTheme(themeId?: string) {
+    this.themeId = String(themeId || 'classic').toLowerCase();
+  }
 
   private getCtx(): AudioContext | null {
     if (!this.enabled) return null;
     if (typeof window === 'undefined') return null;
     if (!this.ctx) {
-      const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       if (AudioCtx) {
         this.ctx = new AudioCtx();
       }
@@ -33,54 +40,307 @@ class SoundEngine {
     osc.stop(now + duration + 0.02);
   }
 
+  private sweepTone(
+    startFreq: number,
+    endFreq: number,
+    duration: number,
+    type: OscillatorType = 'sine',
+    volume = 0.14,
+    delay = 0
+  ) {
+    const ctx = this.getCtx();
+    if (!ctx) return;
+    const now = ctx.currentTime + delay;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(Math.max(20, startFreq), now);
+    osc.frequency.exponentialRampToValueAtTime(Math.max(20, endFreq), now + duration);
+    gain.gain.setValueAtTime(volume, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + duration + 0.02);
+  }
+
+  playThemeEquip() {
+    switch (this.themeId) {
+      case 'jungle':
+        [330, 440, 554.37, 659.25].forEach((f, i) => this.tone(f, 0.16, 'triangle', 0.11, i * 0.06));
+        break;
+      case 'frost':
+        [659.25, 880, 1174.66, 1318.5].forEach((f, i) => this.tone(f, 0.2, 'sine', 0.1, i * 0.06));
+        break;
+      case 'crypt':
+        [146.83, 220, 293.66, 440].forEach((f, i) => this.tone(f, 0.24, 'sawtooth', 0.08, i * 0.08));
+        break;
+      case 'space':
+        this.sweepTone(320, 960, 0.22, 'sine', 0.12, 0);
+        this.tone(1046.5, 0.18, 'triangle', 0.1, 0.16);
+        break;
+      case 'alpine':
+        [293.66, 392, 493.88, 587.33].forEach((f, i) => this.tone(f, 0.2, 'triangle', 0.12, i * 0.07));
+        break;
+      default:
+        [523.25, 659.25, 783.99].forEach((f, i) => this.tone(f, 0.15, 'triangle', 0.11, i * 0.055));
+        break;
+    }
+  }
+
   playDiceRoll() {
-    for (let i = 0; i < 5; i += 1) {
-      this.tone(240 + Math.random() * 260, 0.045, 'triangle', 0.09, i * 0.055);
+    switch (this.themeId) {
+      case 'jungle':
+        // Warm hollow bamboo/woodblock dice clacks
+        for (let i = 0; i < 5; i += 1) {
+          this.sweepTone(360 + Math.random() * 200, 220, 0.05, 'triangle', 0.11, i * 0.055);
+        }
+        break;
+      case 'frost':
+        // Sparkling crystalline ice chimes
+        for (let i = 0; i < 5; i += 1) {
+          const base = 760 + Math.random() * 520;
+          this.tone(base, 0.06, 'sine', 0.09, i * 0.052);
+          this.tone(base * 1.5, 0.04, 'sine', 0.04, i * 0.052 + 0.01);
+        }
+        break;
+      case 'crypt':
+        // Heavy dungeon bone & stone dice rattle
+        for (let i = 0; i < 5; i += 1) {
+          this.sweepTone(180 + Math.random() * 110, 95, 0.06, 'sawtooth', 0.08, i * 0.058);
+        }
+        break;
+      case 'space':
+        // Cyber holographic scanner dice burst
+        for (let i = 0; i < 5; i += 1) {
+          this.sweepTone(460 + i * 70, 720 + Math.random() * 220, 0.045, 'sine', 0.08, i * 0.05);
+        }
+        break;
+      case 'alpine':
+        // Timber & steel summit dice tumble
+        for (let i = 0; i < 5; i += 1) {
+          this.tone(240 + Math.random() * 190, 0.048, 'triangle', 0.1, i * 0.055);
+          this.tone(680 + Math.random() * 120, 0.025, 'sine', 0.04, i * 0.055);
+        }
+        break;
+      default:
+        for (let i = 0; i < 5; i += 1) {
+          this.tone(240 + Math.random() * 260, 0.045, 'triangle', 0.09, i * 0.055);
+        }
+        break;
     }
   }
 
   playStepHop(stepIndex = 0) {
-    const pitch = 390 + (stepIndex % 6) * 32;
-    this.tone(pitch, 0.07, 'sine', 0.13, 0);
-    this.tone(pitch * 1.4, 0.04, 'triangle', 0.06, 0.015);
+    switch (this.themeId) {
+      case 'jungle': {
+        const pitch = 290 + (stepIndex % 6) * 28;
+        this.sweepTone(pitch * 1.2, pitch, 0.075, 'triangle', 0.13, 0);
+        this.tone(pitch * 1.5, 0.035, 'sine', 0.05, 0.012);
+        break;
+      }
+      case 'frost': {
+        const pitch = 660 + (stepIndex % 6) * 44;
+        this.tone(pitch, 0.08, 'sine', 0.1, 0);
+        this.tone(pitch * 2, 0.05, 'sine', 0.04, 0.015);
+        break;
+      }
+      case 'crypt': {
+        const pitch = 185 + (stepIndex % 6) * 20;
+        this.sweepTone(pitch * 1.35, pitch * 0.85, 0.065, 'triangle', 0.12, 0);
+        break;
+      }
+      case 'space': {
+        const pitch = 480 + (stepIndex % 6) * 42;
+        this.sweepTone(pitch, pitch * 1.25, 0.065, 'sine', 0.1, 0);
+        break;
+      }
+      case 'alpine': {
+        const pitch = 330 + (stepIndex % 6) * 26;
+        this.tone(pitch, 0.06, 'triangle', 0.11, 0);
+        this.tone(pitch * 1.8, 0.03, 'sine', 0.045, 0.01);
+        break;
+      }
+      default: {
+        const pitch = 390 + (stepIndex % 6) * 32;
+        this.tone(pitch, 0.07, 'sine', 0.13, 0);
+        this.tone(pitch * 1.4, 0.04, 'triangle', 0.06, 0.015);
+        break;
+      }
+    }
   }
 
   playCapture() {
-    this.tone(240, 0.12, 'sawtooth', 0.16, 0);
-    this.tone(150, 0.22, 'square', 0.15, 0.08);
-    this.tone(540, 0.18, 'triangle', 0.12, 0.16);
+    switch (this.themeId) {
+      case 'jungle':
+        this.sweepTone(190, 78, 0.2, 'triangle', 0.18, 0);
+        this.tone(587.33, 0.12, 'triangle', 0.13, 0.05);
+        this.tone(783.99, 0.16, 'sine', 0.11, 0.14);
+        break;
+      case 'frost':
+        this.sweepTone(1550, 740, 0.12, 'sine', 0.13, 0);
+        this.tone(1860, 0.11, 'triangle', 0.09, 0.05);
+        this.sweepTone(160, 70, 0.22, 'sine', 0.14, 0.06);
+        break;
+      case 'crypt':
+        this.tone(110, 0.34, 'sawtooth', 0.14, 0);
+        this.tone(164.81, 0.28, 'square', 0.09, 0.04);
+        this.sweepTone(390, 130, 0.24, 'triangle', 0.12, 0.09);
+        break;
+      case 'space':
+        this.sweepTone(880, 160, 0.18, 'sawtooth', 0.14, 0);
+        this.sweepTone(540, 120, 0.2, 'square', 0.11, 0.06);
+        this.tone(1046.5, 0.14, 'sine', 0.1, 0.16);
+        break;
+      case 'alpine':
+        this.sweepTone(220, 92, 0.22, 'triangle', 0.17, 0);
+        this.tone(440, 0.18, 'sawtooth', 0.09, 0.07);
+        this.tone(587.33, 0.2, 'triangle', 0.12, 0.14);
+        break;
+      default:
+        this.tone(240, 0.12, 'sawtooth', 0.16, 0);
+        this.tone(150, 0.22, 'square', 0.15, 0.08);
+        this.tone(540, 0.18, 'triangle', 0.12, 0.16);
+        break;
+    }
   }
 
   playHomeReached() {
-    [523.25, 659.25, 783.99, 1046.5].forEach((freq, i) => {
-      this.tone(freq, 0.2, 'triangle', 0.14, i * 0.08);
-    });
+    switch (this.themeId) {
+      case 'jungle':
+        [440, 554.37, 659.25, 880].forEach((freq, i) => {
+          this.tone(freq, 0.22, 'triangle', 0.14, i * 0.075);
+        });
+        break;
+      case 'frost':
+        [659.25, 783.99, 987.77, 1318.5].forEach((freq, i) => {
+          this.tone(freq, 0.24, 'sine', 0.11, i * 0.08);
+        });
+        break;
+      case 'crypt':
+        [293.66, 349.23, 440, 587.33].forEach((freq, i) => {
+          this.tone(freq, 0.25, 'sawtooth', 0.085, i * 0.09);
+        });
+        break;
+      case 'space':
+        [587.33, 739.99, 880, 1174.66].forEach((freq, i) => {
+          this.tone(freq, 0.2, 'sine', 0.12, i * 0.07);
+          this.tone(freq * 0.5, 0.2, 'triangle', 0.06, i * 0.07);
+        });
+        break;
+      case 'alpine':
+        [392, 493.88, 587.33, 783.99].forEach((freq, i) => {
+          this.tone(freq, 0.22, 'triangle', 0.14, i * 0.08);
+        });
+        break;
+      default:
+        [523.25, 659.25, 783.99, 1046.5].forEach((freq, i) => {
+          this.tone(freq, 0.2, 'triangle', 0.14, i * 0.08);
+        });
+        break;
+    }
   }
 
   playGiftPop() {
+    if (this.themeId === 'space') {
+      this.sweepTone(620, 1180, 0.1, 'sine', 0.11, 0);
+      this.tone(1320, 0.12, 'sine', 0.09, 0.08);
+      return;
+    }
+    if (this.themeId === 'crypt') {
+      this.tone(392, 0.12, 'triangle', 0.11, 0);
+      this.tone(587.33, 0.16, 'sine', 0.1, 0.07);
+      return;
+    }
+    if (this.themeId === 'frost') {
+      this.tone(880, 0.1, 'sine', 0.1, 0);
+      this.tone(1318.5, 0.16, 'sine', 0.11, 0.06);
+      return;
+    }
     this.tone(660, 0.09, 'sine', 0.12, 0);
     this.tone(990, 0.14, 'sine', 0.13, 0.07);
   }
 
   playTimerTick() {
+    if (this.themeId === 'frost') {
+      this.tone(1120, 0.04, 'sine', 0.06, 0);
+      return;
+    }
+    if (this.themeId === 'crypt') {
+      this.tone(340, 0.05, 'triangle', 0.07, 0);
+      return;
+    }
+    if (this.themeId === 'space') {
+      this.tone(980, 0.045, 'sine', 0.06, 0);
+      return;
+    }
     this.tone(880, 0.045, 'square', 0.06, 0);
   }
 
   playTimeout() {
+    if (this.themeId === 'space') {
+      this.sweepTone(520, 210, 0.24, 'sawtooth', 0.1, 0);
+      return;
+    }
     this.tone(330, 0.12, 'sawtooth', 0.1, 0);
     this.tone(220, 0.22, 'sawtooth', 0.1, 0.11);
   }
 
   playChatPing() {
+    if (this.themeId === 'jungle') {
+      this.sweepTone(540, 760, 0.08, 'triangle', 0.08, 0);
+      this.tone(880, 0.08, 'sine', 0.07, 0.06);
+      return;
+    }
+    if (this.themeId === 'frost') {
+      this.tone(987.77, 0.08, 'sine', 0.07, 0);
+      this.tone(1318.5, 0.11, 'sine', 0.07, 0.055);
+      return;
+    }
+    if (this.themeId === 'space') {
+      this.sweepTone(780, 1080, 0.08, 'sine', 0.07, 0);
+      return;
+    }
     this.tone(740, 0.07, 'sine', 0.08, 0);
     this.tone(920, 0.09, 'sine', 0.07, 0.06);
   }
 
   playWinFanfare() {
-    const notes = [523.25, 659.25, 783.99, 1046.5, 783.99, 1046.5];
-    notes.forEach((f, i) => {
-      this.tone(f, 0.26, 'triangle', 0.15, i * 0.11);
-    });
+    switch (this.themeId) {
+      case 'jungle':
+        [440, 554.37, 659.25, 880, 659.25, 880].forEach((f, i) => {
+          this.tone(f, 0.26, 'triangle', 0.15, i * 0.1);
+        });
+        break;
+      case 'frost':
+        [659.25, 783.99, 987.77, 1318.5, 987.77, 1567.98].forEach((f, i) => {
+          this.tone(f, 0.28, 'sine', 0.12, i * 0.1);
+        });
+        break;
+      case 'crypt':
+        [293.66, 349.23, 440, 587.33, 440, 587.33].forEach((f, i) => {
+          this.tone(f, 0.3, 'sawtooth', 0.095, i * 0.12);
+        });
+        break;
+      case 'space':
+        [587.33, 739.99, 880, 1174.66, 880, 1479.98].forEach((f, i) => {
+          this.tone(f, 0.24, 'sine', 0.13, i * 0.1);
+          this.tone(f * 0.5, 0.24, 'triangle', 0.07, i * 0.1);
+        });
+        break;
+      case 'alpine':
+        [392, 493.88, 587.33, 783.99, 587.33, 783.99].forEach((f, i) => {
+          this.tone(f, 0.28, 'triangle', 0.15, i * 0.11);
+        });
+        break;
+      default: {
+        const notes = [523.25, 659.25, 783.99, 1046.5, 783.99, 1046.5];
+        notes.forEach((f, i) => {
+          this.tone(f, 0.26, 'triangle', 0.15, i * 0.11);
+        });
+        break;
+      }
+    }
   }
 }
 

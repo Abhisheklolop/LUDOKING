@@ -111,3 +111,255 @@
 .animate-pulse-ring {
   animation: pulseRing 1.2s cubic-bezier(0.24, 0, 0.38, 1) infinite;
 }
+
+/* ============================================================
+   5 FULL-MATCH PREMIUM ARENA THEMES (Classic stays untouched)
+   ============================================================ */
+
+/* 1. JUNGLE SAFARI */
+.theme-arena-jungle {
+  position: relative;
+  background:
+    radial-gradient(ellipse 65% 40% at 50% 6%, rgba(254, 240, 138, 0.36) 0%, rgba(134, 239, 172, 0.14) 38%, transparent 72%),
+    radial-gradient(circle at 12% 28%, rgba(22, 101, 52, 0.72) 0%, transparent 45%),
+    radial-gradient(circle at 88% 30%, rgba(21, 128, 61, 0.6) 0%, transparent 45%),
+    radial-gradient(circle at 20% 88%, rgba(20, 83, 45, 0.85) 0%, transparent 45%),
+    linear-gradient(180deg, #1b4328 0%, #173c24 38%, #0f2918 75%, #091b10 100%);
+}
+.theme-arena-jungle::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0.22;
+  background-image:
+    radial-gradient(ellipse 140px 55px at 5% 8%, #14532d 0%, transparent 70%),
+    radial-gradient(ellipse 160px 60px at 95% 10%, #166534 0%, transparent 70%),
+    radial-gradient(ellipse 180px 70px at 10% 94%, #064e3b 0%, transparent 70%),
+    radial-gradient(ellipse 180px 70px at 92% 94%, #14532d 0%, transparent 70%),
+    linear-gradient(125deg, rgba(254, 240, 138, 0.25) 0%, transparent 32%);
+}
+.theme-board-frame-jungle {
+  background: linear-gradient(145deg, #9f6a2e 0%, #7a4c1d 50%, #5c3612 100%);
+  border: 4px solid #b8813e;
+  box-shadow: 0 0 0 2px #3b2009, inset 0 2px 3px rgba(253, 230, 138, 0.4), 0 18px 40px rgba(0, 0, 0, 0.65);
+}
+.theme-hud-jungle {
+  background: linear-gradient(180deg, #8b5626 0%, #5d3614 100%);
+  border: 2px solid #c99247;
+  box-shadow: inset 0 1px 0 rgba(254, 240, 138, 0.35), 0 4px 10px rgba(0, 0, 0, 0.45);
+}
+.theme-pod-jungle {
+  background:
+    radial-gradient(circle at 60% 35%, rgba(167, 243, 208, 0.22), transparent 55%),
+    linear-gradient(180deg, #1d5736 0%, #0f321e 62%, #4a2c12 100%);
+  border: 2.5px solid #b67e36;
+  box-shadow: inset 0 1px 0 rgba(254, 240, 138, 0.3), 0 8px 16px rgba(0, 0, 0, 0.52);
+}
+.theme-pod-active-jungle {
+  border-color: #fde047;
+  box-shadow: 0 0 0 2px rgba(250, 204, 21, 0.5), 0 0 22px rgba(250, 204, 21, 0.55), 0 8px 18px rgba(0, 0, 0, 0.55);
+}
+.theme-empty-jungle {
+  border-radius: 1rem;
+  background: repeating-linear-gradient(180deg, #754722 0px, #683e1c 22px, #512e13 24px);
+  border: 2.5px solid #9d6931;
+  box-shadow: inset 0 2px 3px rgba(254, 240, 138, 0.2), 0 6px 12px rgba(0, 0, 0, 0.45);
+}
+
+/* 2. FROST JUNGLE */
+.theme-arena-frost {
+  position: relative;
+  background:
+    radial-gradient(ellipse 68% 42% at 50% 4%, rgba(224, 242, 254, 0.5) 0%, rgba(125, 211, 252, 0.18) 42%, transparent 74%),
+    radial-gradient(circle at 14% 35%, rgba(30, 82, 114, 0.72) 0%, transparent 48%),
+    radial-gradient(circle at 86% 40%, rgba(21, 94, 117, 0.6) 0%, transparent 48%),
+    linear-gradient(180deg, #275b7c 0%, #19425c 40%, #102b3d 78%, #091b29 100%);
+}
+.theme-arena-frost::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0.3;
+  background-image:
+    radial-gradient(circle, rgba(255, 255, 255, 0.85) 1.2px, transparent 1.2px),
+    radial-gradient(circle, rgba(186, 230, 253, 0.6) 2px, transparent 2px);
+  background-size: 48px 48px, 76px 76px;
+  background-position: 0 0, 22px 18px;
+}
+.theme-board-frame-frost {
+  background: linear-gradient(180deg, #e0f2fe 0%, #99c7e2 16%, #7d5c3b 24%, #614327 100%);
+  border: 4px solid #bae6fd;
+  box-shadow: 0 0 0 2px #1e425e, inset 0 3px 6px rgba(255, 255, 255, 0.85), 0 18px 40px rgba(0, 0, 0, 0.6);
+}
+.theme-hud-frost {
+  background: linear-gradient(180deg, #bae6fd 0%, #6f5336 22%, #4a3521 100%);
+  border: 2px solid #bae6fd;
+  box-shadow: inset 0 2px 3px rgba(255, 255, 255, 0.7), 0 4px 10px rgba(0, 0, 0, 0.45);
+}
+.theme-pod-frost {
+  background:
+    radial-gradient(circle at 50% 20%, rgba(224, 242, 254, 0.25), transparent 60%),
+    linear-gradient(180deg, #2b6787 0%, #174059 68%, #473322 100%);
+  border: 2.5px solid #bae6fd;
+  box-shadow: inset 0 2px 3px rgba(255, 255, 255, 0.65), 0 8px 16px rgba(0, 0, 0, 0.48);
+}
+.theme-pod-active-frost {
+  border-color: #fde047;
+  box-shadow: 0 0 0 2px rgba(186, 230, 253, 0.7), 0 0 24px rgba(56, 189, 248, 0.7), 0 8px 18px rgba(0, 0, 0, 0.5);
+}
+.theme-empty-frost {
+  border-radius: 1rem;
+  background: linear-gradient(180deg, #e0f2fe 0%, #a5d8f3 14%, #6a4a2b 20%, #52381f 100%);
+  border: 2.5px solid #bae6fd;
+  box-shadow: inset 0 2px 3px rgba(255, 255, 255, 0.7), 0 6px 12px rgba(0, 0, 0, 0.45);
+}
+
+/* 3. HAUNTED CRYPT */
+.theme-arena-crypt {
+  position: relative;
+  background:
+    radial-gradient(circle at 12% 18%, rgba(249, 115, 22, 0.34) 0%, rgba(185, 28, 28, 0.16) 18%, transparent 38%),
+    radial-gradient(circle at 88% 18%, rgba(249, 115, 22, 0.34) 0%, rgba(185, 28, 28, 0.16) 18%, transparent 38%),
+    radial-gradient(ellipse 46% 36% at 50% 24%, rgba(148, 163, 184, 0.16) 0%, transparent 70%),
+    linear-gradient(180deg, #0b0b0e 0%, #1a1516 42%, #131114 78%, #070608 100%);
+}
+.theme-arena-crypt::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0.2;
+  background-image:
+    linear-gradient(0deg, rgba(120, 113, 108, 0.35) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(120, 113, 108, 0.25) 1px, transparent 1px);
+  background-size: 56px 34px;
+}
+.theme-board-frame-crypt {
+  background: linear-gradient(145deg, #4b322b 0%, #2a1916 55%, #160c0b 100%);
+  border: 4px solid #7f1d1d;
+  box-shadow: 0 0 0 2px #090505, 0 0 28px rgba(153, 27, 27, 0.35), 0 18px 40px rgba(0, 0, 0, 0.8);
+}
+.theme-hud-crypt {
+  background: linear-gradient(180deg, #4a3129 0%, #241512 100%);
+  border: 2px solid #991b1b;
+  box-shadow: inset 0 1px 0 rgba(248, 113, 113, 0.25), 0 4px 12px rgba(0, 0, 0, 0.65);
+}
+.theme-pod-crypt {
+  background:
+    radial-gradient(circle at 60% 35%, rgba(239, 68, 68, 0.15), transparent 55%),
+    linear-gradient(180deg, #272226 0%, #131012 72%, #2b1313 100%);
+  border: 2.5px solid #7f1d1d;
+  box-shadow: inset 0 1px 0 rgba(252, 165, 165, 0.2), 0 8px 18px rgba(0, 0, 0, 0.72);
+}
+.theme-pod-active-crypt {
+  border-color: #ef4444;
+  box-shadow: 0 0 0 2px rgba(248, 113, 113, 0.55), 0 0 24px rgba(220, 38, 38, 0.65), 0 8px 18px rgba(0, 0, 0, 0.7);
+}
+.theme-empty-crypt {
+  border-radius: 1rem;
+  background:
+    linear-gradient(180deg, rgba(153, 27, 27, 0.55) 0%, transparent 24%),
+    repeating-linear-gradient(180deg, #442f28 0px, #35231e 22px, #211512 24px);
+  border: 2.5px solid #7f1d1d;
+  box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.5), 0 6px 14px rgba(0, 0, 0, 0.65);
+}
+
+/* 4. GALACTIC COMMAND */
+.theme-arena-space {
+  position: relative;
+  background:
+    radial-gradient(ellipse 75% 32% at 50% 10%, rgba(56, 189, 248, 0.28) 0%, rgba(30, 58, 138, 0.35) 36%, transparent 72%),
+    radial-gradient(circle at 22% 16%, rgba(14, 165, 233, 0.28) 0%, transparent 28%),
+    radial-gradient(circle at 82% 85%, rgba(15, 23, 42, 0.85) 0%, transparent 45%),
+    linear-gradient(180deg, #06101f 0%, #0d1d34 40%, #081221 100%);
+}
+.theme-arena-space::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0.28;
+  background-image:
+    radial-gradient(circle, #e0f2fe 1px, transparent 1px),
+    linear-gradient(90deg, rgba(56, 189, 248, 0.14) 1px, transparent 1px),
+    linear-gradient(0deg, rgba(56, 189, 248, 0.1) 1px, transparent 1px);
+  background-size: 64px 64px, 44px 44px, 44px 44px;
+}
+.theme-board-frame-space {
+  background: linear-gradient(145deg, #475569 0%, #1e293b 52%, #0f172a 100%);
+  border: 4px solid #64748b;
+  box-shadow: 0 0 0 2px #020617, 0 0 26px rgba(56, 189, 248, 0.28), inset 0 1px 0 rgba(125, 211, 252, 0.45), 0 18px 40px rgba(0, 0, 0, 0.75);
+}
+.theme-hud-space {
+  background: linear-gradient(180deg, #334155 0%, #0f172a 100%);
+  border: 2px solid #38bdf8;
+  box-shadow: inset 0 1px 0 rgba(186, 230, 253, 0.35), 0 0 10px rgba(56, 189, 248, 0.25);
+}
+.theme-pod-space {
+  background:
+    radial-gradient(circle at 55% 45%, rgba(56, 189, 248, 0.2), transparent 60%),
+    linear-gradient(180deg, #1e293b 0%, #0b1322 100%);
+  border: 2.5px solid #94a3b8;
+  box-shadow: inset 0 0 14px rgba(56, 189, 248, 0.18), 0 8px 16px rgba(0, 0, 0, 0.65);
+}
+.theme-pod-active-space {
+  border-color: #38bdf8;
+  box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.65), 0 0 26px rgba(34, 211, 238, 0.65), 0 8px 18px rgba(0, 0, 0, 0.65);
+}
+.theme-empty-space {
+  border-radius: 1rem;
+  background:
+    repeating-linear-gradient(0deg, rgba(56, 189, 248, 0.08) 0px, rgba(56, 189, 248, 0.08) 2px, transparent 2px, transparent 6px),
+    linear-gradient(180deg, #0c1f33 0%, #071221 100%);
+  border: 2.5px solid #38bdf8;
+  box-shadow: inset 0 0 18px rgba(56, 189, 248, 0.24), 0 6px 14px rgba(0, 0, 0, 0.6);
+}
+
+/* 5. ALPINE OUTPOST */
+.theme-arena-alpine {
+  position: relative;
+  background:
+    radial-gradient(ellipse 80% 35% at 50% 8%, rgba(226, 232, 240, 0.45) 0%, rgba(125, 211, 252, 0.2) 40%, transparent 74%),
+    linear-gradient(180deg, #4b6d8a 0%, #2b4257 38%, #1e2d3b 72%, #292524 100%);
+}
+.theme-arena-alpine::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0.22;
+  background-image:
+    linear-gradient(150deg, rgba(255, 255, 255, 0.4) 0%, transparent 26%),
+    linear-gradient(210deg, rgba(255, 255, 255, 0.32) 0%, transparent 26%),
+    radial-gradient(circle, rgba(255, 255, 255, 0.7) 1px, transparent 1px);
+  background-size: 100% 100%, 100% 100%, 56px 56px;
+}
+.theme-board-frame-alpine {
+  background: linear-gradient(180deg, #e2e8f0 0%, #7f94a8 12%, #684f3a 28%, #413226 100%);
+  border: 4px solid #94a3b8;
+  box-shadow: 0 0 0 2px #1e293b, inset 0 2px 4px rgba(255, 255, 255, 0.65), 0 18px 40px rgba(0, 0, 0, 0.65);
+}
+.theme-hud-alpine {
+  background: linear-gradient(180deg, #52677a 0%, #2c3844 100%);
+  border: 2px solid #cbd5e1;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.45), 0 4px 10px rgba(0, 0, 0, 0.45);
+}
+.theme-pod-alpine {
+  background: linear-gradient(180deg, #4f3a2a 0%, #2c2119 70%, #1c2834 100%);
+  border: 2.5px solid #cbd5e1;
+  box-shadow: inset 0 2px 3px rgba(255, 255, 255, 0.4), 0 8px 16px rgba(0, 0, 0, 0.55);
+}
+.theme-pod-active-alpine {
+  border-color: #fde047;
+  box-shadow: 0 0 0 2px rgba(250, 204, 21, 0.5), 0 0 24px rgba(56, 189, 248, 0.5), 0 8px 18px rgba(0, 0, 0, 0.55);
+}
+.theme-empty-alpine {
+  border-radius: 1rem;
+  background:
+    repeating-linear-gradient(0deg, rgba(56, 189, 248, 0.08) 0px, rgba(56, 189, 248, 0.08) 2px, transparent 2px, transparent 6px),
+    linear-gradient(180deg, #193245 0%, #0f202e 100%);
+  border: 2.5px solid #93c5fd;
+  box-shadow: inset 0 0 16px rgba(56, 189, 248, 0.22), 0 6px 12px rgba(0, 0, 0, 0.5);
+}

@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Award, Check, Crown, Flame, Lock, RotateCcw, Sparkles, Video, Volume2, VolumeX, X } from 'lucide-react';
 import { COLOR_META } from '../../shared/ludoCore.js';
+import { THEME_RARITY_META } from '../../shared/themeCatalog.js';
 import type { PlayerColor, PlayerInfo } from '../types/game';
 import {
   BOARD_THEMES,
@@ -10,6 +11,7 @@ import {
   getSpinRemainingMs,
   getTodayKey,
   type PlayerProfile,
+  type ThemeCatalogItem,
 } from '../utils/retentionStore';
 import { soundEngine } from '../utils/soundEngine';
 import { AvatarDisplay } from './AvatarDisplay';
@@ -218,79 +220,228 @@ export const DailyRewardModal: React.FC<{
   );
 };
 
-/* ---------- BOARD THEME SHOP MODAL ---------- */
+/* ---------- PREMIUM THEME STORE MODAL ---------- */
 export const ThemeShopModal: React.FC<{
   profile: PlayerProfile;
-  onUnlockOrEquip: (themeId: PlayerProfile['boardTheme'], price: number) => void;
+  themes?: ThemeCatalogItem[];
+  onBuyTheme: (themeId: string) => Promise<{ ok: boolean; error?: string }>;
+  onEquipTheme: (themeId: string) => Promise<{ ok: boolean; error?: string }>;
   onClose: () => void;
-}> = ({ profile, onUnlockOrEquip, onClose }) => (
-  <div className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-sm flex items-center justify-center p-4">
-    <div className="w-full max-w-md rounded-3xl ludo-pod-frame p-6 relative">
-      <button
-        type="button"
-        onClick={onClose}
-        className="absolute top-4 right-4 w-8 h-8 rounded-full bg-blue-950 text-blue-200 hover:text-white flex items-center justify-center"
-      >
-        <X className="w-4 h-4" />
-      </button>
-      <div className="flex items-center justify-between mb-4 pr-8">
-        <h3 className="font-display text-2xl font-extrabold text-amber-300">Board Themes</h3>
-        <span className="text-sm font-extrabold text-amber-300">🪙 {profile.coins.toLocaleString()}</span>
-      </div>
+}> = ({ profile, themes, onBuyTheme, onEquipTheme, onClose }) => {
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [confirmBuyId, setConfirmBuyId] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
 
-      <div className="space-y-3">
-        {BOARD_THEMES.map((t) => {
-          const unlocked = profile.unlockedThemes.includes(t.id);
-          const equipped = profile.boardTheme === t.id;
-          const canAfford = profile.coins >= t.price;
+  const catalog = themes && themes.length > 0 ? themes : BOARD_THEMES;
 
-          return (
-            <div
-              key={t.id}
-              className="rounded-2xl p-3.5 bg-blue-950/70 border border-blue-400/30 flex items-center justify-between gap-3"
-            >
-              <div className="flex items-center gap-3">
-                <div
-                  className={`w-11 h-11 rounded-xl border-2 ${t.bgClass}`}
-                  style={{ borderColor: t.borderColor }}
-                />
-                <div>
-                  <div className="font-extrabold text-sm text-white">{t.name}</div>
-                  <div className="text-[11px] text-blue-200/80">{t.accent}</div>
-                </div>
-              </div>
+  const previewThemeSound = (themeId: string) => {
+    const prev = soundEngine.themeId;
+    soundEngine.setTheme(themeId);
+    soundEngine.playThemeEquip();
+    setTimeout(() => {
+      soundEngine.setTheme(prev);
+    }, 350);
+  };
 
-              <button
-                type="button"
-                disabled={equipped || (!unlocked && !canAfford)}
-                onClick={() => onUnlockOrEquip(t.id, unlocked ? 0 : t.price)}
-                className={`px-3.5 py-2 rounded-xl text-xs font-extrabold transition ${
+  const handleBuy = async (t: ThemeCatalogItem) => {
+    if (busyId) return;
+    if (profile.coins < t.price) {
+      setFeedback({
+        ok: false,
+        text: `Not enough coins for ${t.name}! Need ${t.price.toLocaleString()} coins (you have ${profile.coins.toLocaleString()}).`,
+      });
+      return;
+    }
+    if (confirmBuyId !== t.id) {
+      setConfirmBuyId(t.id);
+      setFeedback(null);
+      return;
+    }
+    setBusyId(t.id);
+    setFeedback(null);
+    const res = await onBuyTheme(t.id);
+    setBusyId(null);
+    setConfirmBuyId(null);
+    if (res.ok) {
+      previewThemeSound(t.id);
+      setFeedback({ ok: true, text: `Unlocked & equipped ${t.name}! Friends joining your room will see it too.` });
+    } else {
+      setFeedback({ ok: false, text: res.error || 'Could not purchase theme.' });
+    }
+  };
+
+  const handleEquip = async (t: ThemeCatalogItem) => {
+    if (busyId) return;
+    setBusyId(t.id);
+    setConfirmBuyId(null);
+    setFeedback(null);
+    const res = await onEquipTheme(t.id);
+    setBusyId(null);
+    if (res.ok) {
+      previewThemeSound(t.id);
+      setFeedback({ ok: true, text: `${t.name} is now your active Arena Theme!` });
+    } else {
+      setFeedback({ ok: false, text: res.error || 'Could not switch theme.' });
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">
+      <div className="w-full max-w-lg max-h-[88vh] overflow-y-auto rounded-3xl ludo-pod-frame p-5 sm:p-6 relative">
+        <button
+          type="button"
+          onClick={onClose}
+          className="sticky float-right top-0 w-8 h-8 rounded-full bg-blue-950 text-blue-200 hover:text-white flex items-center justify-center"
+        >
+          <X className="w-4 h-4" />
+        </button>
+
+        <div className="flex items-center justify-between gap-2 mb-1 pr-10">
+          <h3 className="font-display text-2xl font-extrabold text-amber-300 flex items-center gap-2">
+            <Sparkles className="w-6 h-6 text-amber-300" />
+            Theme Store
+          </h3>
+          <span className="px-3 py-1 rounded-full bg-blue-950/85 border border-amber-400/40 text-xs font-extrabold text-amber-300">
+            🪙 {profile.coins.toLocaleString()}
+          </span>
+        </div>
+
+        <p className="text-xs text-blue-100/80 mb-3">
+          Classic Royal stays free for everyone. Purchase any of the 5 custom full-match themes to host &amp; start games in them — friends joining your room play inside your theme automatically!
+        </p>
+
+        {feedback && (
+          <div
+            className={`mb-3 px-3 py-2 rounded-xl border text-xs font-bold ${
+              feedback.ok
+                ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-200'
+                : 'bg-red-500/20 border-red-400/50 text-red-200'
+            }`}
+          >
+            {feedback.text}
+          </div>
+        )}
+
+        <div className="space-y-3">
+          {catalog.map((t) => {
+            const isFreeDefault = t.id === 'classic' || t.price === 0;
+            const unlocked = isFreeDefault || profile.unlockedThemes.includes(t.id);
+            const equipped = (profile.boardTheme || 'classic') === t.id;
+            const canAfford = profile.coins >= t.price;
+            const rarity =
+              THEME_RARITY_META[t.category as keyof typeof THEME_RARITY_META] || THEME_RARITY_META.classic;
+            const swatch = Array.isArray(t.swatch) && t.swatch.length >= 4
+              ? t.swatch
+              : ['#1344a6', '#f7c331', '#dc2626', '#16a34a'];
+
+            return (
+              <div
+                key={t.id}
+                className={`rounded-2xl p-3.5 border transition ${
                   equipped
-                    ? 'bg-emerald-500 text-slate-950'
-                    : unlocked
-                      ? 'bg-blue-700 hover:bg-blue-600 text-white'
-                      : canAfford
-                        ? 'bg-amber-400 hover:bg-amber-300 text-slate-950'
-                        : 'bg-slate-700 text-slate-400 cursor-not-allowed'
+                    ? 'bg-blue-900/75 border-amber-300 shadow-[0_0_16px_rgba(251,191,36,0.22)]'
+                    : 'bg-blue-950/75 border-blue-400/30'
                 }`}
               >
-                {equipped ? (
-                  <span className="inline-flex items-center gap-1">
-                    <Check className="w-3.5 h-3.5" /> Active
-                  </span>
-                ) : unlocked ? (
-                  'Equip'
-                ) : (
-                  `🪙 ${t.price}`
-                )}
-              </button>
-            </div>
-          );
-        })}
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex items-start gap-3 min-w-0">
+                    {/* Mini Theme Board Swatch Preview */}
+                    <div
+                      className="w-14 h-14 shrink-0 rounded-xl border-2 p-1 grid grid-cols-2 grid-rows-2 gap-0.5 shadow-inner relative overflow-hidden"
+                      style={{
+                        borderColor: t.borderColor,
+                        backgroundColor: swatch[0],
+                      }}
+                    >
+                      <span className="rounded-sm" style={{ backgroundColor: swatch[1] }} />
+                      <span className="rounded-sm" style={{ backgroundColor: swatch[2] }} />
+                      <span className="rounded-sm" style={{ backgroundColor: swatch[3] }} />
+                      <span className="rounded-sm bg-slate-900/45 flex items-center justify-center text-xs">
+                        {t.emblem || '👑'}
+                      </span>
+                    </div>
+
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="font-extrabold text-sm text-white truncate">{t.name}</span>
+                        <span
+                          className="px-2 py-0.5 rounded-full text-[9px] font-extrabold uppercase tracking-wider"
+                          style={{ backgroundColor: rarity.badgeBg, color: rarity.badgeText }}
+                        >
+                          {rarity.label}
+                        </span>
+                        {unlocked && !isFreeDefault && (
+                          <span className="px-2 py-0.5 rounded-full text-[9px] font-extrabold bg-emerald-500/20 text-emerald-300 border border-emerald-400/40">
+                            Owned
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-[11px] text-blue-200/80 mt-0.5 leading-snug">{t.accent}</div>
+                      <button
+                        type="button"
+                        onClick={() => previewThemeSound(t.id)}
+                        className="mt-1.5 inline-flex items-center gap-1 text-[10px] font-bold text-amber-300/90 hover:text-amber-200"
+                      >
+                        <Volume2 className="w-3 h-3" /> Preview Theme SFX
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-col items-end gap-1.5 shrink-0">
+                    {equipped ? (
+                      <span className="px-3 py-1.5 rounded-xl bg-emerald-500 text-slate-950 text-xs font-extrabold inline-flex items-center gap-1 shadow">
+                        <Check className="w-3.5 h-3.5" /> Active
+                      </span>
+                    ) : unlocked ? (
+                      <button
+                        type="button"
+                        disabled={busyId === t.id}
+                        onClick={() => handleEquip(t)}
+                        className="px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-extrabold transition shadow"
+                      >
+                        {busyId === t.id ? '...' : 'Equip'}
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={busyId === t.id}
+                        onClick={() => handleBuy(t)}
+                        className={`px-3.5 py-2 rounded-xl text-xs font-extrabold transition shadow inline-flex items-center gap-1 ${
+                          confirmBuyId === t.id
+                            ? 'bg-emerald-400 hover:bg-emerald-300 text-slate-950 animate-pulse'
+                            : canAfford
+                              ? 'bg-amber-400 hover:bg-amber-300 text-slate-950'
+                              : 'bg-slate-700 hover:bg-slate-600 text-slate-200'
+                        }`}
+                      >
+                        {!canAfford && <Lock className="w-3 h-3" />}
+                        {busyId === t.id
+                          ? 'Buying...'
+                          : confirmBuyId === t.id
+                            ? `Confirm 🪙 ${t.price.toLocaleString()}`
+                            : `Buy 🪙 ${t.price.toLocaleString()}`}
+                      </button>
+                    )}
+
+                    {confirmBuyId === t.id && (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmBuyId(null)}
+                        className="text-[10px] text-blue-200/75 hover:text-white underline"
+                      >
+                        Cancel
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
       </div>
     </div>
-  </div>
-);
+  );
+};
 
 /* ---------- STATS & RANK MODAL ---------- */
 export const StatsModal: React.FC<{

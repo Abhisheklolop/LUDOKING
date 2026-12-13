@@ -539,6 +539,7 @@ export class P2PRoomClient {
         code,
         mode,
         roomType,
+        themeId: String(payload?.themeId || 'classic').toLowerCase(),
         maxPlayers,
         status: 'waiting',
         activeColors,

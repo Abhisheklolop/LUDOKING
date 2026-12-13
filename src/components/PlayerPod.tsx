@@ -3,6 +3,7 @@ import { Mic, MicOff, Bot, Video } from 'lucide-react';
 import type { GiftEvent, PlayerColor, PlayerInfo } from '../types/game';
 import { Dice3D } from './Dice3D';
 import { AvatarDisplay } from './AvatarDisplay';
+import { getArenaThemeVisuals } from '../utils/themeStyles';
 
 interface PlayerPodProps {
   player?: PlayerInfo;
@@ -21,6 +22,7 @@ interface PlayerPodProps {
   videoStream?: MediaStream | null;
   cameraActive?: boolean;
   isSelf?: boolean;
+  themeId?: string;
 }
 
 const COLOR_ACCENT: Record<PlayerColor, string> = {
@@ -55,8 +57,10 @@ export const PlayerPod: React.FC<PlayerPodProps> = ({
   videoStream,
   cameraActive = false,
   isSelf,
+  themeId = 'classic',
 }) => {
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const visuals = getArenaThemeVisuals(themeId);
 
   useEffect(() => {
     const el = videoRef.current;
@@ -70,7 +74,9 @@ export const PlayerPod: React.FC<PlayerPodProps> = ({
 
   if (!player) {
     return (
-      <div className="w-[162px] sm:w-[194px] h-[84px] rounded-2xl border border-blue-400/20 bg-blue-950/35 flex items-center justify-center text-xs text-blue-200/50 font-semibold">
+      <div
+        className={`w-[162px] sm:w-[194px] h-[84px] flex items-center justify-center text-xs font-semibold ${visuals.emptySeatClass}`}
+      >
         Empty Seat
       </div>
     );
@@ -234,8 +240,8 @@ export const PlayerPod: React.FC<PlayerPodProps> = ({
 
   return (
     <div
-      className={`relative w-[48.5%] max-w-[202px] rounded-2xl p-1.5 sm:p-2 ludo-pod-frame transition-all duration-200 ${
-        isTurn ? 'ludo-pod-active scale-[1.02]' : 'opacity-95'
+      className={`relative w-[48.5%] max-w-[202px] rounded-2xl p-1.5 sm:p-2 ${visuals.podFrameClass} transition-all duration-200 ${
+        isTurn ? visuals.podActiveClass : 'opacity-95'
       }`}
     >
       {/* Top Info Strip: Country flag + Coins + Podium Rank */}

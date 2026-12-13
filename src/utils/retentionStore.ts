@@ -1,3 +1,5 @@
+import { createDefaultThemeCatalog, DEFAULT_THEME_ID } from '../../shared/themeCatalog.js';
+
 export interface PlayerProfile {
   playerId: string;
   name: string;
@@ -22,11 +24,25 @@ export interface PlayerProfile {
   lastDailyClaimDate: string | null;
   lastSpinDate: string | null;
   lastSpinAt: number | null;
-  boardTheme: 'classic' | 'emerald' | 'midnight' | 'gold';
+  boardTheme: string;
   unlockedThemes: string[];
   soundEnabled: boolean;
   autoMoveSingle: boolean;
   cameraPreferredOn: boolean;
+}
+
+export interface ThemeCatalogItem {
+  id: string;
+  name: string;
+  category: 'classic' | 'rare' | 'epic' | 'legendary';
+  price: number;
+  isDefault?: boolean;
+  enabled: boolean;
+  emblem: string;
+  accent: string;
+  bgClass: string;
+  borderColor: string;
+  swatch: string[];
 }
 
 export interface AvatarCatalogItem {
@@ -41,40 +57,7 @@ export interface AvatarCatalogItem {
 
 const STORAGE_KEY = 'ludo_king_royale_profile_v1';
 
-export const BOARD_THEMES = [
-  {
-    id: 'classic' as const,
-    name: 'Classic Royal',
-    price: 0,
-    bgClass: 'bg-white',
-    borderColor: '#f7c331',
-    accent: 'Original 1990s Ludo King feel',
-  },
-  {
-    id: 'emerald' as const,
-    name: 'Emerald Velvet',
-    price: 600,
-    bgClass: 'bg-emerald-50',
-    borderColor: '#34d399',
-    accent: 'Tournament felt & jade trim',
-  },
-  {
-    id: 'midnight' as const,
-    name: 'Midnight Neon',
-    price: 1200,
-    bgClass: 'bg-slate-900',
-    borderColor: '#38bdf8',
-    accent: 'Crisp high-contrast night mode',
-  },
-  {
-    id: 'gold' as const,
-    name: 'Maharaja Gold',
-    price: 2500,
-    bgClass: 'bg-amber-50',
-    borderColor: '#fbbf24',
-    accent: 'Royal ivory & gilded tiles',
-  },
-];
+export const BOARD_THEMES: ThemeCatalogItem[] = createDefaultThemeCatalog() as ThemeCatalogItem[];
 
 export const DAILY_REWARDS = [250, 400, 600, 850, 1200, 1600, 3000];
 export const SPIN_COOLDOWN_MS = 12 * 60 * 60 * 1000; // 12 hours
@@ -187,8 +170,13 @@ export function loadProfile(): PlayerProfile {
         lastDailyClaimDate: parsed.lastDailyClaimDate || null,
         lastSpinDate: parsed.lastSpinDate || null,
         lastSpinAt: typeof parsed.lastSpinAt === 'number' && Number.isFinite(parsed.lastSpinAt) ? parsed.lastSpinAt : null,
-        boardTheme: parsed.boardTheme || 'classic',
-        unlockedThemes: Array.isArray(parsed.unlockedThemes) ? parsed.unlockedThemes : ['classic'],
+        boardTheme: parsed.boardTheme || DEFAULT_THEME_ID,
+        unlockedThemes: Array.from(
+          new Set([
+            DEFAULT_THEME_ID,
+            ...(Array.isArray(parsed.unlockedThemes) ? parsed.unlockedThemes : []),
+          ])
+        ),
         soundEnabled: parsed.soundEnabled !== false,
         autoMoveSingle: parsed.autoMoveSingle !== false,
         cameraPreferredOn: parsed.cameraPreferredOn !== false,

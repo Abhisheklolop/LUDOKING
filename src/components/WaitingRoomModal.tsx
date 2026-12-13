@@ -1,8 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Check, Copy, Link2, Lock, Mic, MicOff, Play, Users, Video, VideoOff, LogOut } from 'lucide-react';
+import { Check, Copy, Link2, Lock, Mic, MicOff, Play, Sparkles, Users, Video, VideoOff, LogOut } from 'lucide-react';
 import { COLOR_META } from '../../shared/ludoCore.js';
+import { createDefaultThemeCatalog, getThemeCatalogItem } from '../../shared/themeCatalog.js';
 import type { RoomState } from '../types/game';
 import { AvatarDisplay } from './AvatarDisplay';
+import { getArenaThemeVisuals } from '../utils/themeStyles';
 
 interface WaitingRoomModalProps {
   room: RoomState;
@@ -42,6 +44,9 @@ export const WaitingRoomModal: React.FC<WaitingRoomModalProps> = ({
   }, [localVideoStream]);
 
   const inviteUrl = `${window.location.origin}${window.location.pathname}?room=${room.code}`;
+  const themeId = room.themeId || 'classic';
+  const themeInfo = getThemeCatalogItem(createDefaultThemeCatalog(), themeId);
+  const visuals = getArenaThemeVisuals(themeId);
 
   const copyCode = () => {
     navigator.clipboard?.writeText(room.code);
@@ -56,8 +61,8 @@ export const WaitingRoomModal: React.FC<WaitingRoomModalProps> = ({
   };
 
   return (
-    <div className="min-h-screen w-full ludo-royal-bg ludo-royal-pattern flex items-center justify-center p-4">
-      <div className="w-full max-w-lg rounded-3xl ludo-pod-frame p-6 relative">
+    <div className={`min-h-screen w-full ${visuals.arenaBgClass} flex items-center justify-center p-4`}>
+      <div className={`w-full max-w-lg rounded-3xl ${visuals.podFrameClass} p-6 relative`}>
         <div className="flex items-center justify-between mb-4">
           <div className="flex items-center gap-2">
             {room.roomType === 'video' ? (
@@ -73,11 +78,19 @@ export const WaitingRoomModal: React.FC<WaitingRoomModalProps> = ({
                     ? 'Online Matchmaking'
                     : 'Friends Room Lobby'}
               </h2>
-              {room.roomType === 'video' && (
-                <div className="text-[11px] font-bold text-amber-300 flex items-center gap-1">
-                  <Lock className="w-3 h-3" /> Passkey Protected
-                </div>
-              )}
+              <div className="flex flex-wrap items-center gap-2 mt-0.5">
+                {room.roomType === 'video' && (
+                  <span className="text-[11px] font-bold text-amber-300 flex items-center gap-1">
+                    <Lock className="w-3 h-3" /> Passkey Protected
+                  </span>
+                )}
+                {themeId !== 'classic' && (
+                  <span className="text-[11px] font-extrabold text-amber-200 bg-black/35 border border-amber-300/40 px-2 py-0.5 rounded-full inline-flex items-center gap-1">
+                    <Sparkles className="w-3 h-3 text-amber-300" />
+                    {themeInfo.emblem} {themeInfo.name} Arena
+                  </span>
+                )}
+              </div>
             </div>
           </div>
           <button

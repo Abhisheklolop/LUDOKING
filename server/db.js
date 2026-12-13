@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import pg from 'pg';
 import { createDefaultAvatarCatalog } from '../shared/avatarCatalog.js';
+import { createDefaultThemeCatalog, DEFAULT_THEME_ID, sanitizeThemeId } from '../shared/themeCatalog.js';
 
 export const USERNAME_CHANGE_COOLDOWN_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -70,6 +71,7 @@ export class DataStore {
       auditLogs: [],
       renameHistory: [],
       avatars: createDefaultAvatarCatalog(),
+      themes: createDefaultThemeCatalog(),
       meta: { nextPlayerSeq: 1 },
       config: defaultServerConfig(initialVideoPasskey),
     };
@@ -97,6 +99,17 @@ export class DataStore {
     if (!Array.isArray(this.state.avatars) || this.state.avatars.length === 0) {
       this.state.avatars = createDefaultAvatarCatalog();
     }
+    const defaultThemes = createDefaultThemeCatalog();
+    if (!Array.isArray(this.state.themes) || this.state.themes.length === 0) {
+      this.state.themes = defaultThemes;
+    } else {
+      const byId = new Map(this.state.themes.map((t) => [t.id, t]));
+      for (const dt of defaultThemes) {
+        if (!byId.has(dt.id)) {
+          this.state.themes.push(dt);
+        }
+      }
+    }
     if (!this.state.meta || typeof this.state.meta !== 'object') {
       this.state.meta = { nextPlayerSeq: 1 };
     }
@@ -108,6 +121,12 @@ export class DataStore {
       }
       if (!Array.isArray(pl.ownedAvatars)) pl.ownedAvatars = [];
       if (pl.equippedAvatarId === undefined) pl.equippedAvatarId = null;
+      if (!Array.isArray(pl.unlockedThemes) || !pl.unlockedThemes.includes(DEFAULT_THEME_ID)) {
+        pl.unlockedThemes = Array.from(
+          new Set([DEFAULT_THEME_ID, ...(Array.isArray(pl.unlockedThemes) ? pl.unlockedThemes : [])])
+        );
+      }
+      pl.boardTheme = sanitizeThemeId(pl.boardTheme || DEFAULT_THEME_ID);
       if (pl.identitySet === undefined) {
         pl.identitySet = Boolean(pl.name && pl.name !== 'Royal Player');
       }
@@ -302,6 +321,10 @@ export class DataStore {
         avatar: patch.avatar || '👑',
         equippedAvatarId: patch.equippedAvatarId ?? null,
         ownedAvatars: Array.isArray(patch.ownedAvatars) ? patch.ownedAvatars : [],
+        boardTheme: sanitizeThemeId(patch.boardTheme || DEFAULT_THEME_ID),
+        unlockedThemes: Array.from(
+          new Set([DEFAULT_THEME_ID, ...(Array.isArray(patch.unlockedThemes) ? patch.unlockedThemes : [])])
+        ),
         country: patch.country || 'IN',
         coins: Number.isFinite(patch.coins) ? patch.coins : 2500,
         gems: Number.isFinite(patch.gems) ? patch.gems : 50,
@@ -338,6 +361,12 @@ export class DataStore {
           : Array.isArray(prev.ownedAvatars)
             ? prev.ownedAvatars
             : [],
+        unlockedThemes: Array.isArray(patch.unlockedThemes)
+          ? Array.from(new Set([DEFAULT_THEME_ID, ...patch.unlockedThemes]))
+          : Array.isArray(prev.unlockedThemes)
+            ? Array.from(new Set([DEFAULT_THEME_ID, ...prev.unlockedThemes]))
+            : [DEFAULT_THEME_ID],
+        boardTheme: sanitizeThemeId(patch.boardTheme !== undefined ? patch.boardTheme : prev.boardTheme),
         loginActivity: Array.isArray(patch.loginActivity)
           ? patch.loginActivity
           : Array.isArray(prev.loginActivity)

@@ -43,6 +43,7 @@ export interface RoomState {
   code: string;
   mode: 'online' | 'friends' | 'computer' | 'passplay';
   roomType?: 'standard' | 'video';
+  themeId?: string;
   maxPlayers: number;
   status: 'waiting' | 'playing' | 'finished';
   activeColors: PlayerColor[];
