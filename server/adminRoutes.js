@@ -1148,7 +1148,7 @@ export function createApiRouter({
     res.json({ ok: true, player: updated });
   });
 
-  router.post('/admin/economy/rewards', requireAdminAuth, requireSuperAdmin, async (req, res) => {
+  router.post('/admin/economy/rewards', requireAdminAuth, requirePerm('manageEconomy'), async (req, res) => {
     const patch = {};
     if (Array.isArray(req.body?.dailyRewards) && req.body.dailyRewards.length === 7) {
       patch.dailyRewards = req.body.dailyRewards.map((n) => Math.max(0, Math.min(1000000, Math.trunc(Number(n) || 0))));
@@ -1162,12 +1162,32 @@ export function createApiRouter({
     res.json({ ok: true, config: getPublicConfig(updated) });
   });
 
-  router.get('/admin/transactions', requireAdminAuth, requireSuperAdmin, (_req, res) => {
+  router.get('/admin/transactions', requireAdminAuth, requirePerm('manageEconomy'), (_req, res) => {
     res.json({ ok: true, transactions: db.state.transactions });
   });
 
-  /* ---------------- SUPER ADMIN ONLY: GAME SETTINGS ---------------- */
-  router.post('/admin/settings', requireAdminAuth, requireSuperAdmin, async (req, res) => {
+  /* ---------------- GAME SETTINGS (ANNOUNCEMENT FOR ADMIN + ALL SETTINGS FOR SUPER ADMIN) ---------------- */
+  router.post('/admin/settings', requireAdminAuth, requirePerm('manageAnnouncement'), async (req, res) => {
+    const isOwner = req.admin.role === 'super_admin';
+    if (!isOwner) {
+      const triesRestricted =
+        req.body?.turnDurationSec !== undefined ||
+        req.body?.maintenanceMode !== undefined ||
+        req.body?.features !== undefined ||
+        req.body?.rules !== undefined;
+      if (triesRestricted) {
+        return res.status(403).json({
+          ok: false,
+          error: 'Forbidden: Normal Admin can only update Server Announcement in Game Settings.',
+        });
+      }
+      const announcement = typeof req.body?.announcement === 'string' ? req.body.announcement.trim().slice(0, 220) : '';
+      const updated = await db.updateConfig({ announcement });
+      onConfigUpdated?.(updated);
+      await audit(req, 'UPDATE_ANNOUNCEMENT', 'server_config', JSON.stringify({ announcement }).slice(0, 200));
+      return res.json({ ok: true, config: getPublicConfig(updated) });
+    }
+
     const patch = {};
     if (req.body?.turnDurationSec !== undefined) {
       const sec = Math.max(5, Math.min(60, Math.trunc(Number(req.body.turnDurationSec) || 15)));
@@ -1260,6 +1280,9 @@ export function createApiRouter({
           adjustCoins: true,
           resetProgress: true,
           manageMusic: true,
+          manageAvatars: true,
+          manageEconomy: true,
+          manageAnnouncement: true,
         }
       : {
           viewRooms: req.body?.permissions?.viewRooms !== false,
@@ -1270,6 +1293,9 @@ export function createApiRouter({
           adjustCoins: false,
           resetProgress: false,
           manageMusic: false,
+          manageAvatars: false,
+          manageEconomy: false,
+          manageAnnouncement: false,
         };
     const account = {
       id: `${isNormalAdmin ? 'adm' : 'mod'}_${crypto.randomBytes(6).toString('hex')}`,
@@ -1322,6 +1348,9 @@ export function createApiRouter({
         adjustCoins: false,
         resetProgress: false,
         manageMusic: false,
+        manageAvatars: false,
+        manageEconomy: false,
+        manageAnnouncement: false,
       };
     }
     await db.saveKey('admins');
@@ -1342,8 +1371,15 @@ export function createApiRouter({
     res.json({ ok: true });
   });
 
-  /* ---------------- SUPER ADMIN ONLY: AVATAR STORE MANAGEMENT ---------------- */
-  router.get('/admin/avatars', requireAdminAuth, requireSuperAdmin, (_req, res) => {
+  /* ---------------- AVATAR STORE MANAGEMENT (ADMIN UPLOAD + SUPER ADMIN PRICING) ---------------- */
+  const DEFAULT_AVATAR_PRICE_BY_CATEGORY = {
+    basic: 1500,
+    rare: 3500,
+    epic: 6000,
+    legendary: 9000,
+  };
+
+  router.get('/admin/avatars', requireAdminAuth, requirePerm('manageAvatars'), (_req, res) => {
     const allPlayers = db.getAllPlayers();
     const avatars = (db.state.avatars || []).map((av) => {
       const owners = allPlayers
@@ -1372,21 +1408,32 @@ export function createApiRouter({
     });
   });
 
-  router.post('/admin/avatars', requireAdminAuth, requireSuperAdmin, async (req, res) => {
+  router.post('/admin/avatars', requireAdminAuth, requirePerm('manageAvatars'), async (req, res) => {
+    const isOwner = req.admin.role === 'super_admin';
     const name = String(req.body?.name || '').trim().slice(0, 32);
     const category = ['basic', 'rare', 'epic', 'legendary'].includes(req.body?.category)
       ? req.body.category
       : 'basic';
-    const rawPrice = Math.trunc(Number(req.body?.price || 0));
-    const price = Math.max(1000, Math.min(10000, rawPrice));
+    const defaultCatPrice = DEFAULT_AVATAR_PRICE_BY_CATEGORY[category] || 1500;
     const image = sanitizeAvatar(req.body?.image, '🎭');
     const enabled = req.body?.enabled !== false;
 
     if (!name || name.length < 2) {
       return res.status(400).json({ ok: false, error: 'Avatar name (2–32 chars) is required.' });
     }
-    if (!Number.isFinite(rawPrice) || rawPrice < 1000 || rawPrice > 10000) {
-      return res.status(400).json({ ok: false, error: 'Avatar price must be between 1,000 and 10,000 coins.' });
+
+    let price = defaultCatPrice;
+    if (isOwner) {
+      const rawPrice = Math.trunc(Number(req.body?.price || 0));
+      if (!Number.isFinite(rawPrice) || rawPrice < 1000 || rawPrice > 10000) {
+        return res.status(400).json({ ok: false, error: 'Avatar price must be between 1,000 and 10,000 coins.' });
+      }
+      price = Math.max(1000, Math.min(10000, rawPrice));
+    } else if (req.body?.price !== undefined && Math.trunc(Number(req.body.price)) !== defaultCatPrice) {
+      return res.status(403).json({
+        ok: false,
+        error: 'Forbidden: Only Super Admin can set avatar prices. Select category (Basic/Rare/Epic/Legendary) only.',
+      });
     }
 
     const avatar = {
@@ -1404,9 +1451,17 @@ export function createApiRouter({
     res.json({ ok: true, avatar });
   });
 
-  router.patch('/admin/avatars/:id', requireAdminAuth, requireSuperAdmin, async (req, res) => {
+  router.patch('/admin/avatars/:id', requireAdminAuth, requirePerm('manageAvatars'), async (req, res) => {
+    const isOwner = req.admin.role === 'super_admin';
     const avatar = (db.state.avatars || []).find((a) => a.id === req.params.id);
     if (!avatar) return res.status(404).json({ ok: false, error: 'Avatar not found.' });
+
+    if (!isOwner && req.body?.price !== undefined && Math.trunc(Number(req.body.price)) !== avatar.price) {
+      return res.status(403).json({
+        ok: false,
+        error: 'Forbidden: Only Super Admin can set or change avatar prices.',
+      });
+    }
 
     if (typeof req.body?.name === 'string' && req.body.name.trim().length >= 2) {
       avatar.name = req.body.name.trim().slice(0, 32);
@@ -1414,7 +1469,7 @@ export function createApiRouter({
     if (['basic', 'rare', 'epic', 'legendary'].includes(req.body?.category)) {
       avatar.category = req.body.category;
     }
-    if (req.body?.price !== undefined) {
+    if (isOwner && req.body?.price !== undefined) {
       const rawPrice = Math.trunc(Number(req.body.price));
       if (!Number.isFinite(rawPrice) || rawPrice < 1000 || rawPrice > 10000) {
         return res.status(400).json({ ok: false, error: 'Avatar price must be between 1,000 and 10,000 coins.' });

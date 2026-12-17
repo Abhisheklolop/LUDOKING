@@ -113,8 +113,22 @@ export class DataStore {
       this.state.config.music = { home: null, game: null };
     }
     for (const adm of this.state.admins || []) {
-      if (adm && (adm.role === 'super_admin' || adm.role === 'admin')) {
-        adm.permissions = { ...(adm.permissions || {}), manageMusic: true };
+      if (adm && adm.role === 'super_admin') {
+        adm.permissions = {
+          ...(adm.permissions || {}),
+          manageMusic: true,
+          manageAvatars: true,
+          manageEconomy: true,
+          manageAnnouncement: true,
+        };
+      } else if (adm && adm.role === 'admin') {
+        adm.permissions = {
+          ...(adm.permissions || {}),
+          manageMusic: true,
+          manageAvatars: true,
+          manageEconomy: true,
+          manageAnnouncement: true,
+        };
       }
     }
     if (!Array.isArray(this.state.avatars) || this.state.avatars.length === 0) {

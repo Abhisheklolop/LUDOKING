@@ -54,6 +54,9 @@ interface AdminUser {
     adjustCoins?: boolean;
     resetProgress?: boolean;
     manageMusic?: boolean;
+    manageAvatars?: boolean;
+    manageEconomy?: boolean;
+    manageAnnouncement?: boolean;
   };
 }
 
@@ -271,7 +274,7 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
     if (activeTab === 'players') {
       const res = await apiFetch(`/api/admin/players?q=${encodeURIComponent(playerQuery)}`);
       if (res.ok) setPlayers(res.players || []);
-    } else if (activeTab === 'avatars' && isOwner) {
+    } else if (activeTab === 'avatars' && (isOwner || admin.role === 'admin' || admin.permissions?.manageAvatars)) {
       const res = await apiFetch('/api/admin/avatars');
       if (res.ok) setAvatarAdminData({ avatars: res.avatars || [], stats: res.stats || {} });
     } else if (activeTab === 'themes') {
@@ -300,7 +303,7 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
     } else if (activeTab === 'music') {
       const res = await apiFetch('/api/admin/music');
       if (res.ok && res.music) setMusicState(res.music);
-    } else if (activeTab === 'economy' && isOwner) {
+    } else if (activeTab === 'economy' && (isOwner || admin.role === 'admin' || admin.permissions?.manageEconomy)) {
       const res = await apiFetch('/api/admin/transactions');
       if (res.ok) setTransactions(res.transactions || []);
     } else if (activeTab === 'security' && isOwner) {
@@ -459,6 +462,9 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
   const canViewRooms = isOwner || Boolean(admin.permissions?.viewRooms);
   const canManageReports = isOwner || Boolean(admin.permissions?.manageReports);
   const canManageMusic = isOwner || isNormalAdmin || Boolean(admin.permissions?.manageMusic);
+  const canManageAvatars = isOwner || isNormalAdmin || Boolean(admin.permissions?.manageAvatars);
+  const canManageEconomy = isOwner || isNormalAdmin || Boolean(admin.permissions?.manageEconomy);
+  const canManageAnnouncement = isOwner || isNormalAdmin || Boolean(admin.permissions?.manageAnnouncement);
 
   const navItems: Array<{
     id: AdminTab;
@@ -472,12 +478,12 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
     { id: 'feedback', label: 'Feedback', icon: <MessageSquare className="w-4 h-4" /> },
     { id: 'music', label: 'Music Upload', icon: <Music className="w-4 h-4" />, visible: canManageMusic },
     { id: 'reports', label: 'Reports', icon: <Flag className="w-4 h-4" />, visible: canManageReports },
-    { id: 'avatars', label: 'Avatar Management', icon: <Sparkles className="w-4 h-4" />, ownerOnly: true },
-    { id: 'themes', label: 'Theme Management', icon: <Palette className="w-4 h-4" />, visible: !isNormalAdmin },
+    { id: 'avatars', label: 'Avatar Management', icon: <Sparkles className="w-4 h-4" />, visible: canManageAvatars },
+    { id: 'themes', label: 'Theme Management', icon: <Palette className="w-4 h-4" /> },
     { id: 'rooms', label: 'Active Rooms', icon: <Activity className="w-4 h-4" />, visible: canViewRooms },
     { id: 'video', label: 'Video & Voice', icon: <Video className="w-4 h-4" />, ownerOnly: true },
-    { id: 'economy', label: 'Game Economy', icon: <Coins className="w-4 h-4" />, ownerOnly: true },
-    { id: 'settings', label: 'Game Settings', icon: <Settings className="w-4 h-4" />, ownerOnly: true },
+    { id: 'economy', label: 'Game Economy', icon: <Coins className="w-4 h-4" />, visible: canManageEconomy },
+    { id: 'settings', label: 'Game Settings', icon: <Settings className="w-4 h-4" />, visible: isOwner || canManageAnnouncement },
     { id: 'security', label: 'Security & Logs', icon: <ShieldAlert className="w-4 h-4" />, ownerOnly: true },
   ];
 
@@ -1118,8 +1124,8 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
             </div>
           )}
 
-          {/* ---------------- AVATAR MANAGEMENT (OWNER ONLY) ---------------- */}
-          {activeTab === 'avatars' && isOwner && avatarAdminData && (
+          {/* ---------------- AVATAR MANAGEMENT (OWNER + ADMIN UPLOAD) ---------------- */}
+          {activeTab === 'avatars' && canManageAvatars && avatarAdminData && (
             <div className="space-y-6">
               {/* Stats Row */}
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
@@ -1164,16 +1170,23 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
                     <option value="epic">Epic (5,000–7,000)</option>
                     <option value="legendary">Legendary (8,000–10,000)</option>
                   </select>
-                  <input
-                    type="number"
-                    min={1000}
-                    max={10000}
-                    step={100}
-                    value={newAvPrice}
-                    onChange={(e) => setNewAvPrice(Number(e.target.value))}
-                    placeholder="Price (1,000 - 10,000)"
-                    className="px-3 py-2 rounded-xl bg-[#06070f] border border-purple-500/30 text-xs text-amber-300 font-bold"
-                  />
+                  {isOwner ? (
+                    <input
+                      type="number"
+                      min={1000}
+                      max={10000}
+                      step={100}
+                      value={newAvPrice}
+                      onChange={(e) => setNewAvPrice(Number(e.target.value))}
+                      placeholder="Price (1,000 - 10,000)"
+                      className="px-3 py-2 rounded-xl bg-[#06070f] border border-purple-500/30 text-xs text-amber-300 font-bold"
+                    />
+                  ) : (
+                    <div className="px-3 py-2 rounded-xl bg-[#06070f] border border-purple-500/20 text-[11px] text-amber-300 font-bold flex items-center justify-between">
+                      <span>🪙 {newAvPrice.toLocaleString()}</span>
+                      <span className="text-[10px] text-slate-400">Super Admin sets custom price</span>
+                    </div>
+                  )}
                   <input
                     type="text"
                     value={newAvImage}
@@ -1209,15 +1222,16 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
                   <button
                     type="button"
                     onClick={async () => {
+                      const payload: any = {
+                        name: newAvName,
+                        category: newAvCategory,
+                        image: newAvImage,
+                        enabled: true,
+                      };
+                      if (isOwner) payload.price = newAvPrice;
                       const r = await apiFetch('/api/admin/avatars', {
                         method: 'POST',
-                        body: JSON.stringify({
-                          name: newAvName,
-                          category: newAvCategory,
-                          price: newAvPrice,
-                          image: newAvImage,
-                          enabled: true,
-                        }),
+                        body: JSON.stringify(payload),
                       });
                       if (r.ok) {
                         setNewAvName('');
@@ -1300,15 +1314,16 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
                   <form
                     onSubmit={async (e) => {
                       e.preventDefault();
+                      const patchBody: any = {
+                        name: editAvTarget.name,
+                        category: editAvTarget.category,
+                        image: editAvTarget.image,
+                        enabled: editAvTarget.enabled,
+                      };
+                      if (isOwner) patchBody.price = editAvTarget.price;
                       const r = await apiFetch(`/api/admin/avatars/${editAvTarget.id}`, {
                         method: 'PATCH',
-                        body: JSON.stringify({
-                          name: editAvTarget.name,
-                          category: editAvTarget.category,
-                          price: editAvTarget.price,
-                          image: editAvTarget.image,
-                          enabled: editAvTarget.enabled,
-                        }),
+                        body: JSON.stringify(patchBody),
                       });
                       if (r.ok) {
                         showNotice(`Updated ${r.avatar.name}`);
@@ -1344,14 +1359,21 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
                         <option value="epic">Epic</option>
                         <option value="legendary">Legendary</option>
                       </select>
-                      <input
-                        type="number"
-                        min={1000}
-                        max={10000}
-                        value={editAvTarget.price}
-                        onChange={(e) => setEditAvTarget((p: any) => ({ ...p, price: Number(e.target.value) }))}
-                        className="px-3 py-2 rounded-xl bg-[#06070f] border border-purple-500/30 text-xs text-amber-300 font-bold"
-                      />
+                      {isOwner ? (
+                        <input
+                          type="number"
+                          min={1000}
+                          max={10000}
+                          value={editAvTarget.price}
+                          onChange={(e) => setEditAvTarget((p: any) => ({ ...p, price: Number(e.target.value) }))}
+                          className="px-3 py-2 rounded-xl bg-[#06070f] border border-purple-500/30 text-xs text-amber-300 font-bold"
+                        />
+                      ) : (
+                        <div className="px-3 py-2 rounded-xl bg-[#06070f] border border-purple-500/20 text-[11px] text-amber-300 font-bold flex items-center justify-between">
+                          <span>🪙 {Number(editAvTarget.price || 0).toLocaleString()}</span>
+                          <span className="text-[10px] text-slate-400">Owner only</span>
+                        </div>
+                      )}
                     </div>
                     <div className="flex items-center gap-3">
                       <div className="w-12 h-12 rounded-full border-2 border-amber-400 bg-blue-950 flex items-center justify-center overflow-hidden shrink-0">
@@ -2357,8 +2379,8 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
             </div>
           )}
 
-          {/* ---------------- ECONOMY (OWNER ONLY) ---------------- */}
-          {activeTab === 'economy' && isOwner && (
+          {/* ---------------- ECONOMY (OWNER + ADMIN) ---------------- */}
+          {activeTab === 'economy' && canManageEconomy && (
             <div className="space-y-5">
               <div className="rounded-2xl bg-[#0c0e1a] border border-purple-500/30 p-5 space-y-4">
                 <h3 className="font-display text-base font-extrabold text-amber-300">
@@ -2430,26 +2452,28 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
             </div>
           )}
 
-          {/* ---------------- GAME SETTINGS (OWNER ONLY) ---------------- */}
-          {activeTab === 'settings' && isOwner && config && (
-            <div className="grid md:grid-cols-2 gap-5">
+          {/* ---------------- GAME SETTINGS (ANNOUNCEMENT FOR ADMIN + FULL SETTINGS FOR OWNER) ---------------- */}
+          {activeTab === 'settings' && (isOwner || canManageAnnouncement) && config && (
+            <div className={isOwner ? 'grid md:grid-cols-2 gap-5' : 'max-w-xl'}>
               <div className="rounded-2xl bg-[#0c0e1a] border border-purple-500/30 p-5 space-y-4">
                 <h3 className="font-display text-base font-extrabold text-sky-300">
-                  Timer, Announcement & Maintenance
+                  {isOwner ? 'Timer, Announcement & Maintenance' : 'Live Server Announcement Banner'}
                 </h3>
-                <div>
-                  <label className="block text-[11px] font-bold text-slate-400 mb-1">
-                    Turn Timer (seconds: 5–60)
-                  </label>
-                  <input
-                    type="number"
-                    min={5}
-                    max={60}
-                    value={timerSec}
-                    onChange={(e) => setTimerSec(Number(e.target.value))}
-                    className="w-full px-3 py-2 rounded-xl bg-[#06070f] border border-purple-500/30 text-sm font-bold text-white"
-                  />
-                </div>
+                {isOwner && (
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-400 mb-1">
+                      Turn Timer (seconds: 5–60)
+                    </label>
+                    <input
+                      type="number"
+                      min={5}
+                      max={60}
+                      value={timerSec}
+                      onChange={(e) => setTimerSec(Number(e.target.value))}
+                      className="w-full px-3 py-2 rounded-xl bg-[#06070f] border border-purple-500/30 text-sm font-bold text-white"
+                    />
+                  </div>
+                )}
                 <div>
                   <label className="block text-[11px] font-bold text-slate-400 mb-1">
                     Live Announcement Banner (shown in Lobby)
@@ -2463,84 +2487,90 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
                     className="w-full px-3 py-2 rounded-xl bg-[#06070f] border border-purple-500/30 text-xs text-white"
                   />
                 </div>
-                <div className="flex items-center justify-between p-3 rounded-xl bg-red-500/10 border border-red-500/30">
-                  <span className="text-xs font-bold text-red-300 flex items-center gap-1.5">
-                    <AlertTriangle className="w-4 h-4" /> Maintenance Mode
-                  </span>
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      const r = await apiFetch('/api/admin/settings', {
-                        method: 'POST',
-                        body: JSON.stringify({ maintenanceMode: !config.maintenanceMode }),
-                      });
-                      if (r.ok) {
-                        setConfig(r.config);
-                        showNotice(`Maintenance Mode ${r.config.maintenanceMode ? 'ENABLED' : 'DISABLED'}`);
-                      }
-                    }}
-                    className={`px-3 py-1 rounded-lg text-xs font-extrabold ${
-                      config.maintenanceMode ? 'bg-red-500 text-white' : 'bg-white/10 text-slate-300'
-                    }`}
-                  >
-                    {config.maintenanceMode ? 'ON' : 'OFF'}
-                  </button>
-                </div>
+                {isOwner && (
+                  <div className="flex items-center justify-between p-3 rounded-xl bg-red-500/10 border border-red-500/30">
+                    <span className="text-xs font-bold text-red-300 flex items-center gap-1.5">
+                      <AlertTriangle className="w-4 h-4" /> Maintenance Mode
+                    </span>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const r = await apiFetch('/api/admin/settings', {
+                          method: 'POST',
+                          body: JSON.stringify({ maintenanceMode: !config.maintenanceMode }),
+                        });
+                        if (r.ok) {
+                          setConfig(r.config);
+                          showNotice(`Maintenance Mode ${r.config.maintenanceMode ? 'ENABLED' : 'DISABLED'}`);
+                        }
+                      }}
+                      className={`px-3 py-1 rounded-lg text-xs font-extrabold ${
+                        config.maintenanceMode ? 'bg-red-500 text-white' : 'bg-white/10 text-slate-300'
+                      }`}
+                    >
+                      {config.maintenanceMode ? 'ON' : 'OFF'}
+                    </button>
+                  </div>
+                )}
 
                 <button
                   type="button"
                   onClick={async () => {
                     const r = await apiFetch('/api/admin/settings', {
                       method: 'POST',
-                      body: JSON.stringify({ turnDurationSec: timerSec, announcement }),
+                      body: JSON.stringify(isOwner ? { turnDurationSec: timerSec, announcement } : { announcement }),
                     });
                     if (r.ok) {
                       setConfig(r.config);
-                      showNotice('Saved game settings');
+                      showNotice(isOwner ? 'Saved game settings' : 'Updated live announcement banner');
+                    } else {
+                      showNotice(r.error || 'Failed to save settings');
                     }
                   }}
                   className="w-full py-2.5 rounded-xl bg-gradient-to-r from-purple-600 to-sky-500 font-extrabold text-xs text-white"
                 >
-                  Save Timer & Announcement
+                  {isOwner ? 'Save Timer & Announcement' : 'Publish Live Announcement'}
                 </button>
               </div>
 
-              <div className="rounded-2xl bg-[#0c0e1a] border border-purple-500/30 p-5 space-y-2.5">
-                <h3 className="font-display text-base font-extrabold text-purple-300 mb-2">
-                  Feature & Rule Toggles
-                </h3>
-                {[
-                  { key: 'onlineMode', label: 'Play Online Mode', group: 'features' },
-                  { key: 'friendsMode', label: 'Play With Friends Mode', group: 'features' },
-                  { key: 'videoRooms', label: 'Video Call Rooms', group: 'features' },
-                  { key: 'voiceChat', label: 'Voice Chat', group: 'features' },
-                  { key: 'gifts', label: 'Popping Emoji Gifts', group: 'features' },
-                  { key: 'chat', label: 'Friends Chat', group: 'features' },
-                  { key: 'tripleSixForfeit', label: 'Triple-6 Forfeits Turn', group: 'rules' },
-                  { key: 'autoMoveSingle', label: 'Auto-Step Single Legal Cork', group: 'rules' },
-                ].map((item) => {
-                  const val = Boolean(config[item.group]?.[item.key]);
-                  return (
-                    <button
-                      key={item.key}
-                      type="button"
-                      onClick={async () => {
-                        const r = await apiFetch('/api/admin/settings', {
-                          method: 'POST',
-                          body: JSON.stringify({ [item.group]: { [item.key]: !val } }),
-                        });
-                        if (r.ok) setConfig(r.config);
-                      }}
-                      className="w-full p-2.5 rounded-xl bg-white/5 hover:bg-white/10 flex items-center justify-between text-xs font-bold"
-                    >
-                      <span>{item.label}</span>
-                      <span className={val ? 'text-emerald-400' : 'text-red-400'}>
-                        {val ? 'ENABLED' : 'DISABLED'}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
+              {isOwner && (
+                <div className="rounded-2xl bg-[#0c0e1a] border border-purple-500/30 p-5 space-y-2.5">
+                  <h3 className="font-display text-base font-extrabold text-purple-300 mb-2">
+                    Feature & Rule Toggles
+                  </h3>
+                  {[
+                    { key: 'onlineMode', label: 'Play Online Mode', group: 'features' },
+                    { key: 'friendsMode', label: 'Play With Friends Mode', group: 'features' },
+                    { key: 'videoRooms', label: 'Video Call Rooms', group: 'features' },
+                    { key: 'voiceChat', label: 'Voice Chat', group: 'features' },
+                    { key: 'gifts', label: 'Popping Emoji Gifts', group: 'features' },
+                    { key: 'chat', label: 'Friends Chat', group: 'features' },
+                    { key: 'tripleSixForfeit', label: 'Triple-6 Forfeits Turn', group: 'rules' },
+                    { key: 'autoMoveSingle', label: 'Auto-Step Single Legal Cork', group: 'rules' },
+                  ].map((item) => {
+                    const val = Boolean(config[item.group]?.[item.key]);
+                    return (
+                      <button
+                        key={item.key}
+                        type="button"
+                        onClick={async () => {
+                          const r = await apiFetch('/api/admin/settings', {
+                            method: 'POST',
+                            body: JSON.stringify({ [item.group]: { [item.key]: !val } }),
+                          });
+                          if (r.ok) setConfig(r.config);
+                        }}
+                        className="w-full p-2.5 rounded-xl bg-white/5 hover:bg-white/10 flex items-center justify-between text-xs font-bold"
+                      >
+                        <span>{item.label}</span>
+                        <span className={val ? 'text-emerald-400' : 'text-red-400'}>
+                          {val ? 'ENABLED' : 'DISABLED'}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           )}
 
@@ -2665,7 +2695,7 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
                   </div>
                   {staffRole === 'admin' ? (
                     <div className="rounded-xl bg-sky-950/35 border border-sky-500/30 p-2.5 text-[11px] text-sky-200 leading-relaxed">
-                      <strong>Normal Admin fixed permissions:</strong> Rename player • Transfer coins &amp; Remove -500 coins • Suspend 1 hr • Reset Daily Login &amp; 12h Spin progress • View &amp; Resolve player problems/feedback • Upload Home &amp; In-Game music. All other settings &amp; logs stay locked to Super Admin.
+                      <strong>Normal Admin fixed permissions:</strong> Rename player • Transfer coins &amp; Remove -500 coins • Suspend 1 hr • Reset Daily Login &amp; 12h Spin progress • View &amp; Resolve feedback • Upload Home &amp; In-Game music • Upload Avatars (Basic/Rare/Epic/Legendary — only Super Admin sets Avatar/Theme prices) • Game Economy &amp; Transactions • Live Announcements only. Timer, Maintenance, Bans, Rooms, Security &amp; Staff stay locked to Super Admin.
                     </div>
                   ) : (
                     <div className="grid grid-cols-2 gap-1.5 text-[11px] text-slate-300">

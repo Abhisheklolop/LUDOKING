@@ -245,6 +245,60 @@ test('Normal Admin strict RBAC, Player Feedback workflow, and Super Admin Image 
     ).json();
     assert.equal(claim2.ok, true);
 
+    // 6b. Normal Admin CAN upload Avatars by category (auto default price), access Economy, & post Announcement
+    const adminAvUpload = await (
+      await fetch(`${SERVER_URL}/api/admin/avatars`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+        body: JSON.stringify({ name: 'Storm Ninja', category: 'epic', image: '🥷' }),
+      })
+    ).json();
+    assert.equal(adminAvUpload.ok, true);
+    assert.equal(adminAvUpload.avatar.category, 'epic');
+    assert.equal(adminAvUpload.avatar.price, 6000);
+
+    // Normal Admin CANNOT set custom price on new avatar or change price of existing avatar
+    const adminCustomAvPrice = await fetch(`${SERVER_URL}/api/admin/avatars`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({ name: 'Cheat Av', category: 'epic', price: 5100, image: '🥷' }),
+    });
+    assert.equal(adminCustomAvPrice.status, 403);
+
+    const adminPatchAvPrice = await fetch(`${SERVER_URL}/api/admin/avatars/${adminAvUpload.avatar.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({ price: 9900 }),
+    });
+    assert.equal(adminPatchAvPrice.status, 403);
+
+    // Normal Admin CAN access Game Economy (transactions & rewards) and ONLY Announcement in Game Settings
+    const adminTxRes = await (
+      await fetch(`${SERVER_URL}/api/admin/transactions`, {
+        headers: { Authorization: `Bearer ${adminToken}` },
+      })
+    ).json();
+    assert.equal(adminTxRes.ok, true);
+
+    const adminRewardsRes = await (
+      await fetch(`${SERVER_URL}/api/admin/economy/rewards`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+        body: JSON.stringify({ spinPrizes: [300, 600, 450, 1200, 350, 850] }),
+      })
+    ).json();
+    assert.equal(adminRewardsRes.ok, true);
+
+    const adminAnnounceRes = await (
+      await fetch(`${SERVER_URL}/api/admin/settings`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+        body: JSON.stringify({ announcement: 'Weekend Tournament Live!' }),
+      })
+    ).json();
+    assert.equal(adminAnnounceRes.ok, true);
+    assert.equal(adminAnnounceRes.config.announcement, 'Weekend Tournament Live!');
+
     // 7. Normal Admin BLOCKED from everything else (403)
     const blockedChecks = [
       fetch(`${SERVER_URL}/api/admin/players/${rahulId}/ban`, {
@@ -257,6 +311,11 @@ test('Normal Admin strict RBAC, Player Feedback workflow, and Super Admin Image 
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
         body: JSON.stringify({ name: 'Hacker', customBackdrop: SAMPLE_PNG_DATA_URL, price: 1000 }),
       }),
+      fetch(`${SERVER_URL}/api/admin/themes/jungle`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+        body: JSON.stringify({ price: 9999 }),
+      }),
       fetch(`${SERVER_URL}/api/admin/video-voice`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
@@ -266,6 +325,11 @@ test('Normal Admin strict RBAC, Player Feedback workflow, and Super Admin Image 
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
         body: JSON.stringify({ maintenanceMode: true }),
+      }),
+      fetch(`${SERVER_URL}/api/admin/settings`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+        body: JSON.stringify({ turnDurationSec: 25 }),
       }),
       fetch(`${SERVER_URL}/api/admin/security/moderators`, {
         method: 'POST',
