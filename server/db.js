@@ -129,6 +129,12 @@ export class DataStore {
           manageEconomy: true,
           manageAnnouncement: true,
         };
+        if (!Number.isFinite(Number(adm.coinBudget))) {
+          adm.coinBudget = 10000;
+        }
+        if (!Number.isFinite(Number(adm.coinSpent))) {
+          adm.coinSpent = 0;
+        }
       }
     }
     if (!Array.isArray(this.state.avatars) || this.state.avatars.length === 0) {
@@ -433,13 +439,17 @@ export class DataStore {
     return entry;
   }
 
-  async addTransaction({ playerId, amount, reason, actor = 'system' }) {
+  async addTransaction({ playerId, playerName = '', amount, reason, actor = 'system', actorId = null, actorRole = null }) {
+    const resolvedPlayerName = String(playerName || this.state.players?.[playerId]?.name || '').slice(0, 32);
     const entry = {
       id: `tx_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
       playerId,
+      playerName: resolvedPlayerName,
       amount: Number(amount),
       reason: String(reason || 'adjustment').slice(0, 100),
       actor,
+      actorId,
+      actorRole,
       createdAt: Date.now(),
     };
     this.state.transactions.unshift(entry);

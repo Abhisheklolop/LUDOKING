@@ -45,6 +45,8 @@ interface AdminUser {
   id: string;
   username: string;
   role: 'super_admin' | 'admin' | 'moderator';
+  coinBudget?: number | null;
+  coinSpent?: number;
   permissions: {
     viewRooms?: boolean;
     manageReports?: boolean;
@@ -186,6 +188,11 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
   const [musicUrlDraft, setMusicUrlDraft] = useState<{ home: string; game: string }>({ home: '', game: '' });
   const [coinAmountByPlayer, setCoinAmountByPlayer] = useState<Record<string, string>>({});
   const [transactions, setTransactions] = useState<any[]>([]);
+  const [adminBudgets, setAdminBudgets] = useState<any[]>([]);
+  const [budgetDraftByAdmin, setBudgetDraftByAdmin] = useState<Record<string, string>>({});
+  const [txViewFilter, setTxViewFilter] = useState<'all' | 'admin_only'>('all');
+  const [txAdminFilter, setTxAdminFilter] = useState('all');
+  const [newAdminBudget, setNewAdminBudget] = useState(10000);
   const [securityData, setSecurityData] = useState<any>(null);
 
   // Forms state
@@ -305,7 +312,16 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
       if (res.ok && res.music) setMusicState(res.music);
     } else if (activeTab === 'economy' && (isOwner || admin.role === 'admin' || admin.permissions?.manageEconomy)) {
       const res = await apiFetch('/api/admin/transactions');
-      if (res.ok) setTransactions(res.transactions || []);
+      if (res.ok) {
+        setTransactions(res.transactions || []);
+        const budgets = res.adminBudgets || [];
+        setAdminBudgets(budgets);
+        const drafts: Record<string, string> = {};
+        for (const b of budgets) {
+          drafts[b.id] = String(b.coinBudget ?? 0);
+        }
+        setBudgetDraftByAdmin(drafts);
+      }
     } else if (activeTab === 'security' && isOwner) {
       const res = await apiFetch('/api/admin/security/logs');
       if (res.ok) setSecurityData(res);
@@ -672,6 +688,22 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
           {/* ---------------- PLAYER MANAGEMENT ---------------- */}
           {activeTab === 'players' && (
             <div className="space-y-4">
+              {isNormalAdmin && admin.coinBudget !== null && admin.coinBudget !== undefined && (
+                <div className="rounded-2xl bg-[#0c0e1a] border border-emerald-400/35 px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <div className="font-bold text-slate-200 flex items-center gap-2">
+                    <Coins className="w-4 h-4 text-amber-300" />
+                    Your Coin Transfer Budget (Set by Super Admin):
+                  </div>
+                  <div className="flex flex-wrap items-center gap-3 font-extrabold">
+                    <span className="text-sky-300">Spent: {Number(admin.coinSpent || 0).toLocaleString()} 🪙</span>
+                    <span className="text-amber-300">Limit: {Number(admin.coinBudget || 0).toLocaleString()} 🪙</span>
+                    <span className="px-2.5 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/40 text-emerald-300">
+                      Remaining: {Math.max(0, Number(admin.coinBudget || 0) - Number(admin.coinSpent || 0)).toLocaleString()} 🪙
+                    </span>
+                  </div>
+                </div>
+              )}
+
               <div className="flex flex-wrap gap-2">
                 <div className="relative flex-1 min-w-[200px]">
                   <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
@@ -913,6 +945,13 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
                                       body: JSON.stringify({ delta: amt, reason: 'Admin Coin Transfer' }),
                                     });
                                     if (r.ok) {
+                                      if (typeof r.coinSpent === 'number') {
+                                        setAdmin((curr) =>
+                                          curr
+                                            ? { ...curr, coinSpent: r.coinSpent, coinBudget: r.coinBudget ?? curr.coinBudget }
+                                            : curr
+                                        );
+                                      }
                                       showNotice(`Transferred +${amt.toLocaleString()} coins to ${pl.name}`);
                                       loadTabData();
                                     } else {
@@ -2427,26 +2466,185 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
                 </button>
               </div>
 
-              <div className="rounded-2xl bg-[#0c0e1a] border border-purple-500/30 p-5">
-                <h3 className="font-display text-base font-extrabold text-sky-300 mb-3">
-                  Coin Transaction History
-                </h3>
-                <div className="space-y-1.5 max-h-80 overflow-y-auto">
-                  {transactions.length === 0 && (
-                    <div className="text-xs text-slate-500">No coin transactions logged yet.</div>
-                  )}
-                  {transactions.map((tx) => (
-                    <div key={tx.id} className="flex items-center justify-between text-xs bg-white/5 px-3 py-2 rounded-lg">
-                      <div>
-                        <span className="font-mono text-sky-300">{tx.playerId}</span>
-                        <span className="text-slate-300 ml-2">{tx.reason}</span>
-                        <span className="text-slate-500 ml-2">by {tx.actor}</span>
+              {/* Admin Coin Budgets (Super Admin sets budget per Normal Admin; Normal Admin sees remaining) */}
+              <div className="rounded-2xl bg-[#0c0e1a] border border-emerald-400/35 p-5 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="font-display text-base font-extrabold text-emerald-300 flex items-center gap-2">
+                    <Coins className="w-4 h-4 text-amber-300" />
+                    {isOwner ? 'Normal Admin Coin Budgets (Super Admin Control)' : 'Your Coin Transfer Budget'}
+                  </h3>
+                  <span className="text-[11px] text-slate-400">
+                    Controls how many +coins a Normal Admin can send to players
+                  </span>
+                </div>
+
+                {adminBudgets.length === 0 ? (
+                  <div className="text-xs text-slate-500">
+                    No Normal Admin accounts yet. Create one in Security &amp; Logs to assign a coin budget.
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    {adminBudgets.map((b) => (
+                      <div
+                        key={b.id}
+                        className="flex flex-wrap items-center justify-between gap-3 bg-white/5 border border-white/10 px-3.5 py-2.5 rounded-xl text-xs"
+                      >
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-extrabold text-white">{b.username}</span>
+                          {!b.active && <span className="text-[10px] font-bold text-red-400">DISABLED</span>}
+                          <span className="px-2 py-0.5 rounded-full bg-sky-500/15 text-sky-300 font-bold">
+                            Spent: {Number(b.coinSpent || 0).toLocaleString()} 🪙
+                          </span>
+                          <span className="px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-300 font-bold">
+                            Budget: {Number(b.coinBudget || 0).toLocaleString()} 🪙
+                          </span>
+                          <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 font-extrabold">
+                            Remaining: {Number(b.remaining || 0).toLocaleString()} 🪙
+                          </span>
+                        </div>
+
+                        {isOwner && (
+                          <div className="flex flex-wrap items-center gap-2">
+                            <input
+                              type="number"
+                              min={0}
+                              max={100000000}
+                              step={500}
+                              value={budgetDraftByAdmin[b.id] ?? String(b.coinBudget ?? 0)}
+                              onChange={(e) =>
+                                setBudgetDraftByAdmin((prev) => ({ ...prev, [b.id]: e.target.value }))
+                              }
+                              className="w-28 px-2.5 py-1.5 rounded-lg bg-[#06070f] border border-purple-500/35 text-xs font-bold text-amber-300"
+                            />
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                const val = Math.trunc(Number(budgetDraftByAdmin[b.id] ?? b.coinBudget));
+                                const r = await apiFetch(`/api/admin/economy/admin-budget/${b.id}`, {
+                                  method: 'POST',
+                                  body: JSON.stringify({ coinBudget: val }),
+                                });
+                                if (r.ok) {
+                                  showNotice(`Set ${b.username}'s budget to ${val.toLocaleString()} coins`);
+                                  loadTabData();
+                                } else {
+                                  showNotice(r.error || 'Could not update budget');
+                                }
+                              }}
+                              className="px-3 py-1.5 rounded-lg bg-sky-500 text-slate-950 font-extrabold text-[11px]"
+                            >
+                              Set Budget
+                            </button>
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                const r = await apiFetch(`/api/admin/economy/admin-budget/${b.id}`, {
+                                  method: 'POST',
+                                  body: JSON.stringify({ resetSpent: true }),
+                                });
+                                if (r.ok) {
+                                  showNotice(`Reset spent counter for ${b.username}`);
+                                  loadTabData();
+                                }
+                              }}
+                              className="px-2.5 py-1.5 rounded-lg bg-amber-500/20 border border-amber-400/40 text-amber-300 font-bold text-[11px]"
+                            >
+                              Reset Spent
+                            </button>
+                          </div>
+                        )}
                       </div>
-                      <span className={`font-extrabold ${tx.amount >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>
-                        {tx.amount >= 0 ? `+${tx.amount}` : tx.amount} 🪙
-                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="rounded-2xl bg-[#0c0e1a] border border-purple-500/30 p-5 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="font-display text-base font-extrabold text-sky-300">
+                    Admin Coin Spend &amp; Transfer History
+                  </h3>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div className="flex rounded-xl overflow-hidden border border-purple-500/30 bg-[#06070f]">
+                      <button
+                        type="button"
+                        onClick={() => setTxViewFilter('all')}
+                        className={`px-3 py-1.5 text-[11px] font-bold ${
+                          txViewFilter === 'all' ? 'bg-purple-600 text-white' : 'text-slate-400 hover:text-white'
+                        }`}
+                      >
+                        All Coins
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setTxViewFilter('admin_only')}
+                        className={`px-3 py-1.5 text-[11px] font-bold ${
+                          txViewFilter === 'admin_only' ? 'bg-purple-600 text-white' : 'text-slate-400 hover:text-white'
+                        }`}
+                      >
+                        Admin Transfers Only
+                      </button>
                     </div>
-                  ))}
+                    <select
+                      value={txAdminFilter}
+                      onChange={(e) => setTxAdminFilter(e.target.value)}
+                      className="px-2.5 py-1.5 rounded-xl bg-[#06070f] border border-purple-500/30 text-[11px] font-bold text-white"
+                    >
+                      <option value="all">All Actors</option>
+                      {Array.from(
+                        new Set(
+                          transactions
+                            .filter((t) => t.actor && t.actor !== 'system')
+                            .map((t) => String(t.actor))
+                        )
+                      ).map((actorName) => (
+                        <option key={actorName} value={actorName}>
+                          Admin: {actorName}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                <div className="space-y-1.5 max-h-80 overflow-y-auto">
+                  {(() => {
+                    const filteredTx = transactions.filter((tx) => {
+                      if (txViewFilter === 'admin_only' && (!tx.actor || tx.actor === 'system')) return false;
+                      if (txAdminFilter !== 'all' && tx.actor !== txAdminFilter) return false;
+                      return true;
+                    });
+                    if (filteredTx.length === 0) {
+                      return <div className="text-xs text-slate-500">No matching coin transactions logged yet.</div>;
+                    }
+                    return filteredTx.map((tx) => (
+                      <div
+                        key={tx.id}
+                        className="flex flex-wrap items-center justify-between gap-2 text-xs bg-white/5 px-3 py-2 rounded-lg"
+                      >
+                        <div>
+                          <span className="font-bold text-amber-300">
+                            {tx.actor === 'system' ? 'System' : `Admin: ${tx.actor}`}
+                          </span>
+                          {tx.actorRole && (
+                            <span className="ml-1.5 px-1.5 py-0.5 rounded bg-purple-500/20 text-purple-200 text-[9px] uppercase font-bold">
+                              {tx.actorRole === 'super_admin' ? 'Owner' : tx.actorRole}
+                            </span>
+                          )}
+                          <span className="text-slate-400 mx-1.5">→</span>
+                          <span className="font-bold text-white">
+                            {tx.playerName ? `${tx.playerName} (${tx.playerId})` : tx.playerId}
+                          </span>
+                          <span className="text-slate-300 ml-2">• {tx.reason}</span>
+                          <span className="text-slate-500 ml-2 text-[10px]">
+                            {tx.createdAt ? new Date(tx.createdAt).toLocaleString() : ''}
+                          </span>
+                        </div>
+                        <span className={`font-extrabold ${tx.amount >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>
+                          {tx.amount >= 0 ? `+${Number(tx.amount).toLocaleString()}` : Number(tx.amount).toLocaleString()} 🪙
+                        </span>
+                      </div>
+                    ));
+                  })()}
                 </div>
               </div>
             </div>
@@ -2694,8 +2892,24 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
                     />
                   </div>
                   {staffRole === 'admin' ? (
-                    <div className="rounded-xl bg-sky-950/35 border border-sky-500/30 p-2.5 text-[11px] text-sky-200 leading-relaxed">
-                      <strong>Normal Admin fixed permissions:</strong> Rename player • Transfer coins &amp; Remove -500 coins • Suspend 1 hr • Reset Daily Login &amp; 12h Spin progress • View &amp; Resolve feedback • Upload Home &amp; In-Game music • Upload Avatars (Basic/Rare/Epic/Legendary — only Super Admin sets Avatar/Theme prices) • Game Economy &amp; Transactions • Live Announcements only. Timer, Maintenance, Bans, Rooms, Security &amp; Staff stay locked to Super Admin.
+                    <div className="space-y-2">
+                      <div>
+                        <label className="block text-[11px] font-bold text-slate-400 mb-1">
+                          Coin Transfer Budget for this Admin (coins)
+                        </label>
+                        <input
+                          type="number"
+                          min={0}
+                          max={100000000}
+                          step={500}
+                          value={newAdminBudget}
+                          onChange={(e) => setNewAdminBudget(Number(e.target.value))}
+                          className="w-full px-3 py-2 rounded-xl bg-[#06070f] border border-emerald-400/35 text-xs font-bold text-amber-300"
+                        />
+                      </div>
+                      <div className="rounded-xl bg-sky-950/35 border border-sky-500/30 p-2.5 text-[11px] text-sky-200 leading-relaxed">
+                        <strong>Normal Admin fixed permissions:</strong> Rename player • Transfer coins (within budget set above) &amp; Remove -500 coins • Suspend 1 hr • Reset Daily Login &amp; 12h Spin progress • View &amp; Resolve feedback • Upload Home &amp; In-Game music • Upload Avatars (Basic/Rare/Epic/Legendary — only Super Admin sets Avatar/Theme prices) • Game Economy &amp; Transactions • Live Announcements only. Timer, Maintenance, Bans, Rooms, Security &amp; Staff stay locked to Super Admin.
+                      </div>
                     </div>
                   ) : (
                     <div className="grid grid-cols-2 gap-1.5 text-[11px] text-slate-300">
@@ -2729,6 +2943,7 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
                           password: modPassword,
                           role: staffRole,
                           permissions: modPerms,
+                          ...(staffRole === 'admin' ? { coinBudget: newAdminBudget } : {}),
                         }),
                       });
                       if (r.ok) {
@@ -2761,6 +2976,11 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
                         <span className="px-2 py-0.5 rounded-full bg-purple-500/20 text-purple-200 text-[10px] uppercase">
                           {a.role === 'admin' ? 'Normal Admin' : a.role}
                         </span>
+                        {a.role === 'admin' && (
+                          <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-400/30 text-emerald-300 text-[10px] font-bold">
+                            Budget: {Number(a.coinSpent || 0).toLocaleString()} / {Number(a.coinBudget ?? 0).toLocaleString()} 🪙
+                          </span>
+                        )}
                         {!a.active && <span className="text-red-400 font-bold">DISABLED</span>}
                       </div>
                       {a.role !== 'super_admin' && (

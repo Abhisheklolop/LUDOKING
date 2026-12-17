@@ -696,6 +696,8 @@ export function createApiRouter({
         username: admin.username,
         role: admin.role,
         permissions: admin.permissions,
+        coinBudget: admin.role === 'admin' ? Number(admin.coinBudget ?? 10000) : null,
+        coinSpent: admin.role === 'admin' ? Number(admin.coinSpent || 0) : 0,
       },
     });
   });
@@ -714,6 +716,8 @@ export function createApiRouter({
         username: req.admin.username,
         role: req.admin.role,
         permissions: req.admin.permissions,
+        coinBudget: req.admin.role === 'admin' ? Number(req.admin.coinBudget ?? 10000) : null,
+        coinSpent: req.admin.role === 'admin' ? Number(req.admin.coinSpent || 0) : 0,
       },
     });
   });
@@ -1093,10 +1097,34 @@ export function createApiRouter({
     if (!Number.isFinite(delta) || delta === 0) {
       return res.status(400).json({ ok: false, error: 'Non-zero integer coin delta required.' });
     }
+
+    const isOwner = req.admin.role === 'super_admin';
+    if (!isOwner && delta > 0) {
+      const budget = Math.max(0, Number(req.admin.coinBudget ?? 0));
+      const spent = Math.max(0, Number(req.admin.coinSpent || 0));
+      const remaining = Math.max(0, budget - spent);
+      if (spent + delta > budget) {
+        return res.status(403).json({
+          ok: false,
+          error: `Coin transfer exceeds your budget set by Super Admin. Remaining budget: ${remaining.toLocaleString()} coins.`,
+        });
+      }
+      req.admin.coinSpent = spent + delta;
+      await db.saveKey('admins');
+    }
+
     const nextCoins = Math.max(0, player.coins + delta);
     const updated = await db.upsertPlayer(playerId, { coins: nextCoins });
     const reason = String(req.body?.reason || (delta > 0 ? 'Admin Coin Transfer' : 'Admin Coin Removal')).slice(0, 100);
-    await db.addTransaction({ playerId, amount: delta, reason, actor: req.admin.username });
+    await db.addTransaction({
+      playerId,
+      playerName: player.name,
+      amount: delta,
+      reason,
+      actor: req.admin.username,
+      actorId: req.admin.id,
+      actorRole: req.admin.role,
+    });
 
     for (const room of rooms.values()) {
       const seat = room.players.find((p) => p.playerId === playerId);
@@ -1106,8 +1134,13 @@ export function createApiRouter({
       }
     }
 
-    await audit(req, 'ADJUST_COINS', playerId, `${delta > 0 ? '+' : ''}${delta} (${reason})`);
-    res.json({ ok: true, player: updated });
+    await audit(req, 'ADJUST_COINS', playerId, `${delta > 0 ? '+' : ''}${delta} to ${player.name} (${reason})`);
+    res.json({
+      ok: true,
+      player: updated,
+      coinBudget: isOwner ? null : Number(req.admin.coinBudget ?? 0),
+      coinSpent: isOwner ? 0 : Number(req.admin.coinSpent || 0),
+    });
   });
 
   router.post('/admin/players/:playerId/reset-spin', requireAdminAuth, requirePerm('resetProgress'), async (req, res) => {
@@ -1162,8 +1195,63 @@ export function createApiRouter({
     res.json({ ok: true, config: getPublicConfig(updated) });
   });
 
-  router.get('/admin/transactions', requireAdminAuth, requirePerm('manageEconomy'), (_req, res) => {
-    res.json({ ok: true, transactions: db.state.transactions });
+  router.get('/admin/transactions', requireAdminAuth, requirePerm('manageEconomy'), (req, res) => {
+    const isOwner = req.admin.role === 'super_admin';
+    const adminBudgets = (db.state.admins || [])
+      .filter((a) => a.role === 'admin' && (isOwner || a.id === req.admin.id))
+      .map((a) => {
+        const coinBudget = Math.max(0, Number(a.coinBudget ?? 10000));
+        const coinSpent = Math.max(0, Number(a.coinSpent || 0));
+        return {
+          id: a.id,
+          username: a.username,
+          active: a.active,
+          coinBudget,
+          coinSpent,
+          remaining: Math.max(0, coinBudget - coinSpent),
+        };
+      });
+    res.json({
+      ok: true,
+      transactions: db.state.transactions,
+      adminBudgets,
+    });
+  });
+
+  router.post('/admin/economy/admin-budget/:id', requireAdminAuth, requireSuperAdmin, async (req, res) => {
+    const account = db.state.admins.find((a) => a.id === req.params.id && a.role === 'admin');
+    if (!account) return res.status(404).json({ ok: false, error: 'Normal Admin account not found.' });
+
+    if (req.body?.coinBudget !== undefined) {
+      const raw = Math.trunc(Number(req.body.coinBudget));
+      if (!Number.isFinite(raw) || raw < 0 || raw > 100000000) {
+        return res.status(400).json({ ok: false, error: 'Coin budget must be between 0 and 100,000,000.' });
+      }
+      account.coinBudget = raw;
+    }
+    if (req.body?.resetSpent) {
+      account.coinSpent = 0;
+    }
+    await db.saveKey('admins');
+    await audit(
+      req,
+      'SET_ADMIN_BUDGET',
+      account.username,
+      `budget=${account.coinBudget}, spent=${account.coinSpent || 0}`
+    );
+    const coinBudget = Math.max(0, Number(account.coinBudget ?? 0));
+    const coinSpent = Math.max(0, Number(account.coinSpent || 0));
+    res.json({
+      ok: true,
+      adminBudget: {
+        id: account.id,
+        username: account.username,
+        active: account.active,
+        coinBudget,
+        coinSpent,
+        remaining: Math.max(0, coinBudget - coinSpent),
+      },
+    });
   });
 
   /* ---------------- GAME SETTINGS (ANNOUNCEMENT FOR ADMIN + ALL SETTINGS FOR SUPER ADMIN) ---------------- */
@@ -1220,6 +1308,8 @@ export function createApiRouter({
       role: a.role,
       active: a.active,
       permissions: a.permissions,
+      coinBudget: a.role === 'admin' ? Number(a.coinBudget ?? 10000) : null,
+      coinSpent: a.role === 'admin' ? Number(a.coinSpent || 0) : 0,
       createdAt: a.createdAt,
     }));
     const now = Date.now();
@@ -1297,6 +1387,9 @@ export function createApiRouter({
           manageEconomy: false,
           manageAnnouncement: false,
         };
+    const initialBudget = isNormalAdmin
+      ? Math.max(0, Math.min(100000000, Math.trunc(Number(req.body?.coinBudget ?? 10000) || 0)))
+      : null;
     const account = {
       id: `${isNormalAdmin ? 'adm' : 'mod'}_${crypto.randomBytes(6).toString('hex')}`,
       username,
@@ -1304,6 +1397,7 @@ export function createApiRouter({
       role: requestedRole,
       active: true,
       permissions,
+      ...(isNormalAdmin ? { coinBudget: initialBudget, coinSpent: 0 } : {}),
       createdAt: Date.now(),
     };
     db.state.admins.push(account);
@@ -1312,7 +1406,7 @@ export function createApiRouter({
       req,
       isNormalAdmin ? 'CREATE_NORMAL_ADMIN' : 'CREATE_MODERATOR',
       account.username,
-      JSON.stringify(account.permissions)
+      `${JSON.stringify(account.permissions)}${isNormalAdmin ? ` budget=${initialBudget}` : ''}`
     );
     res.json({
       ok: true,
@@ -1322,6 +1416,7 @@ export function createApiRouter({
         role: account.role,
         active: account.active,
         permissions: account.permissions,
+        ...(isNormalAdmin ? { coinBudget: initialBudget, coinSpent: 0 } : {}),
       },
     });
   });

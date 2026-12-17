@@ -106,16 +106,22 @@ test('Normal Admin strict RBAC, Player Feedback workflow, and Super Admin Image 
     assert.equal(goodFb.feedback.status, 'open');
     const feedbackId = goodFb.feedback.id;
 
-    // 4. Super Admin creates Normal Admin & Moderator (only Super Admin can create them)
+    // 4. Super Admin creates Normal Admin & Moderator (only Super Admin can create them & set coin budget)
     const createNormalAdmin = await (
       await fetch(`${SERVER_URL}/api/admin/security/moderators`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${ownerToken}` },
-        body: JSON.stringify({ username: 'staffadmin', password: 'AdminUser!123', role: 'admin' }),
+        body: JSON.stringify({
+          username: 'staffadmin',
+          password: 'AdminUser!123',
+          role: 'admin',
+          coinBudget: 2500,
+        }),
       })
     ).json();
     assert.equal(createNormalAdmin.ok, true);
     assert.equal(createNormalAdmin.moderator.role, 'admin');
+    assert.equal(createNormalAdmin.moderator.coinBudget, 2500);
 
     const adminLogin = await (
       await fetch(`${SERVER_URL}/api/admin/login`, {
@@ -126,6 +132,8 @@ test('Normal Admin strict RBAC, Player Feedback workflow, and Super Admin Image 
     ).json();
     assert.equal(adminLogin.ok, true);
     assert.equal(adminLogin.admin.role, 'admin');
+    assert.equal(adminLogin.admin.coinBudget, 2500);
+    assert.equal(adminLogin.admin.coinSpent, 0);
     const adminToken = adminLogin.token;
 
     // 5. Normal Admin CAN view feedback & resolve player problems
@@ -148,7 +156,7 @@ test('Normal Admin strict RBAC, Player Feedback workflow, and Super Admin Image 
     assert.equal(resolvedFb.feedback.status, 'resolved');
     assert.equal(resolvedFb.feedback.resolvedBy, 'staffadmin');
 
-    // 6. Normal Admin CAN rename, transfer coins, remove -500 coins, suspend 1h, reset daily login & spin
+    // 6. Normal Admin CAN rename, transfer coins (within budget), remove -500 coins, suspend 1h, reset daily login & spin
     const renameRes = await (
       await fetch(`${SERVER_URL}/api/admin/players/${rahulId}/rename`, {
         method: 'POST',
@@ -169,6 +177,38 @@ test('Normal Admin strict RBAC, Player Feedback workflow, and Super Admin Image 
     ).json();
     assert.equal(addCoinsRes.ok, true);
     assert.equal(addCoinsRes.player.coins, startCoins + 2000);
+    assert.equal(addCoinsRes.coinSpent, 2000);
+
+    // Next +1000 exceeds 2500 budget (remaining = 500) -> 403
+    const overBudget = await fetch(`${SERVER_URL}/api/admin/players/${rahulId}/coins`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({ delta: 1000, reason: 'Too Big' }),
+    });
+    assert.equal(overBudget.status, 403);
+
+    // Normal Admin cannot raise their own budget -> 403
+    const selfRaiseBudget = await fetch(
+      `${SERVER_URL}/api/admin/economy/admin-budget/${createNormalAdmin.moderator.id}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+        body: JSON.stringify({ coinBudget: 999999 }),
+      }
+    );
+    assert.equal(selfRaiseBudget.status, 403);
+
+    // Super Admin CAN raise budget to 5000; Normal Admin transfer works again
+    const ownerSetBudget = await (
+      await fetch(`${SERVER_URL}/api/admin/economy/admin-budget/${createNormalAdmin.moderator.id}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${ownerToken}` },
+        body: JSON.stringify({ coinBudget: 5000 }),
+      })
+    ).json();
+    assert.equal(ownerSetBudget.ok, true);
+    assert.equal(ownerSetBudget.adminBudget.coinBudget, 5000);
+    assert.equal(ownerSetBudget.adminBudget.remaining, 3000);
 
     const subCoinsRes = await (
       await fetch(`${SERVER_URL}/api/admin/players/${rahulId}/coins`, {
@@ -179,6 +219,20 @@ test('Normal Admin strict RBAC, Player Feedback workflow, and Super Admin Image 
     ).json();
     assert.equal(subCoinsRes.ok, true);
     assert.equal(subCoinsRes.player.coins, startCoins + 1500);
+
+    // History records which admin spent/sent coins to which player
+    const ownerTx = await (
+      await fetch(`${SERVER_URL}/api/admin/transactions`, {
+        headers: { Authorization: `Bearer ${ownerToken}` },
+      })
+    ).json();
+    assert.equal(ownerTx.ok, true);
+    assert.ok(
+      ownerTx.transactions.some(
+        (t) => t.actor === 'staffadmin' && t.actorRole === 'admin' && t.playerId === rahulId && t.playerName === 'RahulPro' && t.amount === 2000
+      )
+    );
+    assert.ok(ownerTx.adminBudgets.some((b) => b.username === 'staffadmin' && b.coinSpent === 2000 && b.coinBudget === 5000));
 
     const suspRes = await (
       await fetch(`${SERVER_URL}/api/admin/players/${rahulId}/suspend`, {
