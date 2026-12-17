@@ -4,6 +4,7 @@ import {
   AlertTriangle,
   ArrowLeft,
   Ban,
+  CheckCircle2,
   Coins,
   Crown,
   DoorClosed,
@@ -17,6 +18,7 @@ import {
   Lock,
   LogOut,
   Menu,
+  MessageSquare,
   Mic,
   Palette,
   RefreshCw,
@@ -40,13 +42,15 @@ import { AvatarDisplay } from './AvatarDisplay';
 interface AdminUser {
   id: string;
   username: string;
-  role: 'super_admin' | 'moderator';
+  role: 'super_admin' | 'admin' | 'moderator';
   permissions: {
     viewRooms?: boolean;
     manageReports?: boolean;
     muteSuspend?: boolean;
     closeRooms?: boolean;
     renamePlayers?: boolean;
+    adjustCoins?: boolean;
+    resetProgress?: boolean;
   };
 }
 
@@ -57,6 +61,7 @@ type AdminTab =
   | 'themes'
   | 'rooms'
   | 'reports'
+  | 'feedback'
   | 'video'
   | 'economy'
   | 'settings'
@@ -85,6 +90,36 @@ async function fileToResizedAvatarDataUrl(file: File): Promise<string> {
   const sy = (img.height - minSide) / 2;
   ctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, 128, 128);
   return canvas.toDataURL('image/webp', 0.85);
+}
+
+async function fileToResizedThemeDataUrl(file: File): Promise<string> {
+  const reader = new FileReader();
+  const rawUrl: string = await new Promise((resolve, reject) => {
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(new Error('Failed to read image file.'));
+    reader.readAsDataURL(file);
+  });
+  const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+    const el = new Image();
+    el.onload = () => resolve(el);
+    el.onerror = () => reject(new Error('Invalid image format.'));
+    el.src = rawUrl;
+  });
+  const maxDim = 760;
+  const scale = Math.min(1, maxDim / Math.max(img.width || maxDim, img.height || maxDim));
+  const w = Math.max(120, Math.round((img.width || maxDim) * scale));
+  const h = Math.max(120, Math.round((img.height || maxDim) * scale));
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return rawUrl;
+  ctx.drawImage(img, 0, 0, w, h);
+  let out = canvas.toDataURL('image/webp', 0.82);
+  if (out.length > 380_000) {
+    out = canvas.toDataURL('image/jpeg', 0.72);
+  }
+  return out;
 }
 
 const ADMIN_TOKEN_KEY = 'ludo_admin_session_token_v1';
@@ -127,9 +162,19 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
   const [themePriceDrafts, setThemePriceDrafts] = useState<Record<string, number>>({});
   const [themeOwnersModal, setThemeOwnersModal] = useState<any | null>(null);
   const [themePlayerSearch, setThemePlayerSearch] = useState('');
+  const [newThemeName, setNewThemeName] = useState('');
+  const [newThemeCategory, setNewThemeCategory] = useState<'premium' | 'royal' | 'classic'>('premium');
+  const [newThemePrice, setNewThemePrice] = useState(5000);
+  const [newThemeFrame, setNewThemeFrame] = useState('#f7c331');
+  const [newThemeImage, setNewThemeImage] = useState('');
+  const [newThemeDesc, setNewThemeDesc] = useState('');
 
   const [rooms, setRooms] = useState<any[]>([]);
   const [reports, setReports] = useState<any[]>([]);
+  const [feedbacks, setFeedbacks] = useState<any[]>([]);
+  const [feedbackFilter, setFeedbackFilter] = useState<'all' | 'open' | 'resolved'>('all');
+  const [feedbackNotes, setFeedbackNotes] = useState<Record<string, string>>({});
+  const [coinAmountByPlayer, setCoinAmountByPlayer] = useState<Record<string, string>>({});
   const [transactions, setTransactions] = useState<any[]>([]);
   const [securityData, setSecurityData] = useState<any>(null);
 
@@ -139,6 +184,7 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
   const [spinInput, setSpinInput] = useState('200,500,350,1000,250,750');
   const [timerSec, setTimerSec] = useState(15);
   const [announcement, setAnnouncement] = useState('');
+  const [staffRole, setStaffRole] = useState<'admin' | 'moderator'>('admin');
   const [modUsername, setModUsername] = useState('');
   const [modPassword, setModPassword] = useState('');
   const [modPerms, setModPerms] = useState({
@@ -241,6 +287,9 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
     } else if (activeTab === 'reports') {
       const res = await apiFetch('/api/admin/reports');
       if (res.ok) setReports(res.reports || []);
+    } else if (activeTab === 'feedback') {
+      const res = await apiFetch('/api/admin/feedback');
+      if (res.ok) setFeedbacks(res.feedbacks || []);
     } else if (activeTab === 'economy' && isOwner) {
       const res = await apiFetch('/api/admin/transactions');
       if (res.ok) setTransactions(res.transactions || []);
@@ -288,6 +337,7 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
   };
 
   const isOwner = admin?.role === 'super_admin';
+  const isNormalAdmin = admin?.role === 'admin';
 
   /* ---------------- SEPARATE ADMIN LOGIN PAGE ---------------- */
   if (!admin) {
@@ -393,21 +443,35 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
   }
 
   const canRenamePlayers = isOwner || Boolean(admin.permissions?.renamePlayers);
+  const canAdjustCoins = isOwner || Boolean(admin.permissions?.adjustCoins);
+  const canMuteSuspend = isOwner || Boolean(admin.permissions?.muteSuspend);
+  const canResetProgress = isOwner || Boolean(admin.permissions?.resetProgress);
+  const canViewRooms = isOwner || Boolean(admin.permissions?.viewRooms);
+  const canManageReports = isOwner || Boolean(admin.permissions?.manageReports);
 
-  const navItems: Array<{ id: AdminTab; label: string; icon: React.ReactNode; ownerOnly?: boolean }> = [
+  const navItems: Array<{
+    id: AdminTab;
+    label: string;
+    icon: React.ReactNode;
+    ownerOnly?: boolean;
+    visible?: boolean;
+  }> = [
     { id: 'dashboard', label: 'Dashboard', icon: <LayoutDashboard className="w-4 h-4" /> },
     { id: 'players', label: 'Player Management', icon: <Users className="w-4 h-4" /> },
+    { id: 'feedback', label: 'Feedback', icon: <MessageSquare className="w-4 h-4" /> },
+    { id: 'reports', label: 'Reports', icon: <Flag className="w-4 h-4" />, visible: canManageReports },
     { id: 'avatars', label: 'Avatar Management', icon: <Sparkles className="w-4 h-4" />, ownerOnly: true },
-    { id: 'themes', label: 'Theme Management', icon: <Palette className="w-4 h-4" /> },
-    { id: 'rooms', label: 'Active Rooms', icon: <Activity className="w-4 h-4" /> },
-    { id: 'reports', label: 'Reports', icon: <Flag className="w-4 h-4" /> },
+    { id: 'themes', label: 'Theme Management', icon: <Palette className="w-4 h-4" />, visible: !isNormalAdmin },
+    { id: 'rooms', label: 'Active Rooms', icon: <Activity className="w-4 h-4" />, visible: canViewRooms },
     { id: 'video', label: 'Video & Voice', icon: <Video className="w-4 h-4" />, ownerOnly: true },
     { id: 'economy', label: 'Game Economy', icon: <Coins className="w-4 h-4" />, ownerOnly: true },
     { id: 'settings', label: 'Game Settings', icon: <Settings className="w-4 h-4" />, ownerOnly: true },
     { id: 'security', label: 'Security & Logs', icon: <ShieldAlert className="w-4 h-4" />, ownerOnly: true },
   ];
 
-  const visibleNav = navItems.filter((item) => !item.ownerOnly || isOwner);
+  const visibleNav = navItems.filter(
+    (item) => (!item.ownerOnly || isOwner) && (item.visible === undefined || item.visible)
+  );
 
   return (
     <div className="min-h-screen bg-[#05050b] text-slate-100 flex flex-col lg:flex-row">
@@ -428,7 +492,7 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
                   LUDO ROYALE
                 </div>
                 <div className="text-[10px] font-bold uppercase tracking-wider text-sky-400">
-                  {isOwner ? 'Super Admin (Owner)' : 'Moderator'}
+                  {isOwner ? 'Super Admin (Owner)' : isNormalAdmin ? 'Admin' : 'Moderator'}
                 </div>
               </div>
             </div>
@@ -463,6 +527,11 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
                   {item.id === 'reports' && stats?.openReports > 0 && (
                     <span className="ml-auto px-1.5 py-0.5 rounded-full bg-red-500 text-white text-[10px]">
                       {stats.openReports}
+                    </span>
+                  )}
+                  {item.id === 'feedback' && stats?.openFeedbacks > 0 && (
+                    <span className="ml-auto px-1.5 py-0.5 rounded-full bg-sky-500 text-slate-950 font-black text-[10px]">
+                      {stats.openFeedbacks}
                     </span>
                   )}
                 </button>
@@ -761,58 +830,82 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
                             <Flag className="w-3 h-3" /> Report Name
                           </button>
 
-                          <button
-                            type="button"
-                            onClick={async () => {
-                              const r = await apiFetch(`/api/admin/players/${pl.playerId}/mute`, {
-                                method: 'POST',
-                                body: JSON.stringify({ muted: !pl.muted }),
-                              });
-                              if (r.ok) {
-                                showNotice(pl.muted ? `Unmuted ${pl.name}` : `Muted ${pl.name}`);
-                                loadTabData();
-                              }
-                            }}
-                            className="px-2.5 py-1.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/40 text-amber-300 text-[11px] font-bold flex items-center gap-1"
-                          >
-                            <VolumeX className="w-3.5 h-3.5" /> {pl.muted ? 'Unmute' : 'Mute'}
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={async () => {
-                              const r = await apiFetch(`/api/admin/players/${pl.playerId}/suspend`, {
-                                method: 'POST',
-                                body: JSON.stringify({ minutes: isSuspended ? 0 : 60 }),
-                              });
-                              if (r.ok) {
-                                showNotice(isSuspended ? `Unsuspended ${pl.name}` : `Suspended ${pl.name} (60m)`);
-                                loadTabData();
-                              }
-                            }}
-                            className="px-2.5 py-1.5 rounded-lg bg-orange-500/20 hover:bg-orange-500/30 border border-orange-400/40 text-orange-300 text-[11px] font-bold"
-                          >
-                            {isSuspended ? 'Lift Suspend' : 'Suspend 1h'}
-                          </button>
-
-                          {isOwner && (
+                          {canMuteSuspend && (
                             <>
                               <button
                                 type="button"
                                 onClick={async () => {
-                                  const r = await apiFetch(`/api/admin/players/${pl.playerId}/coins`, {
+                                  const r = await apiFetch(`/api/admin/players/${pl.playerId}/mute`, {
                                     method: 'POST',
-                                    body: JSON.stringify({ delta: 1000, reason: 'Owner Bonus' }),
+                                    body: JSON.stringify({ muted: !pl.muted }),
                                   });
                                   if (r.ok) {
-                                    showNotice(`+1,000 coins to ${pl.name}`);
+                                    showNotice(pl.muted ? `Unmuted ${pl.name}` : `Muted ${pl.name}`);
                                     loadTabData();
                                   }
                                 }}
-                                className="px-2.5 py-1.5 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/40 text-emerald-300 text-[11px] font-bold"
+                                className="px-2.5 py-1.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/40 text-amber-300 text-[11px] font-bold flex items-center gap-1"
                               >
-                                +1k 🪙
+                                <VolumeX className="w-3.5 h-3.5" /> {pl.muted ? 'Unmute' : 'Mute'}
                               </button>
+
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  const r = await apiFetch(`/api/admin/players/${pl.playerId}/suspend`, {
+                                    method: 'POST',
+                                    body: JSON.stringify({ minutes: isSuspended ? 0 : 60 }),
+                                  });
+                                  if (r.ok) {
+                                    showNotice(isSuspended ? `Unsuspended ${pl.name}` : `Suspended ${pl.name} (1 hr)`);
+                                    loadTabData();
+                                  }
+                                }}
+                                className="px-2.5 py-1.5 rounded-lg bg-orange-500/20 hover:bg-orange-500/30 border border-orange-400/40 text-orange-300 text-[11px] font-bold"
+                              >
+                                {isSuspended ? 'Lift Suspend' : 'Suspend 1h'}
+                              </button>
+                            </>
+                          )}
+
+                          {canAdjustCoins && (
+                            <>
+                              <div className="flex items-center gap-1 bg-white/5 border border-emerald-400/30 rounded-lg px-1.5 py-0.5">
+                                <input
+                                  type="number"
+                                  min={1}
+                                  max={1000000}
+                                  value={coinAmountByPlayer[pl.playerId] ?? '1000'}
+                                  onChange={(e) =>
+                                    setCoinAmountByPlayer((prev) => ({ ...prev, [pl.playerId]: e.target.value }))
+                                  }
+                                  aria-label={`Coins to transfer to ${pl.name}`}
+                                  className="w-16 bg-transparent text-[11px] font-bold text-white focus:outline-none"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    const amt = Math.round(Number(coinAmountByPlayer[pl.playerId] ?? 1000));
+                                    if (!amt || amt <= 0) {
+                                      showNotice('Enter a positive coin amount to transfer');
+                                      return;
+                                    }
+                                    const r = await apiFetch(`/api/admin/players/${pl.playerId}/coins`, {
+                                      method: 'POST',
+                                      body: JSON.stringify({ delta: amt, reason: 'Admin Coin Transfer' }),
+                                    });
+                                    if (r.ok) {
+                                      showNotice(`Transferred +${amt.toLocaleString()} coins to ${pl.name}`);
+                                      loadTabData();
+                                    } else {
+                                      showNotice(r.error || 'Coin transfer failed');
+                                    }
+                                  }}
+                                  className="px-2 py-1 rounded bg-emerald-500/25 hover:bg-emerald-500/40 text-emerald-300 text-[10px] font-extrabold"
+                                >
+                                  Transfer +🪙
+                                </button>
+                              </div>
 
                               <button
                                 type="button"
@@ -824,11 +917,35 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
                                   if (r.ok) {
                                     showNotice(`-500 coins from ${pl.name}`);
                                     loadTabData();
+                                  } else {
+                                    showNotice(r.error || 'Failed to remove coins');
                                   }
                                 }}
                                 className="px-2.5 py-1.5 rounded-lg bg-purple-500/20 hover:bg-purple-500/30 border border-purple-400/40 text-purple-200 text-[11px] font-bold"
                               >
                                 -500 🪙
+                              </button>
+                            </>
+                          )}
+
+                          {canResetProgress && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  const r = await apiFetch(`/api/admin/players/${pl.playerId}/reset-daily`, {
+                                    method: 'POST',
+                                  });
+                                  if (r.ok) {
+                                    showNotice(`Reset daily login progress for ${pl.name}`);
+                                    loadTabData();
+                                  } else {
+                                    showNotice(r.error || 'Reset daily login failed');
+                                  }
+                                }}
+                                className="px-2.5 py-1.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/40 text-amber-200 text-[11px] font-bold flex items-center gap-1"
+                              >
+                                <RotateCcw className="w-3 h-3" /> Reset Daily Login
                               </button>
 
                               <button
@@ -837,30 +954,37 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
                                   const r = await apiFetch(`/api/admin/players/${pl.playerId}/reset-spin`, {
                                     method: 'POST',
                                   });
-                                  if (r.ok) showNotice(`Reset 12h spin timer for ${pl.name}`);
+                                  if (r.ok) {
+                                    showNotice(`Reset 12h spin progress for ${pl.name}`);
+                                    loadTabData();
+                                  } else {
+                                    showNotice(r.error || 'Reset spin failed');
+                                  }
                                 }}
                                 className="px-2.5 py-1.5 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/40 text-sky-300 text-[11px] font-bold flex items-center gap-1"
                               >
                                 <RotateCcw className="w-3 h-3" /> Reset Spin
                               </button>
-
-                              <button
-                                type="button"
-                                onClick={async () => {
-                                  const r = await apiFetch(`/api/admin/players/${pl.playerId}/ban`, {
-                                    method: 'POST',
-                                    body: JSON.stringify({ banned: !pl.banned, reason: 'Policy violation' }),
-                                  });
-                                  if (r.ok) {
-                                    showNotice(pl.banned ? `Unbanned ${pl.name}` : `Banned ${pl.name}`);
-                                    loadTabData();
-                                  }
-                                }}
-                                className="px-2.5 py-1.5 rounded-lg bg-red-500/20 hover:bg-red-500/30 border border-red-400/40 text-red-300 text-[11px] font-bold flex items-center gap-1"
-                              >
-                                <Ban className="w-3 h-3" /> {pl.banned ? 'Unban' : 'Ban'}
-                              </button>
                             </>
+                          )}
+
+                          {isOwner && (
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                const r = await apiFetch(`/api/admin/players/${pl.playerId}/ban`, {
+                                  method: 'POST',
+                                  body: JSON.stringify({ banned: !pl.banned, reason: 'Policy violation' }),
+                                });
+                                if (r.ok) {
+                                  showNotice(pl.banned ? `Unbanned ${pl.name}` : `Banned ${pl.name}`);
+                                  loadTabData();
+                                }
+                              }}
+                              className="px-2.5 py-1.5 rounded-lg bg-red-500/20 hover:bg-red-500/30 border border-red-400/40 text-red-300 text-[11px] font-bold flex items-center gap-1"
+                            >
+                              <Ban className="w-3 h-3" /> {pl.banned ? 'Unban' : 'Ban'}
+                            </button>
                           )}
                         </div>
                       </div>
@@ -1307,6 +1431,133 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
                 ))}
               </div>
 
+              {/* Add Theme From Uploaded Image (Super Admin Only) */}
+              {isOwner && (
+                <div className="rounded-2xl bg-[#0c0e1a] border border-amber-400/35 p-4 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="font-display text-sm sm:text-base font-extrabold text-amber-300 flex items-center gap-2">
+                      <ImagePlus className="w-4 h-4" /> Create New Theme From Image
+                    </h3>
+                    <span className="text-[11px] text-slate-400">
+                      Classic centered corks & all game modes stay preserved — your image becomes the live arena theme!
+                    </span>
+                  </div>
+                  <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                    <input
+                      type="text"
+                      value={newThemeName}
+                      onChange={(e) => setNewThemeName(e.target.value)}
+                      placeholder="Theme Name (e.g. Golden Temple)"
+                      className="px-3 py-2 rounded-xl bg-[#06070f] border border-purple-500/35 text-xs text-white"
+                    />
+                    <select
+                      value={newThemeCategory}
+                      onChange={(e) => setNewThemeCategory(e.target.value as any)}
+                      className="px-3 py-2 rounded-xl bg-[#06070f] border border-purple-500/35 text-xs text-white"
+                    >
+                      <option value="premium">Premium</option>
+                      <option value="royal">Royal</option>
+                      <option value="classic">Classic</option>
+                    </select>
+                    <input
+                      type="number"
+                      min={100}
+                      max={50000}
+                      step={100}
+                      value={newThemePrice}
+                      onChange={(e) => setNewThemePrice(Number(e.target.value))}
+                      placeholder="Price (coins)"
+                      className="px-3 py-2 rounded-xl bg-[#06070f] border border-purple-500/35 text-xs text-white"
+                    />
+                    <div className="flex items-center gap-2">
+                      <label className="text-[11px] text-slate-400 font-bold shrink-0">Frame:</label>
+                      <input
+                        type="color"
+                        value={newThemeFrame}
+                        onChange={(e) => setNewThemeFrame(e.target.value)}
+                        className="w-9 h-8 rounded bg-transparent cursor-pointer border border-white/15"
+                      />
+                      <label className="flex-1 px-2.5 py-2 rounded-xl bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/40 text-sky-200 text-[11px] font-bold text-center cursor-pointer truncate">
+                        Upload Image
+                        <input
+                          type="file"
+                          accept="image/*"
+                          className="hidden"
+                          onChange={async (e) => {
+                            const f = e.target.files?.[0];
+                            if (!f) return;
+                            try {
+                              const url = await fileToResizedThemeDataUrl(f);
+                              setNewThemeImage(url);
+                              showNotice('Theme image loaded — click Create Theme to publish');
+                            } catch (err: any) {
+                              showNotice(err?.message || 'Image load failed');
+                            }
+                          }}
+                        />
+                      </label>
+                    </div>
+                  </div>
+                  <div className="grid sm:grid-cols-[1fr_1fr_auto] gap-3 items-center">
+                    <input
+                      type="text"
+                      value={newThemeDesc}
+                      onChange={(e) => setNewThemeDesc(e.target.value)}
+                      placeholder="Short description / subtitle (optional)"
+                      className="px-3 py-2 rounded-xl bg-[#06070f] border border-purple-500/35 text-xs text-white"
+                    />
+                    <input
+                      type="text"
+                      value={newThemeImage.startsWith('data:') ? 'Uploaded Image Ready' : newThemeImage}
+                      onChange={(e) => setNewThemeImage(e.target.value)}
+                      placeholder="...or paste HTTPS image URL"
+                      className="px-3 py-2 rounded-xl bg-[#06070f] border border-purple-500/35 text-xs text-white"
+                    />
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const r = await apiFetch('/api/admin/themes', {
+                          method: 'POST',
+                          body: JSON.stringify({
+                            name: newThemeName,
+                            category: newThemeCategory,
+                            price: newThemePrice,
+                            frameColor: newThemeFrame,
+                            customBackdrop: newThemeImage,
+                            accent: newThemeDesc || 'Custom Arena Image Theme • Classic Centered Corks',
+                          }),
+                        });
+                        if (r.ok) {
+                          setNewThemeName('');
+                          setNewThemeImage('');
+                          setNewThemeDesc('');
+                          showNotice(`Published theme "${r.theme?.name}" to Theme Shop!`);
+                          loadTabData();
+                        } else {
+                          showNotice(r.error || 'Failed to create theme');
+                        }
+                      }}
+                      className="px-4 py-2 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 text-slate-950 font-extrabold text-xs shadow hover:brightness-110"
+                    >
+                      Create Theme
+                    </button>
+                  </div>
+                  {newThemeImage && (
+                    <div className="flex items-center gap-3 pt-1">
+                      <img
+                        src={newThemeImage}
+                        alt="Theme preview"
+                        className="w-16 h-16 rounded-xl object-cover border-2"
+                        style={{ borderColor: newThemeFrame }}
+                      />
+                      <div className="text-[11px] text-slate-300">
+                        Live preview — friends joining your hosted match will automatically play inside this arena backdrop with centered classic corks.
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
               {/* Theme Catalog + Super Admin Price & Status Controls */}
               <div className="space-y-3">
                 <div className="flex items-center justify-between">
@@ -1327,13 +1578,17 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
                         <div className="flex items-start justify-between gap-3">
                           <div className="flex items-start gap-3">
                             <div
-                              className="w-12 h-12 rounded-xl border-2 flex items-center justify-center text-xl shrink-0"
+                              className="w-12 h-12 rounded-xl border-2 flex items-center justify-center text-xl shrink-0 overflow-hidden"
                               style={{
                                 borderColor: t.borderColor || '#f7c331',
                                 backgroundColor: Array.isArray(t.swatch) && t.swatch[0] ? t.swatch[0] : '#1344a6',
                               }}
                             >
-                              {t.emblem || '👑'}
+                              {t.customBackdrop ? (
+                                <img src={t.customBackdrop} alt={t.name} className="w-full h-full object-cover" />
+                              ) : (
+                                t.emblem || '👑'
+                              )}
                             </div>
                             <div>
                               <div className="flex flex-wrap items-center gap-1.5">
@@ -1562,6 +1817,121 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
                   </div>
                 </div>
               )}
+            </div>
+          )}
+
+              {/* ---------------- FEEDBACK (ALL ADMINS) ---------------- */}
+          {activeTab === 'feedback' && (
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <p className="text-xs text-slate-400">
+                  Player feedback & bug reports submitted from the game appear here for all admin users.
+                </p>
+                <div className="flex gap-1.5">
+                  {(['all', 'open', 'resolved'] as const).map((f) => (
+                    <button
+                      key={f}
+                      type="button"
+                      onClick={() => setFeedbackFilter(f)}
+                      className={`px-3 py-1.5 rounded-xl text-xs font-bold capitalize border ${
+                        feedbackFilter === f
+                          ? 'bg-sky-500/25 border-sky-400 text-sky-200'
+                          : 'bg-white/5 border-white/10 text-slate-400 hover:text-white'
+                      }`}
+                    >
+                      {f}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {(() => {
+                const shown = feedbacks.filter((fb) =>
+                  feedbackFilter === 'all' ? true : fb.status === feedbackFilter
+                );
+                if (shown.length === 0) {
+                  return (
+                    <div className="text-center text-sm text-slate-500 py-10">
+                      No player feedback in this view yet.
+                    </div>
+                  );
+                }
+                return shown.map((fb) => (
+                  <div
+                    key={fb.id}
+                    className="rounded-2xl bg-[#0c0e1a] border border-purple-500/30 p-4 space-y-3"
+                  >
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-extrabold text-sm text-white">{fb.playerName}</span>
+                          <span className="text-xs font-mono text-sky-400">{fb.playerId}</span>
+                          <span className="px-2 py-0.5 rounded-full bg-purple-500/20 text-purple-200 text-[10px] font-bold uppercase">
+                            {fb.category}
+                          </span>
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                              fb.status === 'open'
+                                ? 'bg-amber-500/20 text-amber-300'
+                                : 'bg-emerald-500/20 text-emerald-300'
+                            }`}
+                          >
+                            {fb.status}
+                          </span>
+                        </div>
+                        <p className="text-xs sm:text-sm text-slate-200 mt-2 whitespace-pre-wrap">
+                          {fb.message}
+                        </p>
+                        <div className="text-[10px] text-slate-500 mt-1.5">
+                          Submitted {new Date(fb.createdAt).toLocaleString()}
+                          {fb.roomCode ? ` • Room ${fb.roomCode}` : ''}
+                          {fb.resolvedBy ? ` • Resolved by ${fb.resolvedBy}` : ''}
+                        </div>
+                        {fb.resolutionNote && (
+                          <div className="mt-2 px-3 py-1.5 rounded-xl bg-emerald-500/10 border border-emerald-400/30 text-xs text-emerald-200">
+                            Resolution: {fb.resolutionNote}
+                          </div>
+                        )}
+                      </div>
+
+                      {fb.status === 'open' && canManageReports && (
+                        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 w-full sm:w-auto">
+                          <input
+                            type="text"
+                            value={feedbackNotes[fb.id] ?? ''}
+                            onChange={(e) =>
+                              setFeedbackNotes((prev) => ({ ...prev, [fb.id]: e.target.value }))
+                            }
+                            placeholder="Resolution note (optional)"
+                            className="px-3 py-1.5 rounded-xl bg-[#06070f] border border-purple-500/30 text-xs text-white"
+                          />
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              const r = await apiFetch(`/api/admin/feedback/${fb.id}/resolve`, {
+                                method: 'POST',
+                                body: JSON.stringify({
+                                  status: 'resolved',
+                                  resolutionNote: feedbackNotes[fb.id] || 'Resolved by admin',
+                                }),
+                              });
+                              if (r.ok) {
+                                showNotice(`Resolved feedback from ${fb.playerName}`);
+                                loadTabData();
+                              } else {
+                                showNotice(r.error || 'Failed to resolve feedback');
+                              }
+                            }}
+                            className="px-3 py-1.5 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/40 text-emerald-300 text-xs font-bold flex items-center justify-center gap-1 shrink-0"
+                          >
+                            <CheckCircle2 className="w-3.5 h-3.5" /> Resolve Problem
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                ));
+              })()}
             </div>
           )}
 
@@ -2068,17 +2438,41 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
                   </div>
                 </div>
 
-                {/* Create Moderator */}
+                {/* Create Normal Admin or Moderator (Super Admin Only) */}
                 <div className="rounded-2xl bg-[#0c0e1a] border border-purple-500/30 p-5 space-y-3">
                   <h3 className="font-display text-base font-extrabold text-purple-300 flex items-center gap-2">
-                    <UserPlus className="w-4 h-4" /> Add Moderator (Limited Access)
+                    <UserPlus className="w-4 h-4" /> Add Staff Account (Normal Admin / Moderator)
                   </h3>
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setStaffRole('admin')}
+                      className={`flex-1 py-1.5 rounded-xl text-xs font-extrabold border ${
+                        staffRole === 'admin'
+                          ? 'bg-sky-500/25 border-sky-400 text-sky-200'
+                          : 'bg-white/5 border-white/10 text-slate-400'
+                      }`}
+                    >
+                      Normal Admin
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setStaffRole('moderator')}
+                      className={`flex-1 py-1.5 rounded-xl text-xs font-extrabold border ${
+                        staffRole === 'moderator'
+                          ? 'bg-purple-500/25 border-purple-400 text-purple-200'
+                          : 'bg-white/5 border-white/10 text-slate-400'
+                      }`}
+                    >
+                      Moderator
+                    </button>
+                  </div>
                   <div className="grid grid-cols-2 gap-2">
                     <input
                       type="text"
                       value={modUsername}
                       onChange={(e) => setModUsername(e.target.value)}
-                      placeholder="Mod Username"
+                      placeholder={staffRole === 'admin' ? 'Admin Username' : 'Mod Username'}
                       className="px-3 py-2 rounded-xl bg-[#06070f] border border-purple-500/30 text-xs text-white"
                     />
                     <input
@@ -2089,45 +2483,56 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
                       className="px-3 py-2 rounded-xl bg-[#06070f] border border-purple-500/30 text-xs text-white"
                     />
                   </div>
-                  <div className="grid grid-cols-2 gap-1.5 text-[11px] text-slate-300">
-                    {(
-                      [
-                        ['viewRooms', 'View Rooms'],
-                        ['manageReports', 'Handle Reports'],
-                        ['muteSuspend', 'Mute / Suspend'],
-                        ['closeRooms', 'Close Rooms'],
-                        ['renamePlayers', 'Force Rename Players'],
-                      ] as const
-                    ).map(([k, label]) => (
-                      <label key={k} className="flex items-center gap-1.5 cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={modPerms[k]}
-                          onChange={(e) => setModPerms((p) => ({ ...p, [k]: e.target.checked }))}
-                        />
-                        {label}
-                      </label>
-                    ))}
-                  </div>
+                  {staffRole === 'admin' ? (
+                    <div className="rounded-xl bg-sky-950/35 border border-sky-500/30 p-2.5 text-[11px] text-sky-200 leading-relaxed">
+                      <strong>Normal Admin fixed permissions:</strong> Rename player • Transfer coins &amp; Remove -500 coins • Suspend 1 hr • Reset Daily Login &amp; 12h Spin progress • View &amp; Resolve player problems/feedback. All other settings &amp; logs stay locked to Super Admin.
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-2 gap-1.5 text-[11px] text-slate-300">
+                      {(
+                        [
+                          ['viewRooms', 'View Rooms'],
+                          ['manageReports', 'Handle Reports'],
+                          ['muteSuspend', 'Mute / Suspend'],
+                          ['closeRooms', 'Close Rooms'],
+                          ['renamePlayers', 'Force Rename Players'],
+                        ] as const
+                      ).map(([k, label]) => (
+                        <label key={k} className="flex items-center gap-1.5 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={modPerms[k]}
+                            onChange={(e) => setModPerms((p) => ({ ...p, [k]: e.target.checked }))}
+                          />
+                          {label}
+                        </label>
+                      ))}
+                    </div>
+                  )}
                   <button
                     type="button"
                     onClick={async () => {
                       const r = await apiFetch('/api/admin/security/moderators', {
                         method: 'POST',
-                        body: JSON.stringify({ username: modUsername, password: modPassword, permissions: modPerms }),
+                        body: JSON.stringify({
+                          username: modUsername,
+                          password: modPassword,
+                          role: staffRole,
+                          permissions: modPerms,
+                        }),
                       });
                       if (r.ok) {
                         setModUsername('');
                         setModPassword('');
-                        showNotice('Moderator created');
+                        showNotice(staffRole === 'admin' ? 'Normal Admin created' : 'Moderator created');
                         loadTabData();
                       } else {
-                        showNotice(r.error || 'Error creating moderator');
+                        showNotice(r.error || 'Error creating staff account');
                       }
                     }}
                     className="w-full py-2 rounded-xl bg-purple-600 hover:bg-purple-500 text-white font-extrabold text-xs"
                   >
-                    Create Moderator
+                    {staffRole === 'admin' ? 'Create Normal Admin' : 'Create Moderator'}
                   </button>
                 </div>
               </div>
@@ -2144,31 +2549,33 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
                         <UserCheck className="w-4 h-4 text-sky-400" />
                         <span className="font-bold text-white">{a.username}</span>
                         <span className="px-2 py-0.5 rounded-full bg-purple-500/20 text-purple-200 text-[10px] uppercase">
-                          {a.role}
+                          {a.role === 'admin' ? 'Normal Admin' : a.role}
                         </span>
                         {!a.active && <span className="text-red-400 font-bold">DISABLED</span>}
                       </div>
-                      {a.role === 'moderator' && (
+                      {a.role !== 'super_admin' && (
                         <div className="flex flex-wrap gap-2">
-                          <button
-                            type="button"
-                            onClick={async () => {
-                              await apiFetch(`/api/admin/security/moderators/${a.id}`, {
-                                method: 'PATCH',
-                                body: JSON.stringify({
-                                  permissions: { ...a.permissions, renamePlayers: !a.permissions?.renamePlayers },
-                                }),
-                              });
-                              loadTabData();
-                            }}
-                            className={`px-2.5 py-1 rounded-lg text-xs font-bold border ${
-                              a.permissions?.renamePlayers
-                                ? 'bg-sky-500/20 border-sky-400/40 text-sky-300'
-                                : 'bg-white/5 border-white/15 text-slate-400'
-                            }`}
-                          >
-                            {a.permissions?.renamePlayers ? 'Rename: ON' : 'Rename: OFF'}
-                          </button>
+                          {a.role === 'moderator' && (
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                await apiFetch(`/api/admin/security/moderators/${a.id}`, {
+                                  method: 'PATCH',
+                                  body: JSON.stringify({
+                                    permissions: { ...a.permissions, renamePlayers: !a.permissions?.renamePlayers },
+                                  }),
+                                });
+                                loadTabData();
+                              }}
+                              className={`px-2.5 py-1 rounded-lg text-xs font-bold border ${
+                                a.permissions?.renamePlayers
+                                  ? 'bg-sky-500/20 border-sky-400/40 text-sky-300'
+                                  : 'bg-white/5 border-white/15 text-slate-400'
+                              }`}
+                            >
+                              {a.permissions?.renamePlayers ? 'Rename: ON' : 'Rename: OFF'}
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={async () => {

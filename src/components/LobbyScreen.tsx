@@ -3,6 +3,8 @@ import {
   Crown,
   Gift,
   Globe,
+  MessageSquare,
+  Music,
   Palette,
   Settings,
   Sparkles,
@@ -44,6 +46,7 @@ interface LobbyScreenProps {
   onOpenShopModal: () => void;
   onOpenStatsModal: () => void;
   onOpenSettingsModal: () => void;
+  onOpenFeedbackModal?: () => void;
   canClaimDaily: boolean;
   canSpinToday: boolean;
   connectionError?: string | null;
@@ -57,6 +60,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
   profile,
   themes,
   serverOffsetMs,
+  onUpdateProfile,
   onChangeUsername,
   onEquipStarterAvatar,
   onSelectTheme,
@@ -70,6 +74,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
   onOpenShopModal,
   onOpenStatsModal,
   onOpenSettingsModal,
+  onOpenFeedbackModal,
   canClaimDaily,
   canSpinToday,
   connectionError,
@@ -168,8 +173,16 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
           </div>
         </button>
 
-        {/* Currency + Daily Reward Alert */}
-        <div className="flex items-center gap-2.5">
+        {/* Currency + Music + Daily Reward Alert */}
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => onUpdateProfile({ musicEnabled: !profile.musicEnabled })}
+            title={profile.musicEnabled ? 'Mute Home Music' : 'Play Home Music'}
+            className="w-10 h-10 rounded-2xl ludo-pod-frame flex items-center justify-center hover:brightness-110"
+          >
+            <Music className={`w-4 h-4 ${profile.musicEnabled ? 'text-emerald-300' : 'text-slate-400 opacity-60'}`} />
+          </button>
           <div className="px-3.5 py-2 rounded-2xl ludo-pod-frame flex items-center gap-2 text-sm font-extrabold">
             <span>🪙</span>
             <span className="text-amber-300">{profile.coins.toLocaleString()}</span>
@@ -378,38 +391,48 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
       </main>
 
       {/* Bottom Utility Buttons (matching Image 1 bottom icons) */}
-      <footer className="relative z-10 pb-6 pt-2 flex items-center justify-center gap-5">
+      <footer className="relative z-10 pb-6 pt-2 flex items-center justify-center gap-3 sm:gap-5">
         <button
           type="button"
           onClick={onOpenStatsModal}
-          className="ludo-gold-btn w-14 h-14 rounded-2xl flex items-center justify-center"
+          className="ludo-gold-btn w-12 h-12 sm:w-14 sm:h-14 rounded-2xl flex items-center justify-center"
           title="Stats & Ranks"
         >
-          <Trophy className="w-7 h-7 text-amber-300" />
+          <Trophy className="w-6 h-6 sm:w-7 sm:h-7 text-amber-300" />
         </button>
         <button
           type="button"
           onClick={onOpenAvatarStore}
-          className="ludo-gold-btn w-14 h-14 rounded-2xl flex items-center justify-center"
+          className="ludo-gold-btn w-12 h-12 sm:w-14 sm:h-14 rounded-2xl flex items-center justify-center"
           title="Premium Avatar Store"
         >
-          <Crown className="w-7 h-7 text-amber-300" />
+          <Crown className="w-6 h-6 sm:w-7 sm:h-7 text-amber-300" />
         </button>
         <button
           type="button"
           onClick={onOpenShopModal}
-          className="ludo-gold-btn w-14 h-14 rounded-2xl flex items-center justify-center"
+          className="ludo-gold-btn w-12 h-12 sm:w-14 sm:h-14 rounded-2xl flex items-center justify-center"
           title="Board Themes & Skins"
         >
-          <Palette className="w-7 h-7 text-emerald-300" />
+          <Palette className="w-6 h-6 sm:w-7 sm:h-7 text-emerald-300" />
         </button>
+        {onOpenFeedbackModal && (
+          <button
+            type="button"
+            onClick={onOpenFeedbackModal}
+            className="ludo-gold-btn w-12 h-12 sm:w-14 sm:h-14 rounded-2xl flex items-center justify-center"
+            title="Send Feedback"
+          >
+            <MessageSquare className="w-6 h-6 sm:w-7 sm:h-7 text-sky-300" />
+          </button>
+        )}
         <button
           type="button"
           onClick={onOpenSettingsModal}
-          className="ludo-gold-btn w-14 h-14 rounded-2xl flex items-center justify-center"
+          className="ludo-gold-btn w-12 h-12 sm:w-14 sm:h-14 rounded-2xl flex items-center justify-center"
           title="Settings"
         >
-          <Settings className="w-7 h-7 text-amber-200" />
+          <Settings className="w-6 h-6 sm:w-7 sm:h-7 text-amber-200" />
         </button>
       </footer>
 

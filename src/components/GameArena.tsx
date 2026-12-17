@@ -8,6 +8,7 @@ import {
   MessageSquare,
   Mic,
   MicOff,
+  Music,
   Settings,
   Video,
   VideoOff,
@@ -31,7 +32,7 @@ import {
   type StepAnimationState,
 } from '../types/game';
 import { soundEngine } from '../utils/soundEngine';
-import type { PlayerProfile } from '../utils/retentionStore';
+import type { PlayerProfile, ThemeCatalogItem } from '../utils/retentionStore';
 import { getArenaThemeVisuals } from '../utils/themeStyles';
 import { LudoBoard } from './LudoBoard';
 import { PlayerPod } from './PlayerPod';
@@ -68,6 +69,9 @@ interface GameArenaProps {
   voiceSupported: boolean;
   soundEnabled: boolean;
   onToggleSound: () => void;
+  musicEnabled?: boolean;
+  onToggleMusic?: () => void;
+  themeCatalog?: ThemeCatalogItem[];
   onOpenSettings: () => void;
   onReportPlayer?: (targetPlayerId: string, targetName: string, reason: string) => void;
 }
@@ -101,6 +105,9 @@ export const GameArena: React.FC<GameArenaProps> = ({
   voiceSupported,
   soundEnabled,
   onToggleSound,
+  musicEnabled = true,
+  onToggleMusic,
+  themeCatalog,
   onOpenSettings,
   onReportPlayer,
 }) => {
@@ -292,12 +299,15 @@ export const GameArena: React.FC<GameArenaProps> = ({
         cameraActive={cameraActive}
         isSelf={isSelf}
         themeId={activeThemeId}
+        themeConfig={activeThemeConfig}
       />
     );
   };
 
   const activeThemeId = room.themeId || profile.boardTheme || 'classic';
-  const visuals = getArenaThemeVisuals(activeThemeId);
+  const activeThemeConfig =
+    room.themeConfig || themeCatalog?.find((t) => t.id === activeThemeId) || null;
+  const visuals = getArenaThemeVisuals(activeThemeId, activeThemeConfig);
 
   useEffect(() => {
     soundEngine.setTheme(activeThemeId);
@@ -353,6 +363,19 @@ export const GameArena: React.FC<GameArenaProps> = ({
           >
             {soundEnabled ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4 text-slate-400" />}
           </button>
+
+          {onToggleMusic && (
+            <button
+              type="button"
+              onClick={onToggleMusic}
+              title={musicEnabled ? 'Mute Background Music' : 'Play Background Music'}
+              className={`w-9 h-9 rounded-xl ${visuals.hudBtnClass} flex items-center justify-center hover:brightness-110 ${
+                !musicEnabled ? 'opacity-60' : ''
+              }`}
+            >
+              <Music className={`w-4 h-4 ${musicEnabled ? 'text-emerald-300' : 'text-slate-400 line-through'}`} />
+            </button>
+          )}
 
           <button
             type="button"
@@ -439,6 +462,7 @@ export const GameArena: React.FC<GameArenaProps> = ({
           stepAnim={stepAnim}
           captureFlashCell={captureFlashCell}
           themeId={activeThemeId}
+          themeConfig={activeThemeConfig}
           rotationDeg={perspective.rotationDeg}
         />
 

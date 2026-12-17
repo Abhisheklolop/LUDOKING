@@ -49,8 +49,8 @@ function renderThemedPawnSvg(
     return (
       <svg
         viewBox="0 0 44 52"
-        className="w-[128%] h-[128%] overflow-visible"
-        style={{ transform: 'translateY(-32%)' }}
+        className="w-[112%] h-[112%] overflow-visible"
+        style={{ transform: 'translateY(-18%)' }}
       >
         <ellipse cx="22" cy="46" rx="13" ry="4.5" fill="rgba(0,0,0,0.45)" />
         {/* Wooden / Colored Carved Tiki Idol */}
@@ -87,8 +87,8 @@ function renderThemedPawnSvg(
     return (
       <svg
         viewBox="0 0 44 52"
-        className="w-[128%] h-[128%] overflow-visible"
-        style={{ transform: 'translateY(-32%)' }}
+        className="w-[112%] h-[112%] overflow-visible"
+        style={{ transform: 'translateY(-18%)' }}
       >
         <ellipse cx="22" cy="46" rx="13" ry="4.5" fill="rgba(0,0,0,0.55)" />
         {/* Crypt Pedestal & Mantle */}
@@ -120,8 +120,8 @@ function renderThemedPawnSvg(
     return (
       <svg
         viewBox="0 0 46 54"
-        className="w-[132%] h-[132%] overflow-visible"
-        style={{ transform: 'translateY(-32%)' }}
+        className="w-[114%] h-[114%] overflow-visible"
+        style={{ transform: 'translateY(-18%)' }}
       >
         <ellipse cx="23" cy="48" rx="14" ry="4.8" fill="rgba(0,0,0,0.55)" />
         {/* Circular Trooper Base */}
@@ -173,6 +173,7 @@ interface LudoBoardProps {
   stepAnim: StepAnimationState | null;
   captureFlashCell?: { row: number; col: number; key: number } | null;
   themeId: string;
+  themeConfig?: { customBackdrop?: string; borderColor?: string; frameColor?: string } | null;
   rotationDeg?: 0 | 90 | 180 | 270;
 }
 
@@ -239,9 +240,10 @@ export const LudoBoard: React.FC<LudoBoardProps> = ({
   stepAnim,
   captureFlashCell,
   themeId,
+  themeConfig,
   rotationDeg = 0,
 }) => {
-  const visuals = getArenaThemeVisuals(themeId);
+  const visuals = getArenaThemeVisuals(themeId, themeConfig);
   const isDarkTheme = visuals.isDarkTrack;
 
   // Compute displayed token positions (applying active step-by-step animation!)
@@ -329,7 +331,7 @@ export const LudoBoard: React.FC<LudoBoardProps> = ({
   if (visuals.boardArtUrl) {
     return (
       <div
-        className={`relative w-full aspect-square rounded-2xl overflow-hidden select-none shadow-[0_18px_42px_rgba(0,0,0,0.72)] ${visuals.boardBgClass}`}
+        className={`relative w-full aspect-square shrink-0 rounded-2xl overflow-hidden select-none shadow-[0_18px_42px_rgba(0,0,0,0.72)] ${visuals.boardBgClass}`}
         style={{
           maxWidth: 'min(90vw, 440px, calc(100dvh - 265px))',
         }}
@@ -446,7 +448,7 @@ export const LudoBoard: React.FC<LudoBoardProps> = ({
 
   return (
     <div
-      className={`relative w-full aspect-square rounded-2xl p-1 sm:p-2 select-none ${visuals.boardFrameClass} ${visuals.boardBgClass}`}
+      className={`relative w-full aspect-square shrink-0 rounded-2xl p-1 sm:p-2 select-none ${visuals.boardFrameClass} ${visuals.boardBgClass}`}
       style={{
         borderColor: visuals.boardBorderColor,
         maxWidth: 'min(90vw, 440px, calc(100dvh - 265px))',

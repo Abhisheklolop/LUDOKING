@@ -23,6 +23,7 @@ interface PlayerPodProps {
   cameraActive?: boolean;
   isSelf?: boolean;
   themeId?: string;
+  themeConfig?: { customBackdrop?: string; borderColor?: string; frameColor?: string } | null;
 }
 
 const COLOR_ACCENT: Record<PlayerColor, string> = {
@@ -58,9 +59,10 @@ export const PlayerPod: React.FC<PlayerPodProps> = ({
   cameraActive = false,
   isSelf,
   themeId = 'classic',
+  themeConfig = null,
 }) => {
   const videoRef = useRef<HTMLVideoElement | null>(null);
-  const visuals = getArenaThemeVisuals(themeId);
+  const visuals = getArenaThemeVisuals(themeId, themeConfig);
 
   useEffect(() => {
     const el = videoRef.current;

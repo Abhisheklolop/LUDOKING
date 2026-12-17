@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Award, Check, Crown, Flame, Lock, RotateCcw, Sparkles, Video, Volume2, VolumeX, X } from 'lucide-react';
+import { Award, Check, Crown, Flame, Lock, MessageSquare, Music, RotateCcw, Send, Sparkles, Video, Volume2, VolumeX, X } from 'lucide-react';
 import { COLOR_META } from '../../shared/ludoCore.js';
 import { THEME_RARITY_META } from '../../shared/themeCatalog.js';
 import type { PlayerColor, PlayerInfo } from '../types/game';
@@ -346,17 +346,18 @@ export const ThemeShopModal: React.FC<{
               >
                 <div className="flex items-start justify-between gap-3">
                   <div className="flex items-start gap-3 min-w-0">
-                    {/* Live Theme Board Thumbnail Preview */}
+                    {/* Live Theme Board / Backdrop Thumbnail Preview */}
                     {(() => {
-                      const vis = getArenaThemeVisuals(t.id);
-                      if (vis.boardArtUrl) {
+                      const vis = getArenaThemeVisuals(t.id, t);
+                      const thumb = vis.boardArtUrl || vis.backdropUrl;
+                      if (thumb) {
                         return (
                           <div
                             className="w-16 h-16 shrink-0 rounded-xl border-2 shadow-lg relative overflow-hidden"
-                            style={{ borderColor: t.borderColor }}
+                            style={{ borderColor: t.frameColor || t.borderColor }}
                           >
                             <img
-                              src={vis.boardArtUrl}
+                              src={thumb}
                               alt={t.name}
                               className="w-full h-full object-cover"
                             />
@@ -525,6 +526,7 @@ export const SettingsModal: React.FC<{
   profile: PlayerProfile;
   onUpdateProfile: (patch: Partial<PlayerProfile>) => void;
   onClose: () => void;
+  onOpenFeedback?: () => void;
   inMatch?: boolean;
   verifiedVideoPasskey?: string | null;
   onVerifyVideoPasskey?: (passkey: string) => Promise<{ ok: boolean; error?: string }>;
@@ -535,6 +537,7 @@ export const SettingsModal: React.FC<{
   profile,
   onUpdateProfile,
   onClose,
+  onOpenFeedback,
   inMatch = false,
   verifiedVideoPasskey = null,
   onVerifyVideoPasskey,
@@ -589,6 +592,37 @@ export const SettingsModal: React.FC<{
               {profile.soundEnabled ? 'ON' : 'OFF'}
             </span>
           </button>
+
+          <button
+            type="button"
+            onClick={() => onUpdateProfile({ musicEnabled: !profile.musicEnabled })}
+            className="w-full p-3.5 rounded-2xl bg-blue-950/70 border border-blue-400/30 flex items-center justify-between"
+          >
+            <span className="font-bold text-sm flex items-center gap-2">
+              <Music className={`w-4 h-4 ${profile.musicEnabled ? 'text-emerald-300' : 'text-red-400'}`} />
+              Background Songs (Home &amp; Match)
+            </span>
+            <span className={`px-2.5 py-0.5 rounded-full text-xs font-extrabold ${profile.musicEnabled ? 'bg-emerald-400 text-slate-950' : 'bg-slate-700 text-slate-300'}`}>
+              {profile.musicEnabled ? 'ON' : 'OFF'}
+            </span>
+          </button>
+
+          {onOpenFeedback && (
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                onOpenFeedback();
+              }}
+              className="w-full p-3.5 rounded-2xl bg-blue-950/70 hover:bg-blue-900/70 border border-amber-400/35 flex items-center justify-between"
+            >
+              <span className="font-bold text-sm text-amber-200 flex items-center gap-2">
+                <MessageSquare className="w-4 h-4 text-amber-300" />
+                Send Feedback / Report Problem
+              </span>
+              <span className="text-xs font-extrabold text-amber-300">Open →</span>
+            </button>
+          )}
 
           <button
             type="button"
@@ -786,6 +820,108 @@ export const PodiumModal: React.FC<{
             Play Rematch
           </button>
         </div>
+      </div>
+    </div>
+  );
+};
+
+/* ---------- PLAYER FEEDBACK MODAL ---------- */
+export const FeedbackModal: React.FC<{
+  profile: PlayerProfile;
+  onSubmitFeedback: (payload: { category: string; message: string }) => Promise<{ ok: boolean; error?: string }>;
+  onClose: () => void;
+}> = ({ profile, onSubmitFeedback, onClose }) => {
+  const [category, setCategory] = useState('Bug / Problem');
+  const [message, setMessage] = useState('');
+  const [sending, setSending] = useState(false);
+  const [status, setStatus] = useState<{ ok: boolean; text: string } | null>(null);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const clean = message.trim();
+    if (clean.length < 5) {
+      setStatus({ ok: false, text: 'Please write at least 5 characters so our team can help you.' });
+      return;
+    }
+    setSending(true);
+    setStatus(null);
+    const res = await onSubmitFeedback({ category, message: clean });
+    setSending(false);
+    if (res.ok) {
+      setMessage('');
+      setStatus({ ok: true, text: 'Thank you! Your feedback has been sent to our Admin team.' });
+    } else {
+      setStatus({ ok: false, text: res.error || 'Could not send feedback. Please try again.' });
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">
+      <div className="w-full max-w-md rounded-3xl ludo-pod-frame p-6 relative">
+        <button
+          type="button"
+          onClick={onClose}
+          className="absolute top-4 right-4 w-8 h-8 rounded-full bg-blue-950 text-blue-200 hover:text-white flex items-center justify-center"
+        >
+          <X className="w-4 h-4" />
+        </button>
+
+        <h3 className="font-display text-2xl font-extrabold text-amber-300 mb-1 flex items-center gap-2">
+          <MessageSquare className="w-6 h-6" /> Player Feedback
+        </h3>
+        <p className="text-xs text-blue-100/80 mb-4">
+          Sending as <strong className="text-white">{profile.name}</strong> ({profile.playerId}). All admins can review and solve your issue!
+        </p>
+
+        <form onSubmit={handleSubmit} className="space-y-3">
+          <div>
+            <label className="block text-xs font-bold text-blue-200 mb-1">Topic / Issue Type</label>
+            <select
+              value={category}
+              onChange={(e) => setCategory(e.target.value)}
+              className="w-full px-3 py-2.5 rounded-xl bg-blue-950 border border-blue-400/40 text-sm font-bold text-white focus:outline-none focus:border-amber-300"
+            >
+              <option value="Bug / Problem">Bug / Problem</option>
+              <option value="Coin / Reward Issue">Coin / Reward Issue</option>
+              <option value="Theme / Avatar Idea">Theme / Avatar Idea</option>
+              <option value="Audio / Video Issue">Audio / Video Issue</option>
+              <option value="Other Feedback">Other Feedback</option>
+            </select>
+          </div>
+
+          <div>
+            <label className="block text-xs font-bold text-blue-200 mb-1">Describe your feedback or problem</label>
+            <textarea
+              rows={4}
+              maxLength={600}
+              value={message}
+              onChange={(e) => setMessage(e.target.value)}
+              placeholder="Write what happened or what feature you want..."
+              className="w-full px-3 py-2.5 rounded-xl bg-blue-950 border border-blue-400/40 text-sm text-white placeholder:text-blue-200/40 focus:outline-none focus:border-amber-300 resize-none"
+            />
+          </div>
+
+          {status && (
+            <div
+              className={`px-3 py-2 rounded-xl text-xs font-bold border ${
+                status.ok
+                  ? 'bg-emerald-500/20 border-emerald-400/40 text-emerald-200'
+                  : 'bg-red-500/20 border-red-400/40 text-red-200'
+              }`}
+            >
+              {status.text}
+            </div>
+          )}
+
+          <button
+            type="submit"
+            disabled={sending}
+            className="w-full py-3 rounded-2xl bg-gradient-to-b from-amber-300 to-amber-500 border-2 border-yellow-100 text-slate-950 font-extrabold text-sm flex items-center justify-center gap-2 shadow-lg hover:brightness-105 disabled:opacity-50"
+          >
+            <Send className="w-4 h-4" />
+            {sending ? 'Sending...' : 'Send Feedback'}
+          </button>
+        </form>
       </div>
     </div>
   );

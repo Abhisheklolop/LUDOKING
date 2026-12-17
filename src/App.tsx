@@ -41,6 +41,7 @@ import { WaitingRoomModal } from './components/WaitingRoomModal';
 import { GameArena } from './components/GameArena';
 import {
   DailyRewardModal,
+  FeedbackModal,
   SettingsModal,
   StatsModal,
   ThemeShopModal,
@@ -114,7 +115,7 @@ export function App() {
   const [captureFlashCell, setCaptureFlashCell] = useState<{ row: number; col: number; key: number } | null>(null);
   const [connectionError, setConnectionError] = useState<string | null>(null);
 
-  const [modal, setModal] = useState<'none' | 'daily' | 'shop' | 'avatars' | 'stats' | 'settings'>('none');
+  const [modal, setModal] = useState<'none' | 'daily' | 'shop' | 'avatars' | 'stats' | 'settings' | 'feedback'>('none');
   const [verifiedVideoPasskey, setVerifiedVideoPasskey] = useState<string | null>(null);
   const [passkeyPrompt, setPasskeyPrompt] = useState<{ code: string; error?: string } | null>(null);
   const [passkeyModalInput, setPasskeyModalInput] = useState('');
@@ -133,6 +134,22 @@ export function App() {
   useEffect(() => {
     soundEngine.enabled = profile.soundEnabled;
   }, [profile.soundEnabled]);
+
+  useEffect(() => {
+    soundEngine.setMusicEnabled(profile.musicEnabled);
+  }, [profile.musicEnabled]);
+
+  useEffect(() => {
+    soundEngine.setTheme(room?.themeId || profile.boardTheme);
+  }, [profile.boardTheme, room?.themeId]);
+
+  useEffect(() => {
+    if (isAdminRoute) {
+      soundEngine.stopMusic();
+      return;
+    }
+    soundEngine.startMusic(room && room.status !== 'waiting' ? 'game' : 'home');
+  }, [isAdminRoute, room?.code, room?.status, profile.musicEnabled]);
 
   useEffect(() => {
     const syncRoute = () => {
@@ -417,13 +434,26 @@ export function App() {
       if (cfg) setServerConfig(cfg);
     });
 
-    socket.on('player_economy_sync', (upd: { coins?: number; lastSpinAt?: number | null }) => {
-      updateProfile((prev) => ({
-        ...prev,
-        coins: typeof upd.coins === 'number' ? upd.coins : prev.coins,
-        lastSpinAt: upd.lastSpinAt !== undefined ? upd.lastSpinAt : prev.lastSpinAt,
-      }));
-    });
+    socket.on(
+      'player_economy_sync',
+      (upd: {
+        coins?: number;
+        lastSpinAt?: number | null;
+        lastSpinDate?: string | null;
+        dailyClaimDay?: number;
+        lastDailyClaimDate?: string | null;
+      }) => {
+        updateProfile((prev) => ({
+          ...prev,
+          coins: typeof upd.coins === 'number' ? upd.coins : prev.coins,
+          lastSpinAt: upd.lastSpinAt !== undefined ? upd.lastSpinAt : prev.lastSpinAt,
+          lastSpinDate: upd.lastSpinDate !== undefined ? upd.lastSpinDate : prev.lastSpinDate,
+          dailyClaimDay: typeof upd.dailyClaimDay === 'number' ? upd.dailyClaimDay : prev.dailyClaimDay,
+          lastDailyClaimDate:
+            upd.lastDailyClaimDate !== undefined ? upd.lastDailyClaimDate : prev.lastDailyClaimDate,
+        }));
+      }
+    );
 
     socket.on('player_identity_sync', (payload: { player?: any; reason?: string }) => {
       const srvPl = payload?.player;
@@ -825,6 +855,7 @@ export function App() {
       code: mode === 'computer' ? 'VS-BOT' : 'PASSPLAY',
       mode,
       themeId: activeTheme,
+      themeConfig: themeCatalog.find((t) => t.id === activeTheme) || null,
       maxPlayers: count,
       status: 'playing',
       activeColors,
@@ -1200,6 +1231,33 @@ export function App() {
     }
   };
 
+  const handleSubmitFeedback = async (payload: {
+    category: string;
+    message: string;
+  }): Promise<{ ok: boolean; error?: string }> => {
+    if (!hasBackendServer()) {
+      return { ok: false, error: 'Feedback requires the online server connection.' };
+    }
+    try {
+      const res = await fetch(`${getConfiguredBackendUrl()}/api/feedback`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          playerId: profile.playerId,
+          playerName: profile.name,
+          category: payload.category,
+          message: payload.message,
+        }),
+      }).then((r) => r.json());
+      if (!res?.ok) {
+        return { ok: false, error: res?.error || 'Could not submit feedback.' };
+      }
+      return { ok: true };
+    } catch {
+      return { ok: false, error: 'Network error while sending feedback.' };
+    }
+  };
+
   const today = getTodayKey();
   const canClaimDaily = profile.lastDailyClaimDate !== today;
   const canSpinToday = getSpinRemainingMs(profile.lastSpinAt) === 0;
@@ -1343,6 +1401,9 @@ export function App() {
           voiceSupported={isOnlineRoom}
           soundEnabled={profile.soundEnabled}
           onToggleSound={() => updateProfile({ soundEnabled: !profile.soundEnabled })}
+          musicEnabled={profile.musicEnabled}
+          onToggleMusic={() => updateProfile({ musicEnabled: !profile.musicEnabled })}
+          themeCatalog={themeCatalog}
           onOpenSettings={() => setModal('settings')}
           onReportPlayer={
             hasBackendServer()
@@ -1370,7 +1431,16 @@ export function App() {
           <SettingsModal
             profile={profile}
             onUpdateProfile={updateProfile}
+            onOpenFeedback={() => setModal('feedback')}
             inMatch
+            onClose={() => setModal('none')}
+          />
+        )}
+
+        {modal === 'feedback' && (
+          <FeedbackModal
+            profile={profile}
+            onSubmitFeedback={handleSubmitFeedback}
             onClose={() => setModal('none')}
           />
         )}
@@ -1418,6 +1488,7 @@ export function App() {
         }}
         onOpenStatsModal={() => setModal('stats')}
         onOpenSettingsModal={() => setModal('settings')}
+        onOpenFeedbackModal={() => setModal('feedback')}
         canClaimDaily={canClaimDaily}
         canSpinToday={canSpinToday}
         connectionError={connectionError}
@@ -1525,11 +1596,20 @@ export function App() {
         <SettingsModal
           profile={profile}
           onUpdateProfile={updateProfile}
+          onOpenFeedback={() => setModal('feedback')}
           verifiedVideoPasskey={verifiedVideoPasskey}
           onVerifyVideoPasskey={handleVerifyVideoPasskey}
           onLockVideoPasskey={() => setVerifiedVideoPasskey(null)}
           onCreateVideoRoom={(passkey, cnt) => handleCreateFriendRoom(cnt, 'video', passkey)}
           onJoinVideoRoom={(code, passkey) => handleJoinFriendRoom(code, passkey)}
+          onClose={() => setModal('none')}
+        />
+      )}
+
+      {modal === 'feedback' && (
+        <FeedbackModal
+          profile={profile}
+          onSubmitFeedback={handleSubmitFeedback}
           onClose={() => setModal('none')}
         />
       )}

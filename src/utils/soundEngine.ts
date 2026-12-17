@@ -1,14 +1,18 @@
 class SoundEngine {
   private ctx: AudioContext | null = null;
   public enabled = true;
+  public musicEnabled = true;
   public themeId: string = 'classic';
+  private activeTrack: 'none' | 'home' | 'game' = 'none';
+  private musicTimerId: number | null = null;
+  private musicStep = 0;
+  private unlockBound = false;
 
   setTheme(themeId?: string) {
     this.themeId = String(themeId || 'classic').toLowerCase();
   }
 
-  private getCtx(): AudioContext | null {
-    if (!this.enabled) return null;
+  private ensureRawCtx(tryResume = true): AudioContext | null {
     if (typeof window === 'undefined') return null;
     if (!this.ctx) {
       const AudioCtx =
@@ -18,10 +22,137 @@ class SoundEngine {
         this.ctx = new AudioCtx();
       }
     }
-    if (this.ctx && this.ctx.state === 'suspended') {
+    if (this.ctx && tryResume && this.ctx.state === 'suspended') {
       this.ctx.resume().catch(() => {});
     }
     return this.ctx;
+  }
+
+  private getCtx(): AudioContext | null {
+    if (!this.enabled) return null;
+    return this.ensureRawCtx(true);
+  }
+
+  private bindUnlockOnce() {
+    if (this.unlockBound || typeof window === 'undefined') return;
+    this.unlockBound = true;
+    const onGesture = () => {
+      const ctx = this.ensureRawCtx(true);
+      if (ctx && ctx.state === 'suspended') {
+        ctx.resume().catch(() => {});
+      }
+    };
+    window.addEventListener('pointerdown', onGesture, { passive: true });
+    window.addEventListener('keydown', onGesture, { passive: true });
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden && this.ctx && this.ctx.state === 'running') {
+        this.ctx.suspend().catch(() => {});
+      } else if (!document.hidden && this.ctx && this.ctx.state === 'suspended' && (this.musicEnabled || this.enabled)) {
+        this.ctx.resume().catch(() => {});
+      }
+    });
+  }
+
+  private playMusicNote(freq: number, duration: number, type: OscillatorType, volume: number) {
+    if (!this.musicEnabled || typeof document !== 'undefined' && document.hidden) return;
+    const ctx = this.ensureRawCtx(false);
+    if (!ctx || ctx.state !== 'running') return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(freq, now);
+    gain.gain.setValueAtTime(0.0008, now);
+    gain.gain.linearRampToValueAtTime(volume, now + 0.02);
+    gain.gain.exponentialRampToValueAtTime(0.0008, now + duration);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + duration + 0.03);
+  }
+
+  setMusicEnabled(val: boolean) {
+    this.musicEnabled = Boolean(val);
+    if (!this.musicEnabled) {
+      if (this.musicTimerId !== null && typeof window !== 'undefined') {
+        window.clearInterval(this.musicTimerId);
+        this.musicTimerId = null;
+      }
+    } else if (this.activeTrack !== 'none') {
+      const track = this.activeTrack;
+      this.activeTrack = 'none';
+      this.startMusic(track);
+    }
+  }
+
+  stopMusic() {
+    this.activeTrack = 'none';
+    if (this.musicTimerId !== null && typeof window !== 'undefined') {
+      window.clearInterval(this.musicTimerId);
+      this.musicTimerId = null;
+    }
+  }
+
+  startMusic(track: 'home' | 'game') {
+    if (typeof window === 'undefined') return;
+    this.bindUnlockOnce();
+    if (this.activeTrack === track && this.musicTimerId !== null) return;
+    this.activeTrack = track;
+    if (this.musicTimerId !== null) {
+      window.clearInterval(this.musicTimerId);
+      this.musicTimerId = null;
+    }
+    if (!this.musicEnabled) return;
+
+    this.musicStep = 0;
+
+    // Home / Lobby Song: Cheerful welcoming royal adventure loop (310ms/step)
+    const homeLead = [523.25, 0, 659.25, 783.99, 659.25, 0, 880, 783.99, 698.46, 0, 659.25, 587.33, 523.25, 587.33, 659.25, 0];
+    const homeBass = [130.81, 0, 196.0, 0, 174.61, 0, 164.81, 0, 146.83, 0, 196.0, 0, 130.81, 0, 196.0, 0];
+
+    // Match / Game Song: Energetic strategy groove (255ms/step, shifts voice subtly per theme!)
+    const gameLeadClassic = [392.0, 493.88, 587.33, 0, 659.25, 587.33, 493.88, 0, 440.0, 523.25, 659.25, 0, 587.33, 493.88, 392.0, 0];
+    const gameBassClassic = [196.0, 0, 146.83, 0, 164.81, 0, 146.83, 0, 110.0, 0, 164.81, 0, 146.83, 0, 196.0, 0];
+
+    const stepMs = track === 'home' ? 310 : 255;
+    this.musicTimerId = window.setInterval(() => {
+      if (!this.musicEnabled || this.activeTrack !== track) return;
+      const idx = this.musicStep % 16;
+      this.musicStep += 1;
+
+      if (track === 'home') {
+        const l = homeLead[idx];
+        const b = homeBass[idx];
+        if (l > 0) this.playMusicNote(l, 0.24, 'triangle', 0.026);
+        if (b > 0) this.playMusicNote(b, 0.34, 'sine', 0.024);
+        return;
+      }
+
+      // Game track: pick pitch/timbre tailored to active theme
+      let ratio = 1;
+      let leadType: OscillatorType = 'sine';
+      let bassType: OscillatorType = 'triangle';
+      if (this.themeId === 'jungle') {
+        ratio = 0.88;
+        leadType = 'triangle';
+      } else if (this.themeId === 'frost') {
+        ratio = 1.18;
+        leadType = 'sine';
+      } else if (this.themeId === 'crypt') {
+        ratio = 0.72;
+        leadType = 'sawtooth';
+      } else if (this.themeId === 'space') {
+        ratio = 1.12;
+        leadType = 'sine';
+      } else if (this.themeId === 'alpine') {
+        ratio = 0.95;
+        leadType = 'triangle';
+      }
+      const l = gameLeadClassic[idx] * ratio;
+      const b = gameBassClassic[idx] * ratio;
+      if (l > 0) this.playMusicNote(l, 0.2, leadType, leadType === 'sawtooth' ? 0.015 : 0.025);
+      if (b > 0) this.playMusicNote(b, 0.28, bassType, 0.02);
+    }, stepMs);
   }
 
   private tone(freq: number, duration: number, type: OscillatorType = 'sine', volume = 0.14, delay = 0) {

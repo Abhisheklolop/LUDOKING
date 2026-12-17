@@ -67,6 +67,7 @@ export class DataStore {
       players: {},
       transactions: [],
       reports: [],
+      feedbacks: [],
       loginHistory: [],
       auditLogs: [],
       renameHistory: [],
@@ -96,6 +97,7 @@ export class DataStore {
   normalizeLoadedState() {
     if (!Array.isArray(this.state.renameHistory)) this.state.renameHistory = [];
     if (!Array.isArray(this.state.playerSessions)) this.state.playerSessions = [];
+    if (!Array.isArray(this.state.feedbacks)) this.state.feedbacks = [];
     if (!Array.isArray(this.state.avatars) || this.state.avatars.length === 0) {
       this.state.avatars = createDefaultAvatarCatalog();
     }
@@ -470,6 +472,27 @@ export class DataStore {
       this.state.reports = this.state.reports.slice(0, 300);
     }
     await this.saveKey('reports');
+    return entry;
+  }
+
+  async addFeedback({ playerId, playerName, category, message }) {
+    const entry = {
+      id: `fb_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
+      playerId: String(playerId || 'guest').slice(0, 24),
+      playerName: String(playerName || 'Player').slice(0, 24),
+      category: String(category || 'General').slice(0, 40),
+      message: String(message || '').slice(0, 600),
+      status: 'open',
+      resolvedBy: null,
+      resolutionNote: '',
+      resolvedAt: null,
+      createdAt: Date.now(),
+    };
+    this.state.feedbacks.unshift(entry);
+    if (this.state.feedbacks.length > 500) {
+      this.state.feedbacks = this.state.feedbacks.slice(0, 500);
+    }
+    await this.saveKey('feedbacks');
     return entry;
   }
 

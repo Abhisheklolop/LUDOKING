@@ -1,0 +1,368 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawn } from 'node:child_process';
+import { io as createClient } from 'socket.io-client';
+
+const TEST_PORT = 3213;
+const SERVER_URL = `http://localhost:${TEST_PORT}`;
+
+async function waitForServer(url, timeoutMs = 8000) {
+  const start = Date.now();
+  while (Date.now() - start < timeoutMs) {
+    try {
+      const res = await fetch(`${url}/api/health`);
+      if (res.ok) return res;
+    } catch {
+      // retry
+    }
+    await new Promise((r) => setTimeout(r, 120));
+  }
+  throw new Error('Server failed to start in time');
+}
+
+// Minimal valid 1x1 PNG data URL for theme upload testing
+const SAMPLE_PNG_DATA_URL =
+  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+
+test('Normal Admin strict RBAC, Player Feedback workflow, and Super Admin Image Theme Creator', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ludo-feedback-admin-test-'));
+  const dataFilePath = path.join(tmpDir, 'db.json');
+
+  const proc = spawn(process.execPath, ['server/index.js'], {
+    env: {
+      ...process.env,
+      PORT: String(TEST_PORT),
+      DATABASE_URL: '',
+      DATA_FILE_PATH: dataFilePath,
+      VIDEO_ROOM_PASSKEY: '2007',
+      SUPER_ADMIN_USERNAME: 'owner',
+      SUPER_ADMIN_PASSWORD: 'OwnerSecret!99',
+      ALLOWED_ORIGINS: `http://localhost:${TEST_PORT}`,
+    },
+    stdio: 'ignore',
+  });
+
+  let hostSock;
+  let guestSock;
+
+  try {
+    await waitForServer(SERVER_URL);
+
+    // 1. Super Admin login
+    const ownerLogin = await (
+      await fetch(`${SERVER_URL}/api/admin/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: 'owner', password: 'OwnerSecret!99' }),
+      })
+    ).json();
+    assert.equal(ownerLogin.ok, true);
+    const ownerToken = ownerLogin.token;
+
+    // 2. Register two players
+    const rahulReg = await (
+      await fetch(`${SERVER_URL}/api/player/register`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: 'Rahul', avatar: '🦁' }),
+      })
+    ).json();
+    assert.equal(rahulReg.ok, true);
+    const rahulId = rahulReg.player.playerId;
+
+    const friendReg = await (
+      await fetch(`${SERVER_URL}/api/player/register`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: 'Meera', avatar: '🦊' }),
+      })
+    ).json();
+    assert.equal(friendReg.ok, true);
+    const friendId = friendReg.player.playerId;
+
+    // 3. Player submits feedback (too short rejected, valid accepted)
+    const badFb = await fetch(`${SERVER_URL}/api/feedback`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ playerId: rahulId, category: 'Bug / Problem', message: 'hi' }),
+    });
+    assert.equal(badFb.status, 400);
+
+    const goodFb = await (
+      await fetch(`${SERVER_URL}/api/feedback`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          playerId: rahulId,
+          category: 'Coin / Reward Issue',
+          message: 'Please reset my daily login and transfer 1000 bonus coins.',
+        }),
+      })
+    ).json();
+    assert.equal(goodFb.ok, true);
+    assert.equal(goodFb.feedback.status, 'open');
+    const feedbackId = goodFb.feedback.id;
+
+    // 4. Super Admin creates Normal Admin & Moderator (only Super Admin can create them)
+    const createNormalAdmin = await (
+      await fetch(`${SERVER_URL}/api/admin/security/moderators`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${ownerToken}` },
+        body: JSON.stringify({ username: 'staffadmin', password: 'AdminUser!123', role: 'admin' }),
+      })
+    ).json();
+    assert.equal(createNormalAdmin.ok, true);
+    assert.equal(createNormalAdmin.moderator.role, 'admin');
+
+    const adminLogin = await (
+      await fetch(`${SERVER_URL}/api/admin/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: 'staffadmin', password: 'AdminUser!123' }),
+      })
+    ).json();
+    assert.equal(adminLogin.ok, true);
+    assert.equal(adminLogin.admin.role, 'admin');
+    const adminToken = adminLogin.token;
+
+    // 5. Normal Admin CAN view feedback & resolve player problems
+    const fbList = await (
+      await fetch(`${SERVER_URL}/api/admin/feedback`, {
+        headers: { Authorization: `Bearer ${adminToken}` },
+      })
+    ).json();
+    assert.equal(fbList.ok, true);
+    assert.ok(fbList.feedbacks.some((f) => f.id === feedbackId && f.status === 'open'));
+
+    const resolvedFb = await (
+      await fetch(`${SERVER_URL}/api/admin/feedback/${feedbackId}/resolve`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+        body: JSON.stringify({ status: 'resolved', resolutionNote: 'Handled by staffadmin' }),
+      })
+    ).json();
+    assert.equal(resolvedFb.ok, true);
+    assert.equal(resolvedFb.feedback.status, 'resolved');
+    assert.equal(resolvedFb.feedback.resolvedBy, 'staffadmin');
+
+    // 6. Normal Admin CAN rename, transfer coins, remove -500 coins, suspend 1h, reset daily login & spin
+    const renameRes = await (
+      await fetch(`${SERVER_URL}/api/admin/players/${rahulId}/rename`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+        body: JSON.stringify({ newUsername: 'RahulPro' }),
+      })
+    ).json();
+    assert.equal(renameRes.ok, true);
+    assert.equal(renameRes.player.name, 'RahulPro');
+
+    const startCoins = rahulReg.player.coins;
+    const addCoinsRes = await (
+      await fetch(`${SERVER_URL}/api/admin/players/${rahulId}/coins`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+        body: JSON.stringify({ delta: 2000, reason: 'Admin Coin Transfer' }),
+      })
+    ).json();
+    assert.equal(addCoinsRes.ok, true);
+    assert.equal(addCoinsRes.player.coins, startCoins + 2000);
+
+    const subCoinsRes = await (
+      await fetch(`${SERVER_URL}/api/admin/players/${rahulId}/coins`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+        body: JSON.stringify({ delta: -500, reason: 'Admin Adjustment' }),
+      })
+    ).json();
+    assert.equal(subCoinsRes.ok, true);
+    assert.equal(subCoinsRes.player.coins, startCoins + 1500);
+
+    const suspRes = await (
+      await fetch(`${SERVER_URL}/api/admin/players/${rahulId}/suspend`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+        body: JSON.stringify({ minutes: 60 }),
+      })
+    ).json();
+    assert.equal(suspRes.ok, true);
+    assert.ok(suspRes.player.suspendedUntil > Date.now());
+
+    // Unsuspend so Rahul can test daily/spin/match
+    await fetch(`${SERVER_URL}/api/admin/players/${rahulId}/suspend`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({ minutes: 0 }),
+    });
+
+    // Claim daily & spin, then verify Normal Admin resets both
+    const claim1 = await (
+      await fetch(`${SERVER_URL}/api/player/daily-claim`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ playerId: rahulId }),
+      })
+    ).json();
+    assert.equal(claim1.ok, true);
+
+    const spin1 = await (
+      await fetch(`${SERVER_URL}/api/player/spin`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ playerId: rahulId }),
+      })
+    ).json();
+    assert.equal(spin1.ok, true);
+
+    const resetDailyRes = await (
+      await fetch(`${SERVER_URL}/api/admin/players/${rahulId}/reset-daily`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${adminToken}` },
+      })
+    ).json();
+    assert.equal(resetDailyRes.ok, true);
+    assert.equal(resetDailyRes.player.dailyClaimDay, 0);
+    assert.equal(resetDailyRes.player.lastDailyClaimDate, null);
+
+    const resetSpinRes = await (
+      await fetch(`${SERVER_URL}/api/admin/players/${rahulId}/reset-spin`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${adminToken}` },
+      })
+    ).json();
+    assert.equal(resetSpinRes.ok, true);
+    assert.equal(resetSpinRes.player.lastSpinAt, null);
+
+    // Claim again succeeds after admin reset!
+    const claim2 = await (
+      await fetch(`${SERVER_URL}/api/player/daily-claim`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ playerId: rahulId }),
+      })
+    ).json();
+    assert.equal(claim2.ok, true);
+
+    // 7. Normal Admin BLOCKED from everything else (403)
+    const blockedChecks = [
+      fetch(`${SERVER_URL}/api/admin/players/${rahulId}/ban`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+        body: JSON.stringify({ banned: true }),
+      }),
+      fetch(`${SERVER_URL}/api/admin/themes`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+        body: JSON.stringify({ name: 'Hacker', customBackdrop: SAMPLE_PNG_DATA_URL, price: 1000 }),
+      }),
+      fetch(`${SERVER_URL}/api/admin/video-voice`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+        body: JSON.stringify({ newPasskey: '9999' }),
+      }),
+      fetch(`${SERVER_URL}/api/admin/settings`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+        body: JSON.stringify({ maintenanceMode: true }),
+      }),
+      fetch(`${SERVER_URL}/api/admin/security/moderators`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+        body: JSON.stringify({ username: 'sneakymod', password: 'Password123', role: 'moderator' }),
+      }),
+      fetch(`${SERVER_URL}/api/admin/security/logs`, {
+        headers: { Authorization: `Bearer ${adminToken}` },
+      }),
+      fetch(`${SERVER_URL}/api/admin/rooms`, {
+        headers: { Authorization: `Bearer ${adminToken}` },
+      }),
+    ];
+    for (const reqPromise of blockedChecks) {
+      const r = await reqPromise;
+      assert.equal(r.status, 403);
+    }
+
+    // 8. Super Admin creates a custom image theme via /api/admin/themes
+    const createThemeRes = await (
+      await fetch(`${SERVER_URL}/api/admin/themes`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${ownerToken}` },
+        body: JSON.stringify({
+          name: 'Golden Temple',
+          category: 'premium',
+          price: 1500,
+          frameColor: '#d97706',
+          customBackdrop: SAMPLE_PNG_DATA_URL,
+          accent: 'Temple glow with centered classic corks',
+        }),
+      })
+    ).json();
+    assert.equal(createThemeRes.ok, true);
+    const customThemeId = createThemeRes.theme.id;
+    assert.match(customThemeId, /^thm_/);
+    assert.equal(createThemeRes.theme.customBackdrop, SAMPLE_PNG_DATA_URL);
+
+    // Public catalog includes the custom image theme
+    const pubThemes = await (await fetch(`${SERVER_URL}/api/themes`)).json();
+    assert.equal(pubThemes.ok, true);
+    assert.ok(pubThemes.themes.some((t) => t.id === customThemeId && t.customBackdrop === SAMPLE_PNG_DATA_URL));
+
+    // Rahul buys & equips the custom image theme and creates a room; Meera joins and sees themeConfig
+    const buyTheme = await (
+      await fetch(`${SERVER_URL}/api/player/themes/buy`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ playerId: rahulId, themeId: customThemeId }),
+      })
+    ).json();
+    assert.equal(buyTheme.ok, true);
+
+    hostSock = createClient(SERVER_URL, { transports: ['websocket'] });
+    guestSock = createClient(SERVER_URL, { transports: ['websocket'] });
+    await Promise.all([
+      new Promise((res) => hostSock.on('connect', res)),
+      new Promise((res) => guestSock.on('connect', res)),
+    ]);
+
+    const roomCreated = await new Promise((res) => {
+      hostSock.emit(
+        'create_room',
+        {
+          mode: 'friends',
+          maxPlayers: 2,
+          playerId: rahulId,
+          playerName: 'RahulPro',
+          avatar: '🦁',
+          themeId: customThemeId,
+        },
+        res
+      );
+    });
+    assert.equal(roomCreated.ok, true, roomCreated.error);
+    assert.equal(roomCreated.room.themeId, customThemeId);
+    assert.equal(roomCreated.room.themeConfig?.customBackdrop, SAMPLE_PNG_DATA_URL);
+
+    const roomJoined = await new Promise((res) => {
+      guestSock.emit(
+        'join_room',
+        {
+          code: roomCreated.room.code,
+          playerId: friendId,
+          playerName: 'Meera',
+          avatar: '🦊',
+        },
+        res
+      );
+    });
+    assert.equal(roomJoined.ok, true, roomJoined.error);
+    assert.equal(roomJoined.room.themeId, customThemeId);
+    assert.equal(roomJoined.room.themeConfig?.customBackdrop, SAMPLE_PNG_DATA_URL);
+  } finally {
+    hostSock?.disconnect();
+    guestSock?.disconnect();
+    proc.kill();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

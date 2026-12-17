@@ -417,7 +417,28 @@ const THEME_MAP: Record<string, ArenaThemeVisuals> = {
   },
 };
 
-export function getArenaThemeVisuals(themeId?: string): ArenaThemeVisuals {
+export function getArenaThemeVisuals(
+  themeId?: string,
+  customTheme?: { customBackdrop?: string; borderColor?: string; frameColor?: string } | null
+): ArenaThemeVisuals {
   const clean = String(themeId || 'classic').trim().toLowerCase();
-  return THEME_MAP[clean] || THEME_MAP.classic;
+  const builtIn = THEME_MAP[clean];
+  if (builtIn) return builtIn;
+
+  if (customTheme?.customBackdrop) {
+    const border = customTheme.frameColor || customTheme.borderColor || '#f7c331';
+    return {
+      ...THEME_MAP.classic,
+      id: clean,
+      isClassic: false,
+      backdropUrl: customTheme.customBackdrop,
+      boardBorderColor: border,
+      boardBgClass: 'bg-white/95',
+      pawnStyle: 'classic',
+      centerEmblem: 'classic',
+      arenaBgClass: 'bg-slate-950 relative',
+    };
+  }
+
+  return THEME_MAP.classic;
 }

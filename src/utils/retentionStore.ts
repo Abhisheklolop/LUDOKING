@@ -27,6 +27,7 @@ export interface PlayerProfile {
   boardTheme: string;
   unlockedThemes: string[];
   soundEnabled: boolean;
+  musicEnabled: boolean;
   autoMoveSingle: boolean;
   cameraPreferredOn: boolean;
 }
@@ -43,6 +44,8 @@ export interface ThemeCatalogItem {
   bgClass: string;
   borderColor: string;
   swatch: string[];
+  customBackdrop?: string;
+  frameColor?: string;
 }
 
 export interface AvatarCatalogItem {
@@ -178,6 +181,7 @@ export function loadProfile(): PlayerProfile {
           ])
         ),
         soundEnabled: parsed.soundEnabled !== false,
+        musicEnabled: parsed.musicEnabled !== false,
         autoMoveSingle: parsed.autoMoveSingle !== false,
         cameraPreferredOn: parsed.cameraPreferredOn !== false,
       };
@@ -213,6 +217,7 @@ export function loadProfile(): PlayerProfile {
     boardTheme: 'classic',
     unlockedThemes: ['classic'],
     soundEnabled: true,
+    musicEnabled: true,
     autoMoveSingle: true,
     cameraPreferredOn: true,
   };

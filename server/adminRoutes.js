@@ -1,7 +1,7 @@
 ﻿import crypto from 'node:crypto';
 import express from 'express';
 import { AVATAR_RARITY_META, STARTER_AVATARS } from '../shared/avatarCatalog.js';
-import { DEFAULT_THEME_ID, THEME_RARITY_META, sanitizeThemeId } from '../shared/themeCatalog.js';
+import { DEFAULT_THEME_ID, THEME_RARITY_META, sanitizeThemeId, sanitizeThemeImageUrl } from '../shared/themeCatalog.js';
 import { hashPassword, verifyPassword } from './db.js';
 import {
   getClientIp,
@@ -654,6 +654,7 @@ export function createApiRouter({
     }
 
     const openReports = db.state.reports.filter((r) => r.status === 'open').length;
+    const openFeedbacks = (db.state.feedbacks || []).filter((f) => f.status === 'open').length;
     res.json({
       ok: true,
       stats: {
@@ -663,6 +664,7 @@ export function createApiRouter({
         activeRooms: rooms.size,
         totalGamesPlayed: db.getConfig().totalGamesPlayed || 0,
         openReports,
+        openFeedbacks,
       },
       config: getPublicConfig(db.getConfig()),
     });
@@ -875,7 +877,8 @@ export function createApiRouter({
     const player = db.getPlayer(playerId);
     if (!player) return res.status(404).json({ ok: false, error: 'Player not found.' });
 
-    const minutes = Math.max(0, Math.min(43200, Number(req.body?.minutes || 60)));
+    const rawMin = req.body?.minutes === undefined ? 60 : Number(req.body.minutes);
+    const minutes = Number.isFinite(rawMin) ? Math.max(0, Math.min(43200, rawMin)) : 60;
     const suspendedUntil = minutes > 0 ? Date.now() + minutes * 60 * 1000 : null;
     const updated = await db.upsertPlayer(playerId, { suspendedUntil });
 
@@ -929,6 +932,39 @@ export function createApiRouter({
     res.json({ ok: true, player: updated });
   });
 
+  router.post('/feedback', async (req, res) => {
+    const ip = getClientIp(req);
+    if (!rateLimiter.allow(`feedback:${ip}`, 8, 60000)) {
+      return res.status(429).json({ ok: false, error: 'Too many feedback submissions. Please wait a minute.' });
+    }
+    const playerId = sanitizePlayerId(req.body?.playerId, 'guest');
+    const existing = playerId !== 'guest' ? db.getPlayer(playerId) : null;
+    const playerName = existing?.name || sanitizeName(req.body?.playerName, 'Player');
+    const category = String(req.body?.category || 'General').trim().slice(0, 40) || 'General';
+    const message = String(req.body?.message || '').trim().slice(0, 600);
+    if (message.length < 5) {
+      return res.status(400).json({ ok: false, error: 'Feedback message must be at least 5 characters.' });
+    }
+    const entry = await db.addFeedback({ playerId, playerName, category, message });
+    res.json({ ok: true, feedback: entry });
+  });
+
+  router.get('/admin/feedback', requireAdminAuth, (_req, res) => {
+    res.json({ ok: true, feedbacks: db.state.feedbacks || [] });
+  });
+
+  router.post('/admin/feedback/:id/resolve', requireAdminAuth, requirePerm('manageReports'), async (req, res) => {
+    const entry = (db.state.feedbacks || []).find((f) => f.id === req.params.id);
+    if (!entry) return res.status(404).json({ ok: false, error: 'Feedback not found.' });
+    entry.status = req.body?.status === 'open' ? 'open' : 'resolved';
+    entry.resolvedBy = entry.status === 'resolved' ? req.admin.username : null;
+    entry.resolutionNote = String(req.body?.resolutionNote || '').trim().slice(0, 240);
+    entry.resolvedAt = entry.status === 'resolved' ? Date.now() : null;
+    await db.saveKey('feedbacks');
+    await audit(req, 'RESOLVE_FEEDBACK', entry.id, `${entry.status} (${entry.playerId})`);
+    res.json({ ok: true, feedback: entry });
+  });
+
   router.get('/admin/reports', requireAdminAuth, requirePerm('manageReports'), (_req, res) => {
     res.json({ ok: true, reports: db.state.reports });
   });
@@ -966,8 +1002,8 @@ export function createApiRouter({
     res.json({ ok: true, config: getPublicConfig(updated) });
   });
 
-  /* ---------------- SUPER ADMIN ONLY: GAME ECONOMY ---------------- */
-  router.post('/admin/players/:playerId/coins', requireAdminAuth, requireSuperAdmin, async (req, res) => {
+  /* ---------------- ADMIN & SUPER ADMIN: COIN TRANSFER / PROGRESS RESET ---------------- */
+  router.post('/admin/players/:playerId/coins', requireAdminAuth, requirePerm('adjustCoins'), async (req, res) => {
     const playerId = sanitizePlayerId(req.params.playerId, '');
     const player = db.getPlayer(playerId);
     if (!player) return res.status(404).json({ ok: false, error: 'Player not found.' });
@@ -978,7 +1014,7 @@ export function createApiRouter({
     }
     const nextCoins = Math.max(0, player.coins + delta);
     const updated = await db.upsertPlayer(playerId, { coins: nextCoins });
-    const reason = String(req.body?.reason || (delta > 0 ? 'Admin Coin Grant' : 'Admin Coin Deduction')).slice(0, 100);
+    const reason = String(req.body?.reason || (delta > 0 ? 'Admin Coin Transfer' : 'Admin Coin Removal')).slice(0, 100);
     await db.addTransaction({ playerId, amount: delta, reason, actor: req.admin.username });
 
     for (const room of rooms.values()) {
@@ -993,7 +1029,7 @@ export function createApiRouter({
     res.json({ ok: true, player: updated });
   });
 
-  router.post('/admin/players/:playerId/reset-spin', requireAdminAuth, requireSuperAdmin, async (req, res) => {
+  router.post('/admin/players/:playerId/reset-spin', requireAdminAuth, requirePerm('resetProgress'), async (req, res) => {
     const playerId = sanitizePlayerId(req.params.playerId, '');
     const player = db.getPlayer(playerId);
     if (!player) return res.status(404).json({ ok: false, error: 'Player not found.' });
@@ -1006,6 +1042,28 @@ export function createApiRouter({
       }
     }
     await audit(req, 'RESET_SPIN_TIMER', playerId, updated.name);
+    res.json({ ok: true, player: updated });
+  });
+
+  router.post('/admin/players/:playerId/reset-daily', requireAdminAuth, requirePerm('resetProgress'), async (req, res) => {
+    const playerId = sanitizePlayerId(req.params.playerId, '');
+    const player = db.getPlayer(playerId);
+    if (!player) return res.status(404).json({ ok: false, error: 'Player not found.' });
+
+    const updated = await db.upsertPlayer(playerId, {
+      dailyClaimDay: 0,
+      lastDailyClaimDate: null,
+    });
+    for (const room of rooms.values()) {
+      const seat = room.players.find((p) => p.playerId === playerId);
+      if (seat && seat.socketId) {
+        io.to(seat.socketId).emit('player_economy_sync', {
+          dailyClaimDay: 0,
+          lastDailyClaimDate: null,
+        });
+      }
+    }
+    await audit(req, 'RESET_DAILY_PROGRESS', playerId, updated.name);
     res.json({ ok: true, player: updated });
   });
 
@@ -1103,59 +1161,94 @@ export function createApiRouter({
   router.post('/admin/security/moderators', requireAdminAuth, requireSuperAdmin, async (req, res) => {
     const username = String(req.body?.username || '').trim().slice(0, 32);
     const password = String(req.body?.password || '');
+    const requestedRole = req.body?.role === 'admin' ? 'admin' : 'moderator';
     if (!username || password.length < 6) {
       return res.status(400).json({ ok: false, error: 'Username and password (min 6 chars) required.' });
     }
     if (db.state.admins.some((a) => a.username === username)) {
       return res.status(400).json({ ok: false, error: 'Username already exists.' });
     }
-    const mod = {
-      id: `mod_${crypto.randomBytes(6).toString('hex')}`,
+    const isNormalAdmin = requestedRole === 'admin';
+    const permissions = isNormalAdmin
+      ? {
+          viewRooms: false,
+          manageReports: true,
+          muteSuspend: true,
+          closeRooms: false,
+          renamePlayers: true,
+          adjustCoins: true,
+          resetProgress: true,
+        }
+      : {
+          viewRooms: req.body?.permissions?.viewRooms !== false,
+          manageReports: req.body?.permissions?.manageReports !== false,
+          muteSuspend: req.body?.permissions?.muteSuspend !== false,
+          closeRooms: req.body?.permissions?.closeRooms !== false,
+          renamePlayers: Boolean(req.body?.permissions?.renamePlayers),
+          adjustCoins: false,
+          resetProgress: false,
+        };
+    const account = {
+      id: `${isNormalAdmin ? 'adm' : 'mod'}_${crypto.randomBytes(6).toString('hex')}`,
       username,
       passwordHash: hashPassword(password),
-      role: 'moderator',
+      role: requestedRole,
       active: true,
-      permissions: {
-        viewRooms: req.body?.permissions?.viewRooms !== false,
-        manageReports: req.body?.permissions?.manageReports !== false,
-        muteSuspend: req.body?.permissions?.muteSuspend !== false,
-        closeRooms: req.body?.permissions?.closeRooms !== false,
-        renamePlayers: Boolean(req.body?.permissions?.renamePlayers),
-      },
+      permissions,
       createdAt: Date.now(),
     };
-    db.state.admins.push(mod);
+    db.state.admins.push(account);
     await db.saveKey('admins');
-    await audit(req, 'CREATE_MODERATOR', mod.username, JSON.stringify(mod.permissions));
-    res.json({ ok: true, moderator: { id: mod.id, username: mod.username, role: mod.role, active: mod.active, permissions: mod.permissions } });
+    await audit(
+      req,
+      isNormalAdmin ? 'CREATE_NORMAL_ADMIN' : 'CREATE_MODERATOR',
+      account.username,
+      JSON.stringify(account.permissions)
+    );
+    res.json({
+      ok: true,
+      moderator: {
+        id: account.id,
+        username: account.username,
+        role: account.role,
+        active: account.active,
+        permissions: account.permissions,
+      },
+    });
   });
 
   router.patch('/admin/security/moderators/:id', requireAdminAuth, requireSuperAdmin, async (req, res) => {
-    const mod = db.state.admins.find((a) => a.id === req.params.id && a.role === 'moderator');
-    if (!mod) return res.status(404).json({ ok: false, error: 'Moderator not found.' });
-    if (typeof req.body?.active === 'boolean') mod.active = req.body.active;
-    if (req.body?.permissions && typeof req.body.permissions === 'object') {
-      mod.permissions = {
+    const account = db.state.admins.find(
+      (a) => a.id === req.params.id && (a.role === 'moderator' || a.role === 'admin')
+    );
+    if (!account) return res.status(404).json({ ok: false, error: 'Staff account not found.' });
+    if (typeof req.body?.active === 'boolean') account.active = req.body.active;
+    if (account.role === 'moderator' && req.body?.permissions && typeof req.body.permissions === 'object') {
+      account.permissions = {
         viewRooms: Boolean(req.body.permissions.viewRooms),
         manageReports: Boolean(req.body.permissions.manageReports),
         muteSuspend: Boolean(req.body.permissions.muteSuspend),
         closeRooms: Boolean(req.body.permissions.closeRooms),
         renamePlayers: Boolean(req.body.permissions.renamePlayers),
+        adjustCoins: false,
+        resetProgress: false,
       };
     }
     await db.saveKey('admins');
-    await audit(req, 'UPDATE_MODERATOR', mod.username, `active=${mod.active}`);
+    await audit(req, 'UPDATE_STAFF_ACCOUNT', account.username, `role=${account.role}, active=${account.active}`);
     res.json({ ok: true });
   });
 
   router.delete('/admin/security/moderators/:id', requireAdminAuth, requireSuperAdmin, async (req, res) => {
-    const idx = db.state.admins.findIndex((a) => a.id === req.params.id && a.role === 'moderator');
-    if (idx === -1) return res.status(404).json({ ok: false, error: 'Moderator not found.' });
+    const idx = db.state.admins.findIndex(
+      (a) => a.id === req.params.id && (a.role === 'moderator' || a.role === 'admin')
+    );
+    if (idx === -1) return res.status(404).json({ ok: false, error: 'Staff account not found.' });
     const [removed] = db.state.admins.splice(idx, 1);
     db.state.sessions = db.state.sessions.filter((s) => s.adminId !== removed.id);
     await db.saveKey('admins');
     await db.saveKey('sessions');
-    await audit(req, 'DELETE_MODERATOR', removed.username);
+    await audit(req, 'DELETE_STAFF_ACCOUNT', removed.username);
     res.json({ ok: true });
   });
 
@@ -1323,6 +1416,54 @@ export function createApiRouter({
         totalRevenue,
       },
     });
+  });
+
+  router.post('/admin/themes', requireAdminAuth, requireSuperAdmin, async (req, res) => {
+    const name = String(req.body?.name || '').trim().slice(0, 36);
+    const category = ['rare', 'epic', 'legendary'].includes(req.body?.category) ? req.body.category : 'epic';
+    const rawPrice = Math.trunc(Number(req.body?.price || 0));
+    const customBackdrop = sanitizeThemeImageUrl(req.body?.customBackdrop);
+    const frameColor = /^#[0-9a-f]{6}$/i.test(String(req.body?.frameColor || '').trim())
+      ? String(req.body.frameColor).trim()
+      : '#f7c331';
+    const emblem = String(req.body?.emblem || '🖼️').trim().slice(0, 4) || '🖼️';
+    const accent =
+      String(req.body?.accent || '').trim().slice(0, 120) ||
+      'Custom arena backdrop with classic centered corks & all game modes';
+
+    if (!name || name.length < 2) {
+      return res.status(400).json({ ok: false, error: 'Theme name (2–36 chars) is required.' });
+    }
+    if (!Number.isFinite(rawPrice) || rawPrice < 100 || rawPrice > 50000) {
+      return res.status(400).json({ ok: false, error: 'Theme price must be between 100 and 50,000 coins.' });
+    }
+    if (!customBackdrop) {
+      return res.status(400).json({
+        ok: false,
+        error: 'Upload a valid theme image (PNG/JPEG/WebP under ~400KB) or https:// image URL.',
+      });
+    }
+
+    const theme = {
+      id: `thm_${crypto.randomBytes(4).toString('hex')}`,
+      name,
+      category,
+      price: rawPrice,
+      isDefault: false,
+      enabled: true,
+      emblem,
+      accent,
+      bgClass: 'bg-white/95',
+      borderColor: frameColor,
+      frameColor,
+      customBackdrop,
+      swatch: [frameColor, '#1344a6', '#dc2626', '#16a34a'],
+      createdAt: Date.now(),
+    };
+    db.state.themes.push(theme);
+    await db.saveKey('themes');
+    await audit(req, 'CREATE_THEME', theme.id, `${theme.name} (${theme.price} coins)`);
+    res.json({ ok: true, theme });
   });
 
   router.patch('/admin/themes/:id', requireAdminAuth, requireSuperAdmin, async (req, res) => {

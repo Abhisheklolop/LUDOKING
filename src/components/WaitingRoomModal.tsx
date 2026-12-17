@@ -45,8 +45,9 @@ export const WaitingRoomModal: React.FC<WaitingRoomModalProps> = ({
 
   const inviteUrl = `${window.location.origin}${window.location.pathname}?room=${room.code}`;
   const themeId = room.themeId || 'classic';
-  const themeInfo = getThemeCatalogItem(createDefaultThemeCatalog(), themeId);
-  const visuals = getArenaThemeVisuals(themeId);
+  const themeInfo =
+    room.themeConfig || getThemeCatalogItem(createDefaultThemeCatalog(), themeId);
+  const visuals = getArenaThemeVisuals(themeId, room.themeConfig || null);
 
   const copyCode = () => {
     navigator.clipboard?.writeText(room.code);

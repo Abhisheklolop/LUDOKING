@@ -117,8 +117,17 @@ export const ALL_THEME_IDS = new Set([
 
 export function sanitizeThemeId(rawThemeId) {
   const id = String(rawThemeId || DEFAULT_THEME_ID).trim().toLowerCase();
-  if (!ALL_THEME_IDS.has(id)) return DEFAULT_THEME_ID;
-  return id;
+  if (ALL_THEME_IDS.has(id)) return id;
+  if (/^thm_[a-z0-9_]{3,36}$/.test(id)) return id;
+  return DEFAULT_THEME_ID;
+}
+
+export function sanitizeThemeImageUrl(raw, maxLen = 420000) {
+  const val = String(raw || '').trim();
+  if (!val || val.length > maxLen) return '';
+  if (/^https:\/\//i.test(val) || /^http:\/\/localhost[:/]/i.test(val)) return val;
+  if (/^data:image\/(png|jpeg|jpg|webp);base64,[a-zA-Z0-9+/=]+$/i.test(val)) return val;
+  return '';
 }
 
 export function getThemeCatalogItem(catalog, themeId) {

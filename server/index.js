@@ -99,6 +99,7 @@ app.use(
   })
 );
 
+app.use('/api/admin', express.json({ limit: '450kb' }));
 app.use(express.json({ limit: '32kb' }));
 
 app.use('/api', (req, res, next) => {
@@ -303,7 +304,7 @@ function validateRoomThemeForHost(storedPlayer, requestedRaw) {
       error: `Purchase "${themeItem.name}" in the Theme Store before creating a match with it!`,
     };
   }
-  return { ok: true, themeId, themeName: themeItem.name };
+  return { ok: true, themeId, themeName: themeItem.name, themeConfig: themeItem };
 }
 
 function serializeRoom(room) {
@@ -312,6 +313,7 @@ function serializeRoom(room) {
     mode: room.mode,
     roomType: room.roomType || 'standard',
     themeId: room.themeId || DEFAULT_THEME_ID,
+    themeConfig: room.themeConfig || null,
     maxPlayers: room.maxPlayers,
     status: room.status,
     activeColors: room.activeColors,
@@ -804,6 +806,7 @@ io.on('connection', (socket) => {
       mode,
       roomType,
       themeId: themeCheck.themeId,
+      themeConfig: themeCheck.themeConfig || null,
       maxPlayers: clampedPlayers,
       status: 'waiting',
       createdAt: Date.now(),
@@ -1054,6 +1057,7 @@ io.on('connection', (socket) => {
         mode: 'online',
         roomType: 'standard',
         themeId: themeCheck.themeId,
+        themeConfig: themeCheck.themeConfig || null,
         maxPlayers: playerCount,
         status: 'waiting',
         createdAt: Date.now(),
