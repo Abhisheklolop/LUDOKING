@@ -20,6 +20,7 @@ import {
   Menu,
   MessageSquare,
   Mic,
+  Music,
   Palette,
   RefreshCw,
   RotateCcw,
@@ -29,6 +30,7 @@ import {
   ShieldAlert,
   Sparkles,
   Trash2,
+  Upload,
   UserCheck,
   UserPlus,
   Users,
@@ -51,6 +53,7 @@ interface AdminUser {
     renamePlayers?: boolean;
     adjustCoins?: boolean;
     resetProgress?: boolean;
+    manageMusic?: boolean;
   };
 }
 
@@ -59,6 +62,7 @@ type AdminTab =
   | 'players'
   | 'avatars'
   | 'themes'
+  | 'music'
   | 'rooms'
   | 'reports'
   | 'feedback'
@@ -174,6 +178,9 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
   const [feedbacks, setFeedbacks] = useState<any[]>([]);
   const [feedbackFilter, setFeedbackFilter] = useState<'all' | 'open' | 'resolved'>('all');
   const [feedbackNotes, setFeedbackNotes] = useState<Record<string, string>>({});
+  const [musicState, setMusicState] = useState<{ home: any | null; game: any | null }>({ home: null, game: null });
+  const [musicUploading, setMusicUploading] = useState<{ home?: boolean; game?: boolean }>({});
+  const [musicUrlDraft, setMusicUrlDraft] = useState<{ home: string; game: string }>({ home: '', game: '' });
   const [coinAmountByPlayer, setCoinAmountByPlayer] = useState<Record<string, string>>({});
   const [transactions, setTransactions] = useState<any[]>([]);
   const [securityData, setSecurityData] = useState<any>(null);
@@ -290,6 +297,9 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
     } else if (activeTab === 'feedback') {
       const res = await apiFetch('/api/admin/feedback');
       if (res.ok) setFeedbacks(res.feedbacks || []);
+    } else if (activeTab === 'music') {
+      const res = await apiFetch('/api/admin/music');
+      if (res.ok && res.music) setMusicState(res.music);
     } else if (activeTab === 'economy' && isOwner) {
       const res = await apiFetch('/api/admin/transactions');
       if (res.ok) setTransactions(res.transactions || []);
@@ -448,6 +458,7 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
   const canResetProgress = isOwner || Boolean(admin.permissions?.resetProgress);
   const canViewRooms = isOwner || Boolean(admin.permissions?.viewRooms);
   const canManageReports = isOwner || Boolean(admin.permissions?.manageReports);
+  const canManageMusic = isOwner || isNormalAdmin || Boolean(admin.permissions?.manageMusic);
 
   const navItems: Array<{
     id: AdminTab;
@@ -459,6 +470,7 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
     { id: 'dashboard', label: 'Dashboard', icon: <LayoutDashboard className="w-4 h-4" /> },
     { id: 'players', label: 'Player Management', icon: <Users className="w-4 h-4" /> },
     { id: 'feedback', label: 'Feedback', icon: <MessageSquare className="w-4 h-4" /> },
+    { id: 'music', label: 'Music Upload', icon: <Music className="w-4 h-4" />, visible: canManageMusic },
     { id: 'reports', label: 'Reports', icon: <Flag className="w-4 h-4" />, visible: canManageReports },
     { id: 'avatars', label: 'Avatar Management', icon: <Sparkles className="w-4 h-4" />, ownerOnly: true },
     { id: 'themes', label: 'Theme Management', icon: <Palette className="w-4 h-4" />, visible: !isNormalAdmin },
@@ -1935,6 +1947,174 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
             </div>
           )}
 
+          {/* ---------------- MUSIC UPLOAD (ADMIN + SUPER ADMIN) ---------------- */}
+          {activeTab === 'music' && canManageMusic && (
+            <div className="space-y-4">
+              <div className="rounded-2xl bg-[#0c0e1a] border border-sky-400/30 p-4 text-xs text-slate-300">
+                Upload your downloaded MP3, WAV, OGG, or M4A song files (up to 8 MB each) or paste a direct <span className="font-mono text-sky-300">https://</span> audio link. Changes go live immediately for players on Home Screen and during Matches!
+              </div>
+
+              <div className="grid md:grid-cols-2 gap-4">
+                {(
+                  [
+                    {
+                      slot: 'home' as const,
+                      title: 'Home Screen Music',
+                      subtitle: 'Plays in the Lobby and Waiting Room',
+                    },
+                    {
+                      slot: 'game' as const,
+                      title: 'In-Game Match Music',
+                      subtitle: 'Loops while playing Ludo matches',
+                    },
+                  ] as const
+                ).map(({ slot, title, subtitle }) => {
+                  const info = musicState[slot];
+                  const playbackSrc = info?.url
+                    ? info.url.startsWith('/')
+                      ? `${apiBase}${info.url}`
+                      : info.url
+                    : null;
+                  const busy = Boolean(musicUploading[slot]);
+                  return (
+                    <div
+                      key={slot}
+                      className="rounded-2xl bg-[#0c0e1a] border border-purple-500/35 p-5 space-y-4"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <h3 className="font-display text-base font-extrabold text-amber-300 flex items-center gap-2">
+                            <Music className="w-4 h-4 text-sky-400" /> {title}
+                          </h3>
+                          <p className="text-[11px] text-slate-400 mt-0.5">{subtitle}</p>
+                        </div>
+                        <span
+                          className={`px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase ${
+                            info
+                              ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/30'
+                              : 'bg-white/10 text-slate-300'
+                          }`}
+                        >
+                          {info ? 'Custom Song Active' : 'Built-in Default'}
+                        </span>
+                      </div>
+
+                      {info && playbackSrc && (
+                        <div className="rounded-xl bg-black/35 border border-purple-500/25 p-3 space-y-2">
+                          <div className="flex items-center justify-between text-xs">
+                            <span className="font-bold text-white truncate">{info.fileName}</span>
+                            <span className="text-[10px] text-slate-400 shrink-0 ml-2">
+                              {info.sizeBytes ? `${(info.sizeBytes / 1024).toFixed(0)} KB` : 'URL'} • by {info.updatedBy}
+                            </span>
+                          </div>
+                          <audio key={playbackSrc} controls src={playbackSrc} className="w-full h-9" />
+                        </div>
+                      )}
+
+                      <div className="space-y-2">
+                        <label className="w-full py-2.5 px-4 rounded-xl bg-gradient-to-r from-purple-600 to-sky-500 hover:brightness-110 text-white font-extrabold text-xs flex items-center justify-center gap-2 cursor-pointer">
+                          <Upload className="w-4 h-4" />
+                          {busy ? 'Uploading Song...' : 'Choose Downloaded Song (MP3 / WAV / OGG / M4A)'}
+                          <input
+                            type="file"
+                            accept="audio/*"
+                            disabled={busy}
+                            className="hidden"
+                            onChange={async (e) => {
+                              const file = e.target.files?.[0];
+                              e.target.value = '';
+                              if (!file) return;
+                              if (file.size > 8 * 1024 * 1024) {
+                                showNotice('Song file must be 8 MB or smaller.');
+                                return;
+                              }
+                              setMusicUploading((p) => ({ ...p, [slot]: true }));
+                              try {
+                                const dataUrl: string = await new Promise((resolve, reject) => {
+                                  const reader = new FileReader();
+                                  reader.onload = () => resolve(String(reader.result || ''));
+                                  reader.onerror = () => reject(new Error('Failed to read audio file.'));
+                                  reader.readAsDataURL(file);
+                                });
+                                const r = await apiFetch(`/api/admin/music/${slot}`, {
+                                  method: 'POST',
+                                  body: JSON.stringify({ dataUrl, fileName: file.name }),
+                                });
+                                if (r.ok) {
+                                  setMusicState(r.music || {});
+                                  showNotice(`Uploaded "${file.name}" for ${title}!`);
+                                } else {
+                                  showNotice(r.error || 'Failed to upload song.');
+                                }
+                              } catch (err: any) {
+                                showNotice(err?.message || 'Audio read failed.');
+                              } finally {
+                                setMusicUploading((p) => ({ ...p, [slot]: false }));
+                              }
+                            }}
+                          />
+                        </label>
+
+                        <div className="flex gap-2">
+                          <input
+                            type="url"
+                            value={musicUrlDraft[slot]}
+                            onChange={(e) =>
+                              setMusicUrlDraft((p) => ({ ...p, [slot]: e.target.value }))
+                            }
+                            placeholder="...or paste https:// audio song URL"
+                            className="flex-1 px-3 py-2 rounded-xl bg-[#06070f] border border-purple-500/30 text-xs text-white"
+                          />
+                          <button
+                            type="button"
+                            disabled={busy || !musicUrlDraft[slot].trim()}
+                            onClick={async () => {
+                              setMusicUploading((p) => ({ ...p, [slot]: true }));
+                              const cleanUrl = musicUrlDraft[slot].trim();
+                              const fileName = cleanUrl.split('/').pop()?.split('?')[0] || `${slot}-song.mp3`;
+                              const r = await apiFetch(`/api/admin/music/${slot}`, {
+                                method: 'POST',
+                                body: JSON.stringify({ externalUrl: cleanUrl, fileName }),
+                              });
+                              setMusicUploading((p) => ({ ...p, [slot]: false }));
+                              if (r.ok) {
+                                setMusicState(r.music || {});
+                                setMusicUrlDraft((p) => ({ ...p, [slot]: '' }));
+                                showNotice(`Saved song URL for ${title}!`);
+                              } else {
+                                showNotice(r.error || 'Invalid song URL.');
+                              }
+                            }}
+                            className="px-3 py-2 rounded-xl bg-sky-500/25 hover:bg-sky-500/35 border border-sky-400/40 text-sky-200 text-xs font-extrabold disabled:opacity-40"
+                          >
+                            Save URL
+                          </button>
+                        </div>
+
+                        {info && (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={async () => {
+                              const r = await apiFetch(`/api/admin/music/${slot}`, { method: 'DELETE' });
+                              if (r.ok) {
+                                setMusicState(r.music || {});
+                                showNotice(`Reset ${title} back to default built-in song.`);
+                              }
+                            }}
+                            className="w-full py-2 rounded-xl bg-red-500/15 hover:bg-red-500/25 border border-red-400/35 text-red-200 text-xs font-bold flex items-center justify-center gap-1.5"
+                          >
+                            <RotateCcw className="w-3.5 h-3.5" /> Remove &amp; Reset to Built-in Song
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           {/* ---------------- ROOMS ---------------- */}
           {activeTab === 'rooms' && (
             <div className="space-y-4">
@@ -2485,7 +2665,7 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
                   </div>
                   {staffRole === 'admin' ? (
                     <div className="rounded-xl bg-sky-950/35 border border-sky-500/30 p-2.5 text-[11px] text-sky-200 leading-relaxed">
-                      <strong>Normal Admin fixed permissions:</strong> Rename player • Transfer coins &amp; Remove -500 coins • Suspend 1 hr • Reset Daily Login &amp; 12h Spin progress • View &amp; Resolve player problems/feedback. All other settings &amp; logs stay locked to Super Admin.
+                      <strong>Normal Admin fixed permissions:</strong> Rename player • Transfer coins &amp; Remove -500 coins • Suspend 1 hr • Reset Daily Login &amp; 12h Spin progress • View &amp; Resolve player problems/feedback • Upload Home &amp; In-Game music. All other settings &amp; logs stay locked to Super Admin.
                     </div>
                   ) : (
                     <div className="grid grid-cols-2 gap-1.5 text-[11px] text-slate-300">
@@ -2579,25 +2759,31 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
                           <button
                             type="button"
                             onClick={async () => {
-                              await apiFetch(`/api/admin/security/moderators/${a.id}`, {
+                              const r = await apiFetch(`/api/admin/security/moderators/${a.id}`, {
                                 method: 'PATCH',
                                 body: JSON.stringify({ active: !a.active }),
                               });
-                              loadTabData();
+                              if (r.ok) {
+                                showNotice(a.active ? `Disabled access for ${a.username}` : `Enabled access for ${a.username}`);
+                                loadTabData();
+                              }
                             }}
-                            className="px-2.5 py-1 rounded-lg bg-white/10 text-xs font-bold"
+                            className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/15 text-xs font-bold"
                           >
-                            {a.active ? 'Disable' : 'Enable'}
+                            {a.active ? 'Disable Access' : 'Enable Access'}
                           </button>
                           <button
                             type="button"
                             onClick={async () => {
-                              await apiFetch(`/api/admin/security/moderators/${a.id}`, { method: 'DELETE' });
-                              loadTabData();
+                              const r = await apiFetch(`/api/admin/security/moderators/${a.id}`, { method: 'DELETE' });
+                              if (r.ok) {
+                                showNotice(`Deleted access for ${a.username}`);
+                                loadTabData();
+                              }
                             }}
-                            className="px-2.5 py-1 rounded-lg bg-red-500/20 text-red-300 text-xs font-bold flex items-center gap-1"
+                            className="px-2.5 py-1 rounded-lg bg-red-500/20 hover:bg-red-500/30 border border-red-400/30 text-red-300 text-xs font-bold flex items-center gap-1"
                           >
-                            <Trash2 className="w-3 h-3" /> Delete
+                            <Trash2 className="w-3 h-3" /> Delete Access
                           </button>
                         </div>
                       )}

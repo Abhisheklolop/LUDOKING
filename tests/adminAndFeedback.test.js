@@ -359,6 +359,102 @@ test('Normal Admin strict RBAC, Player Feedback workflow, and Super Admin Image 
     assert.equal(roomJoined.ok, true, roomJoined.error);
     assert.equal(roomJoined.room.themeId, customThemeId);
     assert.equal(roomJoined.room.themeConfig?.customBackdrop, SAMPLE_PNG_DATA_URL);
+
+    // 9. Admin & Super Admin custom music upload (home + game) + public audio streaming + Moderator blocked
+    const fakeWavBytes = Buffer.concat([Buffer.from('RIFF'), Buffer.alloc(200, 1)]);
+    const sampleAudioDataUrl = `data:audio/wav;base64,${fakeWavBytes.toString('base64')}`;
+
+    const uploadHomeRes = await (
+      await fetch(`${SERVER_URL}/api/admin/music/home`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+        body: JSON.stringify({ dataUrl: sampleAudioDataUrl, fileName: 'my-home-song.wav' }),
+      })
+    ).json();
+    assert.equal(uploadHomeRes.ok, true);
+    assert.equal(uploadHomeRes.music.home.fileName, 'my-home-song.wav');
+
+    const uploadGameRes = await (
+      await fetch(`${SERVER_URL}/api/admin/music/game`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${ownerToken}` },
+        body: JSON.stringify({ dataUrl: sampleAudioDataUrl, fileName: 'battle-beat.wav' }),
+      })
+    ).json();
+    assert.equal(uploadGameRes.ok, true);
+    assert.equal(uploadGameRes.music.game.fileName, 'battle-beat.wav');
+
+    const pubCfgAfterMusic = await (await fetch(`${SERVER_URL}/api/public-config`)).json();
+    assert.equal(pubCfgAfterMusic.ok, true);
+    assert.ok(pubCfgAfterMusic.config.music.home.url.startsWith('/api/music/home?v='));
+    assert.ok(pubCfgAfterMusic.config.music.game.url.startsWith('/api/music/game?v='));
+
+    const streamHome = await fetch(`${SERVER_URL}${pubCfgAfterMusic.config.music.home.url}`);
+    assert.equal(streamHome.status, 200);
+    assert.equal(streamHome.headers.get('cross-origin-resource-policy'), 'cross-origin');
+    const streamedBuf = Buffer.from(await streamHome.arrayBuffer());
+    assert.equal(streamedBuf.length, fakeWavBytes.length);
+
+    // Moderator blocked from uploading/deleting music
+    const modCreate = await (
+      await fetch(`${SERVER_URL}/api/admin/security/moderators`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${ownerToken}` },
+        body: JSON.stringify({ username: 'moduser', password: 'ModPassword!1', role: 'moderator' }),
+      })
+    ).json();
+    assert.equal(modCreate.ok, true);
+    const modLogin = await (
+      await fetch(`${SERVER_URL}/api/admin/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: 'moduser', password: 'ModPassword!1' }),
+      })
+    ).json();
+    assert.equal(modLogin.ok, true);
+    const modMusicAttempt = await fetch(`${SERVER_URL}/api/admin/music/home`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${modLogin.token}` },
+      body: JSON.stringify({ dataUrl: sampleAudioDataUrl, fileName: 'denied.wav' }),
+    });
+    assert.equal(modMusicAttempt.status, 403);
+
+    // Reset home music clears it
+    const clearHome = await (
+      await fetch(`${SERVER_URL}/api/admin/music/home`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${adminToken}` },
+      })
+    ).json();
+    assert.equal(clearHome.ok, true);
+    assert.equal(clearHome.music.home, null);
+
+    // 10. Super Admin can delete access of BOTH Normal Admin and Moderator immediately
+    const delAdmin = await (
+      await fetch(`${SERVER_URL}/api/admin/security/moderators/${createNormalAdmin.moderator.id}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${ownerToken}` },
+      })
+    ).json();
+    assert.equal(delAdmin.ok, true);
+
+    const adminAfterDelete = await fetch(`${SERVER_URL}/api/admin/dashboard`, {
+      headers: { Authorization: `Bearer ${adminToken}` },
+    });
+    assert.equal(adminAfterDelete.status, 401);
+
+    const delMod = await (
+      await fetch(`${SERVER_URL}/api/admin/security/moderators/${modCreate.moderator.id}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${ownerToken}` },
+      })
+    ).json();
+    assert.equal(delMod.ok, true);
+
+    const modAfterDelete = await fetch(`${SERVER_URL}/api/admin/dashboard`, {
+      headers: { Authorization: `Bearer ${modLogin.token}` },
+    });
+    assert.equal(modAfterDelete.status, 401);
   } finally {
     hostSock?.disconnect();
     guestSock?.disconnect();

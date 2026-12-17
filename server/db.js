@@ -46,6 +46,10 @@ export function defaultServerConfig(initialPasskey = '2007') {
       tripleSixForfeit: true,
       autoMoveSingle: true,
     },
+    music: {
+      home: null,
+      game: null,
+    },
     totalGamesPlayed: 0,
   };
 }
@@ -73,6 +77,7 @@ export class DataStore {
       renameHistory: [],
       avatars: createDefaultAvatarCatalog(),
       themes: createDefaultThemeCatalog(),
+      music: { home: null, game: null },
       meta: { nextPlayerSeq: 1 },
       config: defaultServerConfig(initialVideoPasskey),
     };
@@ -98,6 +103,20 @@ export class DataStore {
     if (!Array.isArray(this.state.renameHistory)) this.state.renameHistory = [];
     if (!Array.isArray(this.state.playerSessions)) this.state.playerSessions = [];
     if (!Array.isArray(this.state.feedbacks)) this.state.feedbacks = [];
+    if (!this.state.music || typeof this.state.music !== 'object') {
+      this.state.music = { home: null, game: null };
+    }
+    if (!this.state.config || typeof this.state.config !== 'object') {
+      this.state.config = defaultServerConfig();
+    }
+    if (!this.state.config.music || typeof this.state.config.music !== 'object') {
+      this.state.config.music = { home: null, game: null };
+    }
+    for (const adm of this.state.admins || []) {
+      if (adm && (adm.role === 'super_admin' || adm.role === 'admin')) {
+        adm.permissions = { ...(adm.permissions || {}), manageMusic: true };
+      }
+    }
     if (!Array.isArray(this.state.avatars) || this.state.avatars.length === 0) {
       this.state.avatars = createDefaultAvatarCatalog();
     }

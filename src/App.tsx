@@ -87,6 +87,10 @@ export function App() {
     announcement?: string;
     maintenanceMode?: boolean;
     turnDurationSec?: number;
+    music?: {
+      home?: { url?: string; fileName?: string; updatedAt?: number } | null;
+      game?: { url?: string; fileName?: string; updatedAt?: number } | null;
+    };
   } | null>(null);
   const [profile, setProfile] = useState<PlayerProfile>(() => loadProfile());
   const [avatarCatalog, setAvatarCatalog] = useState<AvatarCatalogItem[]>(
@@ -140,6 +144,18 @@ export function App() {
   }, [profile.musicEnabled]);
 
   useEffect(() => {
+    const base = getConfiguredBackendUrl().replace(/\/+$/, '');
+    const resolveMusicUrl = (raw?: string | null) => {
+      if (!raw) return null;
+      return raw.startsWith('/') ? `${base}${raw}` : raw;
+    };
+    soundEngine.setCustomMusicUrls({
+      home: resolveMusicUrl(serverConfig?.music?.home?.url),
+      game: resolveMusicUrl(serverConfig?.music?.game?.url),
+    });
+  }, [serverConfig?.music]);
+
+  useEffect(() => {
     soundEngine.setTheme(room?.themeId || profile.boardTheme);
   }, [profile.boardTheme, room?.themeId]);
 
@@ -170,6 +186,12 @@ export function App() {
   useEffect(() => {
     if (isAdminRoute || !hasBackendServer()) return;
     const base = getConfiguredBackendUrl();
+    fetch(`${base}/api/public-config`)
+      .then((r) => r.json())
+      .then((pub) => {
+        if (pub?.ok && pub.config) setServerConfig(pub.config);
+      })
+      .catch(() => {});
     fetch(`${base}/api/player/sync`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },

@@ -82,7 +82,7 @@ app.use(
         styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
         fontSrc: ["'self'", 'https://fonts.gstatic.com', 'data:'],
         imgSrc: ["'self'", 'data:', 'blob:', 'https:'],
-        mediaSrc: ["'self'", 'blob:', 'mediastream:'],
+        mediaSrc: ["'self'", 'data:', 'blob:', 'mediastream:', 'https:'],
         connectSrc: ["'self'", 'ws:', 'wss:', 'https:'],
         objectSrc: ["'none'"],
         frameAncestors: ["'none'"],
@@ -99,6 +99,7 @@ app.use(
   })
 );
 
+app.use('/api/admin/music', express.json({ limit: '12mb' }));
 app.use('/api/admin', express.json({ limit: '450kb' }));
 app.use(express.json({ limit: '32kb' }));
 

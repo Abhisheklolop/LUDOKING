@@ -34,6 +34,50 @@ export function getPublicConfig(config) {
     maintenanceMode: Boolean(config.maintenanceMode),
     features: { ...config.features },
     rules: { ...config.rules },
+    music: {
+      home: config.music?.home || null,
+      game: config.music?.game || null,
+    },
+  };
+}
+
+const MAX_MUSIC_BYTES = 8 * 1024 * 1024;
+const ALLOWED_AUDIO_MIMES = new Set([
+  'audio/mpeg',
+  'audio/mp3',
+  'audio/wav',
+  'audio/wave',
+  'audio/x-wav',
+  'audio/ogg',
+  'audio/opus',
+  'audio/mp4',
+  'audio/aac',
+  'audio/x-m4a',
+  'audio/m4a',
+  'audio/webm',
+  'audio/flac',
+]);
+
+function toPublicMusicSlot(slot, entry) {
+  if (!entry) return null;
+  const isExternal = Boolean(entry.externalUrl);
+  return {
+    slot,
+    fileName: String(entry.fileName || `${slot}-song`),
+    mimeType: String(entry.mimeType || 'audio/mpeg'),
+    sizeBytes: Number(entry.sizeBytes || 0),
+    isExternal,
+    url: isExternal ? entry.externalUrl : `/api/music/${slot}?v=${entry.updatedAt}`,
+    updatedAt: entry.updatedAt || Date.now(),
+    updatedBy: entry.updatedBy || 'Admin',
+  };
+}
+
+function getMusicSummary(db) {
+  const m = db.state.music || {};
+  return {
+    home: toPublicMusicSlot('home', m.home),
+    game: toPublicMusicSlot('game', m.game),
   };
 }
 
@@ -99,6 +143,43 @@ export function createApiRouter({
   /* ---------------- PUBLIC CONFIG & SERVER-VALIDATED PLAYER IDENTITY / ECONOMY / AVATARS ---------------- */
   router.get('/public-config', (_req, res) => {
     res.json({ ok: true, config: getPublicConfig(db.getConfig()) });
+  });
+
+  router.get('/music/:slot', (req, res) => {
+    const slot = req.params.slot === 'home' ? 'home' : req.params.slot === 'game' ? 'game' : null;
+    if (!slot) return res.status(404).json({ ok: false, error: 'Invalid music slot.' });
+    const entry = db.state.music?.[slot];
+    if (!entry) return res.status(404).json({ ok: false, error: 'No custom song uploaded for this slot.' });
+    res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+    if (entry.externalUrl) {
+      return res.redirect(302, entry.externalUrl);
+    }
+    if (!entry.audioBase64) {
+      return res.status(404).json({ ok: false, error: 'Audio data missing.' });
+    }
+    const buf = Buffer.from(entry.audioBase64, 'base64');
+    const mime = entry.mimeType || 'audio/mpeg';
+    const total = buf.length;
+    res.setHeader('Content-Type', mime);
+    res.setHeader('Accept-Ranges', 'bytes');
+    res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+
+    const range = req.headers.range;
+    if (range) {
+      const m = /^bytes=(\d+)-(\d*)$/.exec(String(range));
+      if (m) {
+        const start = Math.min(total - 1, Number(m[1]));
+        const end = m[2] ? Math.min(total - 1, Number(m[2])) : total - 1;
+        if (end >= start && start >= 0) {
+          res.status(206);
+          res.setHeader('Content-Range', `bytes ${start}-${end}/${total}`);
+          res.setHeader('Content-Length', String(end - start + 1));
+          return res.end(buf.subarray(start, end + 1));
+        }
+      }
+    }
+    res.setHeader('Content-Length', String(total));
+    return res.end(buf);
   });
 
   router.get('/avatars', (_req, res) => {
@@ -1178,6 +1259,7 @@ export function createApiRouter({
           renamePlayers: true,
           adjustCoins: true,
           resetProgress: true,
+          manageMusic: true,
         }
       : {
           viewRooms: req.body?.permissions?.viewRooms !== false,
@@ -1187,6 +1269,7 @@ export function createApiRouter({
           renamePlayers: Boolean(req.body?.permissions?.renamePlayers),
           adjustCoins: false,
           resetProgress: false,
+          manageMusic: false,
         };
     const account = {
       id: `${isNormalAdmin ? 'adm' : 'mod'}_${crypto.randomBytes(6).toString('hex')}`,
@@ -1222,7 +1305,13 @@ export function createApiRouter({
       (a) => a.id === req.params.id && (a.role === 'moderator' || a.role === 'admin')
     );
     if (!account) return res.status(404).json({ ok: false, error: 'Staff account not found.' });
-    if (typeof req.body?.active === 'boolean') account.active = req.body.active;
+    if (typeof req.body?.active === 'boolean') {
+      account.active = req.body.active;
+      if (!account.active) {
+        db.state.sessions = db.state.sessions.filter((s) => s.adminId !== account.id);
+        await db.saveKey('sessions');
+      }
+    }
     if (account.role === 'moderator' && req.body?.permissions && typeof req.body.permissions === 'object') {
       account.permissions = {
         viewRooms: Boolean(req.body.permissions.viewRooms),
@@ -1232,6 +1321,7 @@ export function createApiRouter({
         renamePlayers: Boolean(req.body.permissions.renamePlayers),
         adjustCoins: false,
         resetProgress: false,
+        manageMusic: false,
       };
     }
     await db.saveKey('admins');
@@ -1488,6 +1578,82 @@ export function createApiRouter({
     await db.saveKey('themes');
     await audit(req, 'UPDATE_THEME', theme.id, `${theme.name} (${theme.price} coins, enabled=${theme.enabled})`);
     res.json({ ok: true, theme });
+  });
+
+  /* ---------------- ADMIN & SUPER ADMIN: CUSTOM HOME / GAME MUSIC ---------------- */
+  router.get('/admin/music', requireAdminAuth, requirePerm('manageMusic'), (_req, res) => {
+    res.json({ ok: true, music: getMusicSummary(db) });
+  });
+
+  router.post('/admin/music/:slot', requireAdminAuth, requirePerm('manageMusic'), async (req, res) => {
+    const slot = req.params.slot === 'home' ? 'home' : req.params.slot === 'game' ? 'game' : null;
+    if (!slot) return res.status(400).json({ ok: false, error: 'Slot must be "home" or "game".' });
+
+    const fileName = String(req.body?.fileName || `${slot}-music`).trim().slice(0, 80) || `${slot}-music`;
+    const rawDataUrl = typeof req.body?.dataUrl === 'string' ? req.body.dataUrl.trim() : '';
+    const rawExternalUrl = typeof req.body?.externalUrl === 'string' ? req.body.externalUrl.trim() : '';
+
+    if (rawDataUrl) {
+      const m = /^data:([^;,]+);base64,([A-Za-z0-9+/=\r\n]+)$/.exec(rawDataUrl);
+      if (!m) {
+        return res.status(400).json({ ok: false, error: 'Invalid audio file data. Please upload MP3, WAV, OGG, M4A, or WebM.' });
+      }
+      const mimeType = m[1].toLowerCase().trim();
+      if (!ALLOWED_AUDIO_MIMES.has(mimeType)) {
+        return res.status(400).json({ ok: false, error: `Unsupported audio format (${mimeType}). Use MP3, WAV, OGG, M4A, AAC, or WebM.` });
+      }
+      const cleanBase64 = m[2].replace(/\s+/g, '');
+      const buf = Buffer.from(cleanBase64, 'base64');
+      if (buf.length < 128) {
+        return res.status(400).json({ ok: false, error: 'Uploaded audio file is empty or too small.' });
+      }
+      if (buf.length > MAX_MUSIC_BYTES) {
+        return res.status(400).json({ ok: false, error: 'Audio file must be 8 MB or smaller.' });
+      }
+      db.state.music[slot] = {
+        fileName,
+        mimeType,
+        sizeBytes: buf.length,
+        audioBase64: cleanBase64,
+        externalUrl: null,
+        updatedAt: Date.now(),
+        updatedBy: req.admin.username,
+      };
+    } else if (rawExternalUrl) {
+      if (!/^https:\/\/[^\s"'<>]{6,500}$/i.test(rawExternalUrl)) {
+        return res.status(400).json({ ok: false, error: 'Song URL must be a valid https:// audio link.' });
+      }
+      db.state.music[slot] = {
+        fileName,
+        mimeType: 'audio/mpeg',
+        sizeBytes: 0,
+        audioBase64: null,
+        externalUrl: rawExternalUrl,
+        updatedAt: Date.now(),
+        updatedBy: req.admin.username,
+      };
+    } else {
+      return res.status(400).json({ ok: false, error: 'Please select a downloaded audio file or provide an https:// audio URL.' });
+    }
+
+    await db.saveKey('music');
+    const summary = getMusicSummary(db);
+    const updatedCfg = await db.updateConfig({ music: summary });
+    onConfigUpdated?.(updatedCfg);
+    await audit(req, 'UPLOAD_MUSIC', slot, `${fileName} (${db.state.music[slot].sizeBytes} bytes)`);
+    res.json({ ok: true, music: summary, config: getPublicConfig(updatedCfg) });
+  });
+
+  router.delete('/admin/music/:slot', requireAdminAuth, requirePerm('manageMusic'), async (req, res) => {
+    const slot = req.params.slot === 'home' ? 'home' : req.params.slot === 'game' ? 'game' : null;
+    if (!slot) return res.status(400).json({ ok: false, error: 'Slot must be "home" or "game".' });
+    db.state.music[slot] = null;
+    await db.saveKey('music');
+    const summary = getMusicSummary(db);
+    const updatedCfg = await db.updateConfig({ music: summary });
+    onConfigUpdated?.(updatedCfg);
+    await audit(req, 'CLEAR_MUSIC', slot, 'Reset to default built-in song');
+    res.json({ ok: true, music: summary, config: getPublicConfig(updatedCfg) });
   });
 
   router.post('/admin/security/force-logout', requireAdminAuth, requireSuperAdmin, async (req, res) => {
