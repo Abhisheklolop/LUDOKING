@@ -72,6 +72,7 @@ export class DataStore {
       transactions: [],
       reports: [],
       feedbacks: [],
+      staffMessages: [],
       loginHistory: [],
       auditLogs: [],
       renameHistory: [],
@@ -103,6 +104,7 @@ export class DataStore {
     if (!Array.isArray(this.state.renameHistory)) this.state.renameHistory = [];
     if (!Array.isArray(this.state.playerSessions)) this.state.playerSessions = [];
     if (!Array.isArray(this.state.feedbacks)) this.state.feedbacks = [];
+    if (!Array.isArray(this.state.staffMessages)) this.state.staffMessages = [];
     if (!this.state.music || typeof this.state.music !== 'object') {
       this.state.music = { home: null, game: null };
     }
@@ -536,6 +538,24 @@ export class DataStore {
       this.state.feedbacks = this.state.feedbacks.slice(0, 500);
     }
     await this.saveKey('feedbacks');
+    return entry;
+  }
+
+  async addStaffMessage({ senderId, senderName, senderRole, text = '', imageUrl = null }) {
+    const entry = {
+      id: `stf_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
+      senderId: String(senderId || ''),
+      senderName: String(senderName || 'Staff').slice(0, 32),
+      senderRole: String(senderRole || 'moderator'),
+      text: String(text || '').slice(0, 800),
+      imageUrl: imageUrl || null,
+      createdAt: Date.now(),
+    };
+    this.state.staffMessages.push(entry);
+    if (this.state.staffMessages.length > 200) {
+      this.state.staffMessages = this.state.staffMessages.slice(-200);
+    }
+    await this.saveKey('staffMessages');
     return entry;
   }
 

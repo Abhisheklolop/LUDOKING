@@ -547,6 +547,110 @@ test('Normal Admin strict RBAC, Player Feedback workflow, and Super Admin Image 
     assert.equal(clearHome.ok, true);
     assert.equal(clearHome.music.home, null);
 
+    // 9b. Staff Chat: Super Admin, Normal Admin & Moderator can all chat & post images
+    const staffPostOwner = await (
+      await fetch(`${SERVER_URL}/api/admin/staff-chat`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${ownerToken}` },
+        body: JSON.stringify({ text: 'Team rule update', imageUrl: SAMPLE_PNG_DATA_URL }),
+      })
+    ).json();
+    assert.equal(staffPostOwner.ok, true);
+    assert.equal(staffPostOwner.message.senderRole, 'super_admin');
+    assert.equal(staffPostOwner.message.imageUrl, SAMPLE_PNG_DATA_URL);
+
+    const staffPostAdmin = await (
+      await fetch(`${SERVER_URL}/api/admin/staff-chat`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+        body: JSON.stringify({ text: 'Got it boss!' }),
+      })
+    ).json();
+    assert.equal(staffPostAdmin.ok, true);
+
+    const staffPostMod = await (
+      await fetch(`${SERVER_URL}/api/admin/staff-chat`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${modLogin.token}` },
+        body: JSON.stringify({ imageUrl: SAMPLE_PNG_DATA_URL }),
+      })
+    ).json();
+    assert.equal(staffPostMod.ok, true);
+    assert.equal(staffPostMod.message.senderRole, 'moderator');
+
+    const staffList = await (
+      await fetch(`${SERVER_URL}/api/admin/staff-chat`, {
+        headers: { Authorization: `Bearer ${modLogin.token}` },
+      })
+    ).json();
+    assert.equal(staffList.ok, true);
+    assert.equal(staffList.messages.length, 3);
+
+    // 9c. Solved Report & Feedback deletion: open cannot be deleted, Moderator blocked (403), Admin & Super Admin CAN delete after solving
+    const reportSubmit = await (
+      await fetch(`${SERVER_URL}/api/report`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          reporterId: friendId,
+          targetPlayerId: rahulId,
+          targetName: 'RahulPro',
+          roomCode: roomCreated.room.code,
+          reason: 'Spam test report',
+        }),
+      })
+    ).json();
+    assert.equal(reportSubmit.ok, true);
+    const reportId = reportSubmit.reportId;
+
+    // Open report cannot be deleted yet (400)
+    const delOpenReport = await fetch(`${SERVER_URL}/api/admin/reports/${reportId}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${adminToken}` },
+    });
+    assert.equal(delOpenReport.status, 400);
+
+    // Solve report first
+    const solveRep = await (
+      await fetch(`${SERVER_URL}/api/admin/reports/${reportId}/resolve`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+        body: JSON.stringify({ status: 'resolved' }),
+      })
+    ).json();
+    assert.equal(solveRep.ok, true);
+
+    // Moderator CANNOT delete solved report (403)
+    const modDelRep = await fetch(`${SERVER_URL}/api/admin/reports/${reportId}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${modLogin.token}` },
+    });
+    assert.equal(modDelRep.status, 403);
+
+    // Normal Admin CAN delete solved report
+    const adminDelRep = await (
+      await fetch(`${SERVER_URL}/api/admin/reports/${reportId}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${adminToken}` },
+      })
+    ).json();
+    assert.equal(adminDelRep.ok, true);
+
+    // Resolved feedback can also be deleted by Normal Admin / Super Admin (and blocked for Moderator)
+    const modDelFb = await fetch(`${SERVER_URL}/api/admin/feedback/${feedbackId}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${modLogin.token}` },
+    });
+    assert.equal(modDelFb.status, 403);
+
+    const ownerDelFb = await (
+      await fetch(`${SERVER_URL}/api/admin/feedback/${feedbackId}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${ownerToken}` },
+      })
+    ).json();
+    assert.equal(ownerDelFb.ok, true);
+
     // 10. Super Admin can delete access of BOTH Normal Admin and Moderator immediately
     const delAdmin = await (
       await fetch(`${SERVER_URL}/api/admin/security/moderators/${createNormalAdmin.moderator.id}`, {

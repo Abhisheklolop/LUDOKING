@@ -121,6 +121,16 @@ export function createApiRouter({
     return next();
   };
 
+  const requireAdminOrOwner = (req, res, next) => {
+    if (!req.admin || (req.admin.role !== 'super_admin' && req.admin.role !== 'admin')) {
+      return res.status(403).json({
+        ok: false,
+        error: 'Forbidden: Only Admin or Super Admin can delete solved reports.',
+      });
+    }
+    return next();
+  };
+
   const requirePerm = (permKey) => (req, res, next) => {
     if (!req.admin) return res.status(401).json({ ok: false, error: 'Unauthorized' });
     if (req.admin.role === 'super_admin') return next();
@@ -1050,6 +1060,27 @@ export function createApiRouter({
     res.json({ ok: true, feedback: entry });
   });
 
+  router.delete('/admin/feedback/solved/all', requireAdminAuth, requireAdminOrOwner, async (req, res) => {
+    const before = (db.state.feedbacks || []).length;
+    db.state.feedbacks = (db.state.feedbacks || []).filter((f) => f.status === 'open');
+    const removed = before - db.state.feedbacks.length;
+    await db.saveKey('feedbacks');
+    await audit(req, 'CLEAR_SOLVED_FEEDBACK', 'feedbacks', `Removed ${removed} resolved feedback items`);
+    res.json({ ok: true, removed });
+  });
+
+  router.delete('/admin/feedback/:id', requireAdminAuth, requireAdminOrOwner, async (req, res) => {
+    const idx = (db.state.feedbacks || []).findIndex((f) => f.id === req.params.id);
+    if (idx === -1) return res.status(404).json({ ok: false, error: 'Feedback not found.' });
+    if (db.state.feedbacks[idx].status === 'open') {
+      return res.status(400).json({ ok: false, error: 'Resolve this feedback before deleting it.' });
+    }
+    const [removed] = db.state.feedbacks.splice(idx, 1);
+    await db.saveKey('feedbacks');
+    await audit(req, 'DELETE_SOLVED_FEEDBACK', removed.id, `Player ${removed.playerId}`);
+    res.json({ ok: true });
+  });
+
   router.get('/admin/reports', requireAdminAuth, requirePerm('manageReports'), (_req, res) => {
     res.json({ ok: true, reports: db.state.reports });
   });
@@ -1062,6 +1093,71 @@ export function createApiRouter({
     await db.saveKey('reports');
     await audit(req, 'RESOLVE_REPORT', report.id, `${report.status} (${report.targetPlayerId})`);
     res.json({ ok: true, report });
+  });
+
+  router.delete('/admin/reports/solved/all', requireAdminAuth, requireAdminOrOwner, async (req, res) => {
+    const before = (db.state.reports || []).length;
+    db.state.reports = (db.state.reports || []).filter((r) => r.status === 'open');
+    const removed = before - db.state.reports.length;
+    await db.saveKey('reports');
+    await audit(req, 'CLEAR_SOLVED_REPORTS', 'reports', `Removed ${removed} solved reports`);
+    res.json({ ok: true, removed });
+  });
+
+  router.delete('/admin/reports/:id', requireAdminAuth, requireAdminOrOwner, async (req, res) => {
+    const idx = (db.state.reports || []).findIndex((r) => r.id === req.params.id);
+    if (idx === -1) return res.status(404).json({ ok: false, error: 'Report not found.' });
+    if (db.state.reports[idx].status === 'open') {
+      return res.status(400).json({ ok: false, error: 'Solve or dismiss this report before deleting it.' });
+    }
+    const [removed] = db.state.reports.splice(idx, 1);
+    await db.saveKey('reports');
+    await audit(req, 'DELETE_SOLVED_REPORT', removed.id, `Target ${removed.targetPlayerId}`);
+    res.json({ ok: true });
+  });
+
+  /* ---------------- STAFF CHAT & ANNOUNCEMENTS (SUPER ADMIN + ADMIN + MODERATOR) ---------------- */
+  router.get('/admin/staff-chat', requireAdminAuth, (_req, res) => {
+    res.json({ ok: true, messages: db.state.staffMessages || [] });
+  });
+
+  router.post('/admin/staff-chat', requireAdminAuth, async (req, res) => {
+    const text = String(req.body?.text || '').trim().slice(0, 800);
+    const rawImg = req.body?.imageUrl;
+    let imageUrl = null;
+    if (rawImg !== undefined && rawImg !== null && String(rawImg).trim() !== '') {
+      imageUrl = sanitizeThemeImageUrl(rawImg);
+      if (!imageUrl) {
+        return res.status(400).json({
+          ok: false,
+          error: 'Invalid image. Upload PNG/JPEG/WebP under ~400KB or paste a valid https:// image link.',
+        });
+      }
+    }
+    if (!text && !imageUrl) {
+      return res.status(400).json({ ok: false, error: 'Write a message or attach an image to post.' });
+    }
+    const entry = await db.addStaffMessage({
+      senderId: req.admin.id,
+      senderName: req.admin.username,
+      senderRole: req.admin.role,
+      text,
+      imageUrl,
+    });
+    await audit(req, 'STAFF_CHAT_POST', entry.id, `${req.admin.username}${imageUrl ? ' [with image]' : ''}`);
+    res.json({ ok: true, message: entry });
+  });
+
+  router.delete('/admin/staff-chat/:id', requireAdminAuth, async (req, res) => {
+    const idx = (db.state.staffMessages || []).findIndex((m) => m.id === req.params.id);
+    if (idx === -1) return res.status(404).json({ ok: false, error: 'Message not found.' });
+    const msg = db.state.staffMessages[idx];
+    if (req.admin.role !== 'super_admin' && msg.senderId !== req.admin.id) {
+      return res.status(403).json({ ok: false, error: 'Forbidden: Only Super Admin or the sender can delete this post.' });
+    }
+    db.state.staffMessages.splice(idx, 1);
+    await db.saveKey('staffMessages');
+    res.json({ ok: true });
   });
 
   /* ---------------- SUPER ADMIN ONLY: VIDEO & VOICE CONTROL ---------------- */
