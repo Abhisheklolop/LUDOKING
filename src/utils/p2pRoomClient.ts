@@ -7,6 +7,7 @@ import {
   getMovableTokenIds,
   getNextTurnColor,
   resolveMove,
+  rollDiceWithYardAssist,
 } from '../../shared/ludoCore.js';
 import type { ChatMessage, PlayerColor, PlayerInfo, RoomState } from '../types/game';
 
@@ -56,6 +57,7 @@ export class P2PRoomClient {
   private turnTimer: number | null = null;
   private botTimer: number | null = null;
   private animTimer: number | null = null;
+  private yardDryRolls: Record<string, number> = {};
 
   public on(event: string, fn: Listener) {
     let set = this.listeners.get(event);
@@ -210,7 +212,12 @@ export class P2PRoomClient {
     if (room.turnColor !== actorColor) return;
 
     this.clearTimers();
-    const roll = Math.floor(Math.random() * 6) + 1;
+    const { roll, nextDryRolls } = rollDiceWithYardAssist({
+      colorTokens: room.tokens[actorColor],
+      dryRolls: this.yardDryRolls[actorColor] || 0,
+      consecutiveSixes: room.consecutiveSixes,
+    });
+    this.yardDryRolls[actorColor] = nextDryRolls;
     const nextSixes = roll === 6 ? room.consecutiveSixes + 1 : 0;
     room.diceValue = roll;
     room.consecutiveSixes = nextSixes;

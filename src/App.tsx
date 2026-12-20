@@ -13,6 +13,7 @@ import {
   getStepPath,
   getTokenGridPos,
   resolveMove,
+  rollDiceWithYardAssist,
 } from '../shared/ludoCore.js';
 import type {
   ChatMessage,
@@ -128,6 +129,7 @@ export function App() {
   const localTurnTimerRef = useRef<number | null>(null);
   const localBotTimerRef = useRef<number | null>(null);
   const localRollTimerRef = useRef<number | null>(null);
+  const localYardDryRollsRef = useRef<Record<string, number>>({});
   const stepIntervalRef = useRef<number | null>(null);
   const roomRef = useRef<RoomState | null>(null);
   const matchRewardRecordedRef = useRef(false);
@@ -366,12 +368,9 @@ export function App() {
       setRoom(serverRoom);
     });
 
-    socket.on('dice_rolled', ({ value }: { color: PlayerColor; value: number }) => {
+    socket.on('dice_rolled', () => {
       setIsRolling(true);
       soundEngine.playDiceRoll();
-      if (value === 6) {
-        updateProfile({ sixesRolled: loadProfile().sixesRolled + 1 });
-      }
       window.setTimeout(() => setIsRolling(false), 380);
     });
 
@@ -752,12 +751,13 @@ export function App() {
     setIsRolling(true);
     soundEngine.playDiceRoll();
 
-    const roll = Math.floor(Math.random() * 6) + 1;
+    const { roll, nextDryRolls } = rollDiceWithYardAssist({
+      colorTokens: curr.tokens[curr.turnColor],
+      dryRolls: localYardDryRollsRef.current[curr.turnColor] || 0,
+      consecutiveSixes: curr.consecutiveSixes,
+    });
+    localYardDryRollsRef.current[curr.turnColor] = nextDryRolls;
     const nextSixes = roll === 6 ? curr.consecutiveSixes + 1 : 0;
-
-    if (roll === 6) {
-      updateProfile({ sixesRolled: loadProfile().sixesRolled + 1 });
-    }
 
     localRollTimerRef.current = window.setTimeout(() => {
       setIsRolling(false);
@@ -830,6 +830,7 @@ export function App() {
   /* ---------------- MODE LAUNCHERS ---------------- */
   const startLocalMode = (mode: 'computer' | 'passplay', count: 2 | 3 | 4, requestedThemeId?: string) => {
     clearLocalTimers();
+    localYardDryRollsRef.current = {};
     const candidateTheme = requestedThemeId || profile.boardTheme || DEFAULT_THEME_ID;
     const activeTheme =
       candidateTheme === DEFAULT_THEME_ID || profile.unlockedThemes.includes(candidateTheme)
@@ -1611,7 +1612,11 @@ export function App() {
       )}
 
       {modal === 'stats' && (
-        <StatsModal profile={profile} onClose={() => setModal('none')} />
+        <StatsModal
+          profile={profile}
+          backendUrl={hasBackendServer() ? getConfiguredBackendUrl() : undefined}
+          onClose={() => setModal('none')}
+        />
       )}
 
       {modal === 'settings' && (

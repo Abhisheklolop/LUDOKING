@@ -395,10 +395,13 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
         <button
           type="button"
           onClick={onOpenStatsModal}
-          className="ludo-gold-btn w-12 h-12 sm:w-14 sm:h-14 rounded-2xl flex items-center justify-center"
-          title="Stats & Ranks"
+          className="ludo-gold-btn px-3 h-12 sm:h-14 rounded-2xl flex items-center justify-center gap-1.5 relative"
+          title="Global Leaderboard & My Stats"
         >
-          <Trophy className="w-6 h-6 sm:w-7 sm:h-7 text-amber-300" />
+          <Trophy className="w-5 h-5 sm:w-6 sm:h-6 text-amber-300" />
+          <span className="font-display text-[11px] sm:text-xs font-extrabold text-white hidden sm:inline">
+            Ranks
+          </span>
         </button>
         <button
           type="button"

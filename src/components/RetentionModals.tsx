@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Award, Check, Crown, Flame, Lock, MessageSquare, Music, RotateCcw, Send, Sparkles, Video, Volume2, VolumeX, X } from 'lucide-react';
+import { Award, Check, Crown, Flame, Lock, MessageSquare, Music, RotateCcw, Send, Sparkles, Trophy, Video, Volume2, VolumeX, X } from 'lucide-react';
 import { COLOR_META } from '../../shared/ludoCore.js';
 import { THEME_RARITY_META } from '../../shared/themeCatalog.js';
 import type { PlayerColor, PlayerInfo } from '../types/game';
@@ -464,17 +464,64 @@ export const ThemeShopModal: React.FC<{
   );
 };
 
-/* ---------- STATS & RANK MODAL ---------- */
+/* ---------- GLOBAL LEADERBOARD + PERSONAL STATS MODAL ---------- */
+interface LeaderboardEntry {
+  rank: number;
+  playerId: string;
+  name: string;
+  avatar: string;
+  country: string;
+  wins: number;
+  matchesPlayed: number;
+  winRate: number;
+  coins: number;
+  winStreak: number;
+  bestStreak: number;
+  xp: number;
+}
+
 export const StatsModal: React.FC<{
   profile: PlayerProfile;
+  backendUrl?: string;
   onClose: () => void;
-}> = ({ profile, onClose }) => {
+}> = ({ profile, backendUrl, onClose }) => {
   const rank = getRankFromXp(profile.xp);
   const winRate = profile.matchesPlayed > 0 ? Math.round((profile.wins / profile.matchesPlayed) * 100) : 0;
 
+  const [tab, setTab] = useState<'leaderboard' | 'stats'>('leaderboard');
+  const [sortBy, setSortBy] = useState<'wins' | 'coins' | 'streak'>('wins');
+  const [entries, setEntries] = useState<LeaderboardEntry[]>([]);
+  const [myRank, setMyRank] = useState<number | null>(null);
+  const [totalPlayers, setTotalPlayers] = useState<number>(0);
+  const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    if (tab !== 'leaderboard' || !backendUrl) return;
+    let cancelled = false;
+    setLoading(true);
+    const base = backendUrl.replace(/\/+$/, '');
+    fetch(`${base}/api/leaderboard?sort=${sortBy}&playerId=${encodeURIComponent(profile.playerId)}`)
+      .then((r) => r.json())
+      .then((res) => {
+        if (cancelled) return;
+        if (res?.ok) {
+          setEntries(Array.isArray(res.entries) ? res.entries : []);
+          setMyRank(typeof res.myRank === 'number' ? res.myRank : null);
+          setTotalPlayers(Number(res.totalPlayers || 0));
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [backendUrl, profile.playerId, sortBy, tab]);
+
   return (
     <div className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-sm flex items-center justify-center p-4">
-      <div className="w-full max-w-md rounded-3xl ludo-pod-frame p-6 relative">
+      <div className="w-full max-w-lg rounded-3xl ludo-pod-frame p-5 sm:p-6 relative max-h-[90dvh] flex flex-col">
         <button
           type="button"
           onClick={onClose}
@@ -483,39 +530,170 @@ export const StatsModal: React.FC<{
           <X className="w-4 h-4" />
         </button>
 
-        <div className="flex items-center gap-3 mb-5">
-          <div className="w-14 h-14 rounded-full bg-blue-950 border-2 border-amber-400 flex items-center justify-center overflow-hidden shrink-0">
-            <AvatarDisplay avatar={profile.avatar} alt={profile.name} emojiClassName="text-3xl" />
-          </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <h3 className="font-display text-xl font-extrabold text-white">{profile.name}</h3>
-              <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-blue-950 text-sky-300 border border-sky-400/40">
-                {profile.playerId}
-              </span>
-            </div>
-            <div className="text-xs font-bold text-amber-300 flex items-center gap-1.5">
-              <Award className="w-4 h-4" />
-              Level {rank.level} • {rank.title} ({profile.xp} XP)
-            </div>
-          </div>
+        {/* Tabs */}
+        <div className="flex gap-2 pr-9 mb-4">
+          <button
+            type="button"
+            onClick={() => setTab('leaderboard')}
+            className={`flex-1 py-2 rounded-xl text-xs sm:text-sm font-extrabold flex items-center justify-center gap-1.5 border transition ${
+              tab === 'leaderboard'
+                ? 'bg-amber-400 border-yellow-100 text-slate-950 shadow'
+                : 'bg-blue-950/70 border-blue-400/30 text-blue-200 hover:text-white'
+            }`}
+          >
+            <Trophy className="w-4 h-4" /> Leaderboard
+          </button>
+          <button
+            type="button"
+            onClick={() => setTab('stats')}
+            className={`flex-1 py-2 rounded-xl text-xs sm:text-sm font-extrabold flex items-center justify-center gap-1.5 border transition ${
+              tab === 'stats'
+                ? 'bg-amber-400 border-yellow-100 text-slate-950 shadow'
+                : 'bg-blue-950/70 border-blue-400/30 text-blue-200 hover:text-white'
+            }`}
+          >
+            <Award className="w-4 h-4" /> My Stats
+          </button>
         </div>
 
-        <div className="grid grid-cols-2 gap-3">
-          {[
-            { label: 'Matches Won', value: `${profile.wins} / ${profile.matchesPlayed}` },
-            { label: 'Win Rate', value: `${winRate}%` },
-            { label: 'Corks Cut', value: profile.captures },
-            { label: 'Sixes Rolled', value: profile.sixesRolled },
-            { label: 'Current Streak', value: `${profile.winStreak} 🔥` },
-            { label: 'Best Streak', value: `${profile.bestStreak} 👑` },
-          ].map((stat) => (
-            <div key={stat.label} className="rounded-2xl bg-blue-950/70 border border-blue-400/25 p-3">
-              <div className="text-[11px] text-blue-200/80 font-semibold">{stat.label}</div>
-              <div className="font-display text-lg font-extrabold text-amber-300 mt-0.5">{stat.value}</div>
+        {tab === 'leaderboard' ? (
+          <div className="flex flex-col min-h-0 flex-1 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex gap-1.5">
+                {(
+                  [
+                    ['wins', '🏆 Most Wins'],
+                    ['coins', '🪙 Top Coins'],
+                    ['streak', '🔥 Best Streak'],
+                  ] as const
+                ).map(([k, label]) => (
+                  <button
+                    key={k}
+                    type="button"
+                    onClick={() => setSortBy(k)}
+                    className={`px-2.5 py-1.5 rounded-xl text-[11px] font-extrabold border ${
+                      sortBy === k
+                        ? 'bg-sky-500/30 border-sky-300 text-white'
+                        : 'bg-blue-950/60 border-blue-400/25 text-blue-200/80 hover:text-white'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              {myRank && (
+                <span className="px-2.5 py-1 rounded-full bg-emerald-500/20 border border-emerald-400/40 text-[11px] font-extrabold text-emerald-300">
+                  Your Rank: #{myRank} / {totalPlayers}
+                </span>
+              )}
             </div>
-          ))}
-        </div>
+
+            <div className="overflow-y-auto space-y-2 pr-1 flex-1 min-h-[220px]">
+              {!backendUrl ? (
+                <div className="text-center text-xs text-blue-200/75 py-10">
+                  Connect to the online game server to see live global player rankings.
+                </div>
+              ) : loading && entries.length === 0 ? (
+                <div className="text-center text-xs text-blue-200/75 py-10">Loading rankings...</div>
+              ) : entries.length === 0 ? (
+                <div className="text-center text-xs text-blue-200/75 py-10">
+                  No ranked players yet — play a match to claim #1!
+                </div>
+              ) : (
+                entries.map((e) => {
+                  const isMe = e.playerId === profile.playerId;
+                  const medal =
+                    e.rank === 1 ? '🥇' : e.rank === 2 ? '🥈' : e.rank === 3 ? '🥉' : `#${e.rank}`;
+                  return (
+                    <div
+                      key={e.playerId}
+                      className={`flex items-center justify-between gap-3 px-3 py-2.5 rounded-2xl border ${
+                        isMe
+                          ? 'bg-amber-400/15 border-amber-300'
+                          : e.rank <= 3
+                            ? 'bg-blue-900/55 border-amber-400/35'
+                            : 'bg-blue-950/60 border-blue-400/20'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <span className="w-7 text-center font-display text-sm font-extrabold text-amber-300 shrink-0">
+                          {medal}
+                        </span>
+                        <div className="w-9 h-9 rounded-full bg-blue-950 border border-amber-400/60 flex items-center justify-center overflow-hidden shrink-0">
+                          <AvatarDisplay avatar={e.avatar} alt={e.name} emojiClassName="text-lg" />
+                        </div>
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5">
+                            <span className="font-extrabold text-xs sm:text-sm text-white truncate">
+                              {e.name}
+                            </span>
+                            {isMe && (
+                              <span className="px-1.5 py-0.5 rounded bg-amber-400 text-slate-950 text-[9px] font-black uppercase">
+                                You
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-[10px] text-blue-200/75">
+                            {e.playerId} • {e.wins}W / {e.matchesPlayed}M ({e.winRate}%)
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="text-right shrink-0">
+                        <div className="text-xs font-extrabold text-amber-300">
+                          {sortBy === 'coins'
+                            ? `🪙 ${e.coins.toLocaleString()}`
+                            : sortBy === 'streak'
+                              ? `🔥 ${e.bestStreak} best`
+                              : `🏆 ${e.wins} wins`}
+                        </div>
+                        <div className="text-[10px] text-blue-200/70">
+                          {sortBy === 'coins' ? `${e.wins} wins` : `🪙 ${e.coins.toLocaleString()}`}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </div>
+        ) : (
+          <div>
+            <div className="flex items-center gap-3 mb-5">
+              <div className="w-14 h-14 rounded-full bg-blue-950 border-2 border-amber-400 flex items-center justify-center overflow-hidden shrink-0">
+                <AvatarDisplay avatar={profile.avatar} alt={profile.name} emojiClassName="text-3xl" />
+              </div>
+              <div>
+                <div className="flex items-center gap-2">
+                  <h3 className="font-display text-xl font-extrabold text-white">{profile.name}</h3>
+                  <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-blue-950 text-sky-300 border border-sky-400/40">
+                    {profile.playerId}
+                  </span>
+                </div>
+                <div className="text-xs font-bold text-amber-300 flex items-center gap-1.5">
+                  <Award className="w-4 h-4" />
+                  Level {rank.level} • {rank.title} ({profile.xp} XP)
+                </div>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              {[
+                { label: 'Matches Won', value: `${profile.wins} / ${profile.matchesPlayed}` },
+                { label: 'Win Rate', value: `${winRate}%` },
+                { label: 'Corks Cut', value: profile.captures },
+                { label: 'Coin Balance', value: `🪙 ${profile.coins.toLocaleString()}` },
+                { label: 'Current Streak', value: `${profile.winStreak} 🔥` },
+                { label: 'Best Streak', value: `${profile.bestStreak} 👑` },
+              ].map((stat) => (
+                <div key={stat.label} className="rounded-2xl bg-blue-950/70 border border-blue-400/25 p-3">
+                  <div className="text-[11px] text-blue-200/80 font-semibold">{stat.label}</div>
+                  <div className="font-display text-lg font-extrabold text-amber-300 mt-0.5">{stat.value}</div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

@@ -13,6 +13,7 @@ import {
   getNextTurnColor,
   resolveMove,
   chooseBestBotMove,
+  rollDiceWithYardAssist,
 } from '../shared/ludoCore.js';
 import {
   SlidingRateLimiter,
@@ -438,7 +439,15 @@ function handleRoll(room, player) {
 
   clearRoomTimers(room);
 
-  const roll = secureRandomInt(1, 7);
+  const { roll, nextDryRolls } = rollDiceWithYardAssist({
+    colorTokens: room.tokens[player.color],
+    dryRolls: room.yardDryRolls?.[player.color] || 0,
+    consecutiveSixes: room.consecutiveSixes,
+    randomIntFn: () => secureRandomInt(1, 7),
+  });
+  if (!room.yardDryRolls) room.yardDryRolls = {};
+  room.yardDryRolls[player.color] = nextDryRolls;
+
   const tripleSixRule = db.getConfig().rules?.tripleSixForfeit !== false;
   const nextSixes = roll === 6 ? room.consecutiveSixes + 1 : 0;
 
@@ -450,13 +459,6 @@ function handleRoll(room, player) {
     value: roll,
     consecutiveSixes: nextSixes,
   });
-
-  if (roll === 6 && !player.isBot) {
-    const rec = db.getPlayer(player.playerId);
-    if (rec) {
-      db.upsertPlayer(player.playerId, { sixesRolled: (rec.sixesRolled || 0) + 1 }).catch(() => {});
-    }
-  }
 
   if (tripleSixRule && nextSixes >= 3) {
     room.lastEvent = {

@@ -155,6 +155,56 @@ export function createApiRouter({
     res.json({ ok: true, config: getPublicConfig(db.getConfig()) });
   });
 
+  router.get('/leaderboard', (req, res) => {
+    const sortBy = ['wins', 'coins', 'streak'].includes(String(req.query.sort || ''))
+      ? String(req.query.sort)
+      : 'wins';
+    const myPlayerId = sanitizePlayerId(req.query.playerId, '');
+
+    const ranked = db
+      .getAllPlayers()
+      .filter((p) => !p.banned)
+      .map((p) => {
+        const wins = Number(p.wins || 0);
+        const matchesPlayed = Number(p.matchesPlayed || 0);
+        const coins = Number(p.coins || 0);
+        const winStreak = Number(p.winStreak || 0);
+        const bestStreak = Number(p.bestStreak || 0);
+        return {
+          playerId: p.playerId,
+          name: p.name || 'Player',
+          avatar: p.avatar || '👑',
+          country: p.country || 'IN',
+          wins,
+          matchesPlayed,
+          winRate: matchesPlayed > 0 ? Math.round((wins / matchesPlayed) * 100) : 0,
+          coins,
+          winStreak,
+          bestStreak,
+          xp: Number(p.xp || 0),
+        };
+      })
+      .sort((a, b) => {
+        if (sortBy === 'coins') {
+          return b.coins - a.coins || b.wins - a.wins || b.xp - a.xp;
+        }
+        if (sortBy === 'streak') {
+          return b.bestStreak - a.bestStreak || b.winStreak - a.winStreak || b.wins - a.wins;
+        }
+        return b.wins - a.wins || b.coins - a.coins || b.matchesPlayed - a.matchesPlayed;
+      });
+
+    const myIndex = myPlayerId ? ranked.findIndex((r) => r.playerId === myPlayerId) : -1;
+    res.json({
+      ok: true,
+      sort: sortBy,
+      totalPlayers: ranked.length,
+      entries: ranked.slice(0, 25).map((entry, idx) => ({ rank: idx + 1, ...entry })),
+      myRank: myIndex >= 0 ? myIndex + 1 : null,
+      myEntry: myIndex >= 0 ? { rank: myIndex + 1, ...ranked[myIndex] } : null,
+    });
+  });
+
   router.get('/music/:slot', (req, res) => {
     const slot = req.params.slot === 'home' ? 'home' : req.params.slot === 'game' ? 'game' : null;
     if (!slot) return res.status(404).json({ ok: false, error: 'Invalid music slot.' });

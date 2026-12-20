@@ -8,6 +8,7 @@ import {
   getStepPath,
   getTokenGridPos,
   resolveMove,
+  rollDiceWithYardAssist,
   toOuterTrackIndex,
 } from '../shared/ludoCore.js';
 
@@ -88,4 +89,53 @@ test('home stretch coordinates lead cleanly toward center 3x3', () => {
   assert.deepEqual({ row: redLast.row, col: redLast.col }, { row: 7, col: 5 });
   const blueLast = getTokenGridPos('blue', 0, 55);
   assert.deepEqual({ row: blueLast.row, col: blueLast.col }, { row: 9, col: 7 });
+});
+
+test('rollDiceWithYardAssist guarantees a 6 within 4-5 rolls when all corks are inside yard', () => {
+  let dryRolls = 0;
+  // Simulate 4 unlucky non-6 rolls in a row (randomIntFn always returns 3, randomFloatFn >= 0.55)
+  for (let i = 0; i < 4; i += 1) {
+    const res = rollDiceWithYardAssist({
+      colorTokens: [-1, -1, -1, -1],
+      dryRolls,
+      consecutiveSixes: 0,
+      randomIntFn: () => 3,
+      randomFloatFn: () => 0.9,
+    });
+    assert.equal(res.roll, 3);
+    dryRolls = res.nextDryRolls;
+  }
+  assert.equal(dryRolls, 4);
+
+  // 5th roll guarantees a 6 and resets dryRolls
+  const fifth = rollDiceWithYardAssist({
+    colorTokens: [-1, -1, -1, -1],
+    dryRolls,
+    consecutiveSixes: 0,
+    randomIntFn: () => 2,
+    randomFloatFn: () => 0.9,
+  });
+  assert.equal(fifth.roll, 6);
+  assert.equal(fifth.nextDryRolls, 0);
+
+  // 4th roll boost triggers a 6 when randomFloatFn < 0.55
+  const fourthBoost = rollDiceWithYardAssist({
+    colorTokens: [-1, -1, -1, -1],
+    dryRolls: 3,
+    consecutiveSixes: 0,
+    randomIntFn: () => 1,
+    randomFloatFn: () => 0.2,
+  });
+  assert.equal(fourthBoost.roll, 6);
+  assert.equal(fourthBoost.nextDryRolls, 0);
+
+  // Once a cork is active on board, rolls stay pure natural without forcing 6
+  const withActiveCork = rollDiceWithYardAssist({
+    colorTokens: [5, -1, -1, -1],
+    dryRolls: 4,
+    consecutiveSixes: 0,
+    randomIntFn: () => 2,
+  });
+  assert.equal(withActiveCork.roll, 2);
+  assert.equal(withActiveCork.nextDryRolls, 0);
 });

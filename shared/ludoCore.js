@@ -345,3 +345,42 @@ export function chooseBestBotMove({ activeColors, tokens, color, diceValue }) {
 
   return bestIndex;
 }
+
+export function hasNoActiveCorkOnBoard(colorTokens) {
+  if (!Array.isArray(colorTokens) || colorTokens.length === 0) return false;
+  const hasYardToken = colorTokens.some((p) => p === -1);
+  if (!hasYardToken) return false;
+  return colorTokens.every((p) => p === -1 || p === 56);
+}
+
+/**
+ * Guarantees a 6 arrives within 4-5 rolls whenever all unfinished corks for a player
+ * remain inside the yard (no active cork out on the board), while preserving normal rules.
+ */
+export function rollDiceWithYardAssist({
+  colorTokens,
+  dryRolls = 0,
+  consecutiveSixes = 0,
+  randomIntFn = () => Math.floor(Math.random() * 6) + 1,
+  randomFloatFn = () => Math.random(),
+}) {
+  const noActive = hasNoActiveCorkOnBoard(colorTokens);
+  if (!noActive) {
+    return { roll: randomIntFn(), nextDryRolls: 0 };
+  }
+
+  if (consecutiveSixes < 2) {
+    if (dryRolls >= 4) {
+      return { roll: 6, nextDryRolls: 0 };
+    }
+    if (dryRolls === 3 && randomFloatFn() < 0.55) {
+      return { roll: 6, nextDryRolls: 0 };
+    }
+  }
+
+  const roll = randomIntFn();
+  return {
+    roll,
+    nextDryRolls: roll === 6 ? 0 : dryRolls + 1,
+  };
+}

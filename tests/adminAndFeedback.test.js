@@ -651,6 +651,15 @@ test('Normal Admin strict RBAC, Player Feedback workflow, and Super Admin Image 
     ).json();
     assert.equal(ownerDelFb.ok, true);
 
+    // 9d. Public Global Leaderboard returns sorted players & caller rank
+    const lbRes = await (
+      await fetch(`${SERVER_URL}/api/leaderboard?sort=coins&playerId=${rahulId}`)
+    ).json();
+    assert.equal(lbRes.ok, true);
+    assert.ok(lbRes.totalPlayers >= 2);
+    assert.ok(lbRes.entries.some((e) => e.playerId === rahulId));
+    assert.ok(lbRes.myRank >= 1);
+
     // 10. Super Admin can delete access of BOTH Normal Admin and Moderator immediately
     const delAdmin = await (
       await fetch(`${SERVER_URL}/api/admin/security/moderators/${createNormalAdmin.moderator.id}`, {
