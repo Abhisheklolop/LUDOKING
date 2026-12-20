@@ -541,7 +541,7 @@ export const StatsModal: React.FC<{
                 : 'bg-blue-950/70 border-blue-400/30 text-blue-200 hover:text-white'
             }`}
           >
-            <Trophy className="w-4 h-4" /> Leaderboard
+            <Trophy className="w-4 h-4" /> Top 10 Leaderboard
           </button>
           <button
             type="button"

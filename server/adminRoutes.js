@@ -163,7 +163,7 @@ export function createApiRouter({
 
     const ranked = db
       .getAllPlayers()
-      .filter((p) => !p.banned)
+      .filter((p) => !p.banned && !p.hideFromLeaderboard)
       .map((p) => {
         const wins = Number(p.wins || 0);
         const matchesPlayed = Number(p.matchesPlayed || 0);
@@ -199,7 +199,7 @@ export function createApiRouter({
       ok: true,
       sort: sortBy,
       totalPlayers: ranked.length,
-      entries: ranked.slice(0, 25).map((entry, idx) => ({ rank: idx + 1, ...entry })),
+      entries: ranked.slice(0, 10).map((entry, idx) => ({ rank: idx + 1, ...entry })),
       myRank: myIndex >= 0 ? myIndex + 1 : null,
       myEntry: myIndex >= 0 ? { rank: myIndex + 1, ...ranked[myIndex] } : null,
     });
@@ -1076,6 +1076,27 @@ export function createApiRouter({
     await audit(req, banned ? 'BAN_PLAYER' : 'UNBAN_PLAYER', playerId, banReason || updated.name);
     res.json({ ok: true, player: updated });
   });
+
+  router.post(
+    '/admin/players/:playerId/leaderboard-visibility',
+    requireAdminAuth,
+    requireSuperAdmin,
+    async (req, res) => {
+      const playerId = sanitizePlayerId(req.params.playerId, '');
+      const player = db.getPlayer(playerId);
+      if (!player) return res.status(404).json({ ok: false, error: 'Player not found.' });
+
+      const hideFromLeaderboard = Boolean(req.body?.hideFromLeaderboard);
+      const updated = await db.upsertPlayer(playerId, { hideFromLeaderboard });
+      await audit(
+        req,
+        hideFromLeaderboard ? 'HIDE_LEADERBOARD_PLAYER' : 'SHOW_LEADERBOARD_PLAYER',
+        playerId,
+        updated.name
+      );
+      res.json({ ok: true, player: updated });
+    }
+  );
 
   router.post('/feedback', async (req, res) => {
     const ip = getClientIp(req);

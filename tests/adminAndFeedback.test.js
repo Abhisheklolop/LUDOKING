@@ -651,14 +651,50 @@ test('Normal Admin strict RBAC, Player Feedback workflow, and Super Admin Image 
     ).json();
     assert.equal(ownerDelFb.ok, true);
 
-    // 9d. Public Global Leaderboard returns sorted players & caller rank
+    // 9d. Public Global Leaderboard returns only Top 10, Super Admin can hide players from Top 10
+    // Register 10 extra players (total 12) so Top 10 cap is proven
+    for (let i = 1; i <= 10; i += 1) {
+      await fetch(`${SERVER_URL}/api/player/register`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: `PlayerExtra${i}`, avatar: '👑' }),
+      });
+    }
     const lbRes = await (
       await fetch(`${SERVER_URL}/api/leaderboard?sort=coins&playerId=${rahulId}`)
     ).json();
     assert.equal(lbRes.ok, true);
-    assert.ok(lbRes.totalPlayers >= 2);
+    assert.equal(lbRes.entries.length, 10);
+    assert.ok(lbRes.totalPlayers >= 12);
     assert.ok(lbRes.entries.some((e) => e.playerId === rahulId));
     assert.ok(lbRes.myRank >= 1);
+
+    // Normal Admin CANNOT hide players from Top 10 (Super Admin only -> 403)
+    const adminHideAttempt = await fetch(`${SERVER_URL}/api/admin/players/${rahulId}/leaderboard-visibility`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({ hideFromLeaderboard: true }),
+    });
+    assert.equal(adminHideAttempt.status, 403);
+
+    // Super Admin hides Rahul from Top 10 Leaderboard
+    const hideRes = await (
+      await fetch(`${SERVER_URL}/api/admin/players/${rahulId}/leaderboard-visibility`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${ownerToken}` },
+        body: JSON.stringify({ hideFromLeaderboard: true }),
+      })
+    ).json();
+    assert.equal(hideRes.ok, true);
+    assert.equal(hideRes.player.hideFromLeaderboard, true);
+
+    const lbAfterHide = await (
+      await fetch(`${SERVER_URL}/api/leaderboard?sort=coins&playerId=${rahulId}`)
+    ).json();
+    assert.equal(lbAfterHide.ok, true);
+    assert.equal(lbAfterHide.entries.length, 10);
+    assert.equal(lbAfterHide.entries.some((e) => e.playerId === rahulId), false);
+    assert.equal(lbAfterHide.myRank, null);
 
     // 10. Super Admin can delete access of BOTH Normal Admin and Moderator immediately
     const delAdmin = await (

@@ -803,6 +803,11 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
                                   BANNED
                                 </span>
                               )}
+                              {pl.hideFromLeaderboard && (
+                                <span className="px-2 py-0.5 rounded-full bg-slate-600/40 border border-slate-400/40 text-slate-200 text-[10px] font-bold">
+                                  Hidden Top 10
+                                </span>
+                              )}
                             </div>
                             <div className="text-[11px] text-slate-400 mt-1 flex flex-wrap gap-x-3 gap-y-1">
                               <span>🪙 {pl.coins?.toLocaleString()}</span>
@@ -1036,22 +1041,52 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
                           )}
 
                           {isOwner && (
-                            <button
-                              type="button"
-                              onClick={async () => {
-                                const r = await apiFetch(`/api/admin/players/${pl.playerId}/ban`, {
-                                  method: 'POST',
-                                  body: JSON.stringify({ banned: !pl.banned, reason: 'Policy violation' }),
-                                });
-                                if (r.ok) {
-                                  showNotice(pl.banned ? `Unbanned ${pl.name}` : `Banned ${pl.name}`);
-                                  loadTabData();
-                                }
-                              }}
-                              className="px-2.5 py-1.5 rounded-lg bg-red-500/20 hover:bg-red-500/30 border border-red-400/40 text-red-300 text-[11px] font-bold flex items-center gap-1"
-                            >
-                              <Ban className="w-3 h-3" /> {pl.banned ? 'Unban' : 'Ban'}
-                            </button>
+                            <>
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  const r = await apiFetch(
+                                    `/api/admin/players/${pl.playerId}/leaderboard-visibility`,
+                                    {
+                                      method: 'POST',
+                                      body: JSON.stringify({ hideFromLeaderboard: !pl.hideFromLeaderboard }),
+                                    }
+                                  );
+                                  if (r.ok) {
+                                    showNotice(
+                                      pl.hideFromLeaderboard
+                                        ? `${pl.name} shown in Top 10 Leaderboard`
+                                        : `${pl.name} hidden from Top 10 Leaderboard`
+                                    );
+                                    loadTabData();
+                                  }
+                                }}
+                                className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-bold flex items-center gap-1 ${
+                                  pl.hideFromLeaderboard
+                                    ? 'bg-emerald-500/20 hover:bg-emerald-500/30 border-emerald-400/40 text-emerald-300'
+                                    : 'bg-slate-600/25 hover:bg-slate-600/40 border-slate-400/40 text-slate-200'
+                                }`}
+                              >
+                                <Eye className="w-3 h-3" />{' '}
+                                {pl.hideFromLeaderboard ? 'Show in Top 10' : 'Hide Top 10'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  const r = await apiFetch(`/api/admin/players/${pl.playerId}/ban`, {
+                                    method: 'POST',
+                                    body: JSON.stringify({ banned: !pl.banned, reason: 'Policy violation' }),
+                                  });
+                                  if (r.ok) {
+                                    showNotice(pl.banned ? `Unbanned ${pl.name}` : `Banned ${pl.name}`);
+                                    loadTabData();
+                                  }
+                                }}
+                                className="px-2.5 py-1.5 rounded-lg bg-red-500/20 hover:bg-red-500/30 border border-red-400/40 text-red-300 text-[11px] font-bold flex items-center gap-1"
+                              >
+                                <Ban className="w-3 h-3" /> {pl.banned ? 'Unban' : 'Ban'}
+                              </button>
+                            </>
                           )}
                         </div>
                       </div>

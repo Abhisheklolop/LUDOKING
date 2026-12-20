@@ -383,6 +383,7 @@ export class DataStore {
         lastSpinAt: patch.lastSpinAt ?? null,
         banned: Boolean(patch.banned),
         banReason: patch.banReason || '',
+        hideFromLeaderboard: Boolean(patch.hideFromLeaderboard),
         suspendedUntil: patch.suspendedUntil ?? null,
         muted: Boolean(patch.muted),
         email: patch.email ?? null,
