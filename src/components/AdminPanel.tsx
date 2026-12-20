@@ -31,6 +31,7 @@ import {
   ShieldAlert,
   Sparkles,
   Trash2,
+  Trophy,
   Upload,
   UserCheck,
   UserPlus,
@@ -66,6 +67,7 @@ interface AdminUser {
 type AdminTab =
   | 'dashboard'
   | 'players'
+  | 'leaderboard'
   | 'avatars'
   | 'themes'
   | 'music'
@@ -192,6 +194,8 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
   const [staffChatText, setStaffChatText] = useState('');
   const [staffChatImage, setStaffChatImage] = useState('');
   const [staffChatSending, setStaffChatSending] = useState(false);
+  const [lbSort, setLbSort] = useState<'wins' | 'coins' | 'streak'>('wins');
+  const [lbData, setLbData] = useState<{ top10: any[]; hiddenPlayers: any[]; totalVisible: number } | null>(null);
   const [coinAmountByPlayer, setCoinAmountByPlayer] = useState<Record<string, string>>({});
   const [transactions, setTransactions] = useState<any[]>([]);
   const [adminBudgets, setAdminBudgets] = useState<any[]>([]);
@@ -316,6 +320,15 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
     } else if (activeTab === 'staff_chat') {
       const res = await apiFetch('/api/admin/staff-chat');
       if (res.ok) setStaffMessages(res.messages || []);
+    } else if (activeTab === 'leaderboard' && (isOwner || admin.role === 'admin')) {
+      const res = await apiFetch(`/api/admin/leaderboard?sort=${lbSort}`);
+      if (res.ok) {
+        setLbData({
+          top10: res.top10 || [],
+          hiddenPlayers: res.hiddenPlayers || [],
+          totalVisible: Number(res.totalVisible || 0),
+        });
+      }
     } else if (activeTab === 'music') {
       const res = await apiFetch('/api/admin/music');
       if (res.ok && res.music) setMusicState(res.music);
@@ -335,7 +348,7 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
       const res = await apiFetch('/api/admin/security/logs');
       if (res.ok) setSecurityData(res);
     }
-  }, [activeTab, admin, apiFetch, playerQuery, token]);
+  }, [activeTab, admin, apiFetch, lbSort, playerQuery, token]);
 
   useEffect(() => {
     loadTabData();
@@ -500,6 +513,7 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
   }> = [
     { id: 'dashboard', label: 'Dashboard', icon: <LayoutDashboard className="w-4 h-4" /> },
     { id: 'players', label: 'Player Management', icon: <Users className="w-4 h-4" /> },
+    { id: 'leaderboard', label: 'Top 10 Players', icon: <Trophy className="w-4 h-4" />, visible: isOwner || isNormalAdmin },
     { id: 'staff_chat', label: 'Staff Chat', icon: <Send className="w-4 h-4" /> },
     { id: 'feedback', label: 'Feedback', icon: <MessageSquare className="w-4 h-4" /> },
     { id: 'music', label: 'Music Upload', icon: <Music className="w-4 h-4" />, visible: canManageMusic },
@@ -2601,6 +2615,159 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
                   )}
                 </div>
               ))}
+            </div>
+          )}
+
+          {/* ---------------- TOP 10 LEADERBOARD PANEL (SUPER ADMIN + ADMIN) ---------------- */}
+          {activeTab === 'leaderboard' && (isOwner || isNormalAdmin) && (
+            <div className="space-y-5">
+              <div className="rounded-2xl bg-[#0c0e1a] border border-amber-400/35 p-4 flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h3 className="font-display text-base font-extrabold text-amber-300 flex items-center gap-2">
+                    <Trophy className="w-4 h-4" /> Live Top 10 Players
+                  </h3>
+                  <p className="text-[11px] text-slate-400 mt-0.5">
+                    {isOwner
+                      ? `Showing the current Top 10 out of ${lbData?.totalVisible ?? 0} visible players. Super Admin can hide or restore players anytime.`
+                      : `Viewing the live Top 10 out of ${lbData?.totalVisible ?? 0} visible players (Only Super Admin can hide players).`}
+                  </p>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {(
+                    [
+                      ['wins', '🏆 Most Wins'],
+                      ['coins', '🪙 Top Coins'],
+                      ['streak', '🔥 Best Streak'],
+                    ] as const
+                  ).map(([k, label]) => (
+                    <button
+                      key={k}
+                      type="button"
+                      onClick={() => setLbSort(k)}
+                      className={`px-3 py-1.5 rounded-xl text-xs font-extrabold border ${
+                        lbSort === k
+                          ? 'bg-amber-400 border-yellow-100 text-slate-950'
+                          : 'bg-white/5 border-white/10 text-slate-300 hover:text-white'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="rounded-2xl bg-[#0c0e1a] border border-purple-500/30 p-4 space-y-2.5">
+                {!lbData ? (
+                  <div className="text-center text-sm text-slate-500 py-8">Loading Top 10 players...</div>
+                ) : lbData.top10.length === 0 ? (
+                  <div className="text-center text-sm text-slate-500 py-8">No visible players in Top 10 yet.</div>
+                ) : (
+                  lbData.top10.map((p) => {
+                    const medal =
+                      p.rank === 1 ? '🥇' : p.rank === 2 ? '🥈' : p.rank === 3 ? '🥉' : `#${p.rank}`;
+                    return (
+                      <div
+                        key={p.playerId}
+                        className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-white/5 border border-white/10 px-3.5 py-2.5"
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          <span className="w-8 text-center font-display text-base font-extrabold text-amber-300 shrink-0">
+                            {medal}
+                          </span>
+                          <div className="w-10 h-10 rounded-full bg-purple-950 border border-amber-400/60 flex items-center justify-center overflow-hidden shrink-0">
+                            <AvatarDisplay avatar={p.avatar} alt={p.name} emojiClassName="text-xl" />
+                          </div>
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2">
+                              <span className="font-extrabold text-sm text-white truncate">{p.name}</span>
+                              <span className="text-[11px] font-mono px-2 py-0.5 rounded-full bg-sky-500/15 border border-sky-400/30 text-sky-300">
+                                {p.playerId}
+                              </span>
+                            </div>
+                            <div className="text-[11px] text-slate-400 mt-0.5 flex flex-wrap gap-x-3">
+                              <span>🏆 Wins: {p.wins}/{p.matchesPlayed} ({p.winRate}%)</span>
+                              <span>🪙 Coins: {Number(p.coins || 0).toLocaleString()}</span>
+                              <span>🔥 Best Streak: {p.bestStreak}</span>
+                            </div>
+                          </div>
+                        </div>
+
+                        {isOwner && (
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              const r = await apiFetch(
+                                `/api/admin/players/${p.playerId}/leaderboard-visibility`,
+                                {
+                                  method: 'POST',
+                                  body: JSON.stringify({ hideFromLeaderboard: true }),
+                                }
+                              );
+                              if (r.ok) {
+                                showNotice(`Hidden ${p.name} from Top 10 Leaderboard`);
+                                loadTabData();
+                              }
+                            }}
+                            className="px-3 py-1.5 rounded-xl bg-slate-600/30 hover:bg-slate-600/50 border border-slate-400/40 text-slate-200 text-xs font-bold flex items-center gap-1.5 shrink-0"
+                          >
+                            <Eye className="w-3.5 h-3.5" /> Hide from Top 10
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+
+              {lbData && lbData.hiddenPlayers.length > 0 && (
+                <div className="rounded-2xl bg-[#0c0e1a] border border-red-500/30 p-4 space-y-2.5">
+                  <h4 className="font-display text-sm font-extrabold text-red-300">
+                    Hidden from Top 10 ({lbData.hiddenPlayers.length})
+                  </h4>
+                  {lbData.hiddenPlayers.map((p) => (
+                    <div
+                      key={p.playerId}
+                      className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-white/5 border border-white/10 px-3.5 py-2.5"
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div className="w-9 h-9 rounded-full bg-purple-950 border border-slate-500/50 flex items-center justify-center overflow-hidden shrink-0">
+                          <AvatarDisplay avatar={p.avatar} alt={p.name} emojiClassName="text-lg" />
+                        </div>
+                        <div>
+                          <div className="flex items-center gap-2">
+                            <span className="font-bold text-sm text-white">{p.name}</span>
+                            <span className="text-[11px] font-mono text-sky-300">{p.playerId}</span>
+                          </div>
+                          <div className="text-[11px] text-slate-400">
+                            Wins: {p.wins} • Coins: {Number(p.coins || 0).toLocaleString()} • Best Streak: {p.bestStreak}
+                          </div>
+                        </div>
+                      </div>
+                      {isOwner && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const r = await apiFetch(
+                              `/api/admin/players/${p.playerId}/leaderboard-visibility`,
+                              {
+                                method: 'POST',
+                                body: JSON.stringify({ hideFromLeaderboard: false }),
+                              }
+                            );
+                            if (r.ok) {
+                              showNotice(`Restored ${p.name} to Top 10 Leaderboard`);
+                              loadTabData();
+                            }
+                          }}
+                          className="px-3 py-1.5 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/40 text-emerald-300 text-xs font-bold flex items-center gap-1.5"
+                        >
+                          <Eye className="w-3.5 h-3.5" /> Restore to Top 10
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           )}
 

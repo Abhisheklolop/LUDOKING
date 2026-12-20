@@ -696,6 +696,21 @@ test('Normal Admin strict RBAC, Player Feedback workflow, and Super Admin Image 
     assert.equal(lbAfterHide.entries.some((e) => e.playerId === rahulId), false);
     assert.equal(lbAfterHide.myRank, null);
 
+    // Admin & Super Admin Top 10 panel API returns live Top 10 + hidden players; Moderator blocked (403)
+    const adminLbPanel = await (
+      await fetch(`${SERVER_URL}/api/admin/leaderboard?sort=coins`, {
+        headers: { Authorization: `Bearer ${adminToken}` },
+      })
+    ).json();
+    assert.equal(adminLbPanel.ok, true);
+    assert.equal(adminLbPanel.top10.length, 10);
+    assert.ok(adminLbPanel.hiddenPlayers.some((p) => p.playerId === rahulId));
+
+    const modLbPanel = await fetch(`${SERVER_URL}/api/admin/leaderboard`, {
+      headers: { Authorization: `Bearer ${modLogin.token}` },
+    });
+    assert.equal(modLbPanel.status, 403);
+
     // 10. Super Admin can delete access of BOTH Normal Admin and Moderator immediately
     const delAdmin = await (
       await fetch(`${SERVER_URL}/api/admin/security/moderators/${createNormalAdmin.moderator.id}`, {

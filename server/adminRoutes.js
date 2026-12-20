@@ -155,15 +155,10 @@ export function createApiRouter({
     res.json({ ok: true, config: getPublicConfig(db.getConfig()) });
   });
 
-  router.get('/leaderboard', (req, res) => {
-    const sortBy = ['wins', 'coins', 'streak'].includes(String(req.query.sort || ''))
-      ? String(req.query.sort)
-      : 'wins';
-    const myPlayerId = sanitizePlayerId(req.query.playerId, '');
-
-    const ranked = db
+  function buildRankedPlayers(sortBy = 'wins', includeHidden = false) {
+    return db
       .getAllPlayers()
-      .filter((p) => !p.banned && !p.hideFromLeaderboard)
+      .filter((p) => !p.banned && (includeHidden ? Boolean(p.hideFromLeaderboard) : !p.hideFromLeaderboard))
       .map((p) => {
         const wins = Number(p.wins || 0);
         const matchesPlayed = Number(p.matchesPlayed || 0);
@@ -182,6 +177,7 @@ export function createApiRouter({
           winStreak,
           bestStreak,
           xp: Number(p.xp || 0),
+          hideFromLeaderboard: Boolean(p.hideFromLeaderboard),
         };
       })
       .sort((a, b) => {
@@ -193,7 +189,15 @@ export function createApiRouter({
         }
         return b.wins - a.wins || b.coins - a.coins || b.matchesPlayed - a.matchesPlayed;
       });
+  }
 
+  router.get('/leaderboard', (req, res) => {
+    const sortBy = ['wins', 'coins', 'streak'].includes(String(req.query.sort || ''))
+      ? String(req.query.sort)
+      : 'wins';
+    const myPlayerId = sanitizePlayerId(req.query.playerId, '');
+
+    const ranked = buildRankedPlayers(sortBy, false);
     const myIndex = myPlayerId ? ranked.findIndex((r) => r.playerId === myPlayerId) : -1;
     res.json({
       ok: true,
@@ -202,6 +206,21 @@ export function createApiRouter({
       entries: ranked.slice(0, 10).map((entry, idx) => ({ rank: idx + 1, ...entry })),
       myRank: myIndex >= 0 ? myIndex + 1 : null,
       myEntry: myIndex >= 0 ? { rank: myIndex + 1, ...ranked[myIndex] } : null,
+    });
+  });
+
+  router.get('/admin/leaderboard', requireAdminAuth, requireAdminOrOwner, (req, res) => {
+    const sortBy = ['wins', 'coins', 'streak'].includes(String(req.query.sort || ''))
+      ? String(req.query.sort)
+      : 'wins';
+    const visible = buildRankedPlayers(sortBy, false);
+    const hiddenPlayers = buildRankedPlayers(sortBy, true);
+    res.json({
+      ok: true,
+      sort: sortBy,
+      totalVisible: visible.length,
+      top10: visible.slice(0, 10).map((entry, idx) => ({ rank: idx + 1, ...entry })),
+      hiddenPlayers,
     });
   });
 
