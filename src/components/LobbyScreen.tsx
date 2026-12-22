@@ -1,12 +1,14 @@
 import React, { useEffect, useState } from 'react';
 import {
   Crown,
+  Download,
   Gift,
   Globe,
   MessageSquare,
   Music,
   Palette,
   Settings,
+  Share,
   Sparkles,
   Trophy,
   Users,
@@ -15,7 +17,9 @@ import {
   Flame,
   Lock,
   Video,
+  X,
 } from 'lucide-react';
+import { usePwaInstall } from '../hooks/usePwaInstall';
 import type { PlayerProfile, ThemeCatalogItem } from '../utils/retentionStore';
 import {
   BOARD_THEMES,
@@ -132,6 +136,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
   const spinRemainingMs = getSpinRemainingMs(profile.lastSpinAt, nowMs);
   const spinReady = spinRemainingMs === 0;
   const rank = getRankFromXp(profile.xp);
+  const pwa = usePwaInstall();
 
   return (
     <div className="min-h-screen w-full ludo-royal-bg ludo-royal-pattern flex flex-col justify-between overflow-x-hidden">
@@ -173,8 +178,19 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
           </div>
         </button>
 
-        {/* Currency + Music + Daily Reward Alert */}
+        {/* Currency + Music + Install App + Daily Reward Alert */}
         <div className="flex items-center gap-2">
+          {!pwa.isStandalone && (
+            <button
+              type="button"
+              onClick={pwa.triggerInstall}
+              title="Install Game on Phone Home Screen"
+              className="px-2.5 h-10 rounded-2xl ludo-pod-frame border border-amber-300/60 flex items-center gap-1.5 text-[11px] font-extrabold text-amber-200 hover:brightness-110"
+            >
+              <Download className="w-3.5 h-3.5 text-amber-300" />
+              <span className="hidden sm:inline">Install App</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={() => onUpdateProfile({ musicEnabled: !profile.musicEnabled })}
@@ -313,6 +329,47 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
           }`}
         >
           {maintenanceMode ? '🛠️ Server Maintenance Mode is active — online rooms paused briefly.' : `📢 ${announcement}`}
+        </div>
+      )}
+
+      {/* Phone Home Screen Install Banner ("Install Game App" — works without Play Store) */}
+      {pwa.showBanner && (
+        <div className="relative z-20 max-w-xl w-[92%] mx-auto mt-2.5 px-3.5 py-2.5 rounded-2xl ludo-pod-frame border border-amber-300/70 shadow-xl flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <img
+              src="./icon-192.png"
+              alt="Ludo King Royale"
+              className="w-10 h-10 rounded-xl border border-amber-300/70 shrink-0 object-cover"
+            />
+            <div className="min-w-0">
+              <div className="text-xs sm:text-sm font-extrabold text-white truncate flex items-center gap-1.5">
+                Install Game App
+                <span className="px-1.5 py-0.5 rounded bg-emerald-400/20 text-emerald-300 text-[9px] font-black uppercase">
+                  Free
+                </span>
+              </div>
+              <div className="text-[10px] sm:text-[11px] text-blue-100/85 truncate">
+                Save icon to your phone Home Screen — 1-tap play!
+              </div>
+            </div>
+          </div>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={pwa.triggerInstall}
+              className="px-3 py-1.5 rounded-xl bg-gradient-to-b from-amber-300 to-amber-500 border border-yellow-100 text-slate-950 font-extrabold text-xs flex items-center gap-1 shadow hover:brightness-105"
+            >
+              <Download className="w-3.5 h-3.5" /> Add
+            </button>
+            <button
+              type="button"
+              onClick={pwa.dismissBanner}
+              aria-label="Dismiss install banner"
+              className="w-7 h-7 rounded-full bg-blue-950/80 text-blue-200 hover:text-white flex items-center justify-center"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
         </div>
       )}
 
@@ -639,6 +696,75 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                 Start Match Now
               </button>
             )}
+          </div>
+        </div>
+      )}
+      {/* Manual Add-to-Home-Screen Guide Modal (for iPhone Safari / browsers without native prompt) */}
+      {pwa.manualGuideMode !== 'none' && (
+        <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="w-full max-w-sm rounded-3xl ludo-pod-frame p-6 relative space-y-4">
+            <button
+              type="button"
+              onClick={pwa.closeManualGuide}
+              className="absolute top-4 right-4 w-8 h-8 rounded-full bg-blue-950 text-blue-200 hover:text-white flex items-center justify-center"
+            >
+              <X className="w-4 h-4" />
+            </button>
+            <div className="flex items-center gap-3">
+              <img
+                src="./icon-192.png"
+                alt="Ludo King Royale"
+                className="w-12 h-12 rounded-2xl border-2 border-amber-300 shrink-0"
+              />
+              <div>
+                <h3 className="font-display text-lg font-extrabold text-amber-300">
+                  Add to Home Screen
+                </h3>
+                <p className="text-[11px] text-blue-100/80">
+                  Save our app icon right next to WhatsApp &amp; Instagram!
+                </p>
+              </div>
+            </div>
+
+            {pwa.manualGuideMode === 'ios' ? (
+              <ol className="space-y-2.5 text-xs text-blue-100 bg-blue-950/60 border border-blue-400/30 rounded-2xl p-4">
+                <li className="flex items-start gap-2">
+                  <span className="px-1.5 py-0.5 rounded bg-amber-400 text-slate-950 font-black">1</span>
+                  <span>
+                    Tap the <strong className="text-white inline-flex items-center gap-1"><Share className="w-3.5 h-3.5 text-sky-300" /> Share</strong> button at the bottom of Safari.
+                  </span>
+                </li>
+                <li className="flex items-start gap-2">
+                  <span className="px-1.5 py-0.5 rounded bg-amber-400 text-slate-950 font-black">2</span>
+                  <span>
+                    Scroll down and tap <strong className="text-amber-300">&quot;Add to Home Screen&quot;</strong>, then tap <strong className="text-white">Add</strong>.
+                  </span>
+                </li>
+              </ol>
+            ) : (
+              <ol className="space-y-2.5 text-xs text-blue-100 bg-blue-950/60 border border-blue-400/30 rounded-2xl p-4">
+                <li className="flex items-start gap-2">
+                  <span className="px-1.5 py-0.5 rounded bg-amber-400 text-slate-950 font-black">1</span>
+                  <span>
+                    Tap the browser menu (<strong className="text-white">⋮</strong> or <strong className="text-white">⋯</strong>) in the top-right corner of Chrome.
+                  </span>
+                </li>
+                <li className="flex items-start gap-2">
+                  <span className="px-1.5 py-0.5 rounded bg-amber-400 text-slate-950 font-black">2</span>
+                  <span>
+                    Tap <strong className="text-amber-300">&quot;Add to Home screen&quot;</strong> or <strong className="text-amber-300">&quot;Install app&quot;</strong>.
+                  </span>
+                </li>
+              </ol>
+            )}
+
+            <button
+              type="button"
+              onClick={pwa.closeManualGuide}
+              className="w-full py-2.5 rounded-2xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-extrabold text-sm"
+            >
+              Got It!
+            </button>
           </div>
         </div>
       )}

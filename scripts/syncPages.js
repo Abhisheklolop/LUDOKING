@@ -22,7 +22,7 @@ if (fs.existsSync(distAssets)) {
   fs.cpSync(distAssets, rootAssets, { recursive: true });
 }
 
-for (const publicFile of ['logo.jpg', 'manifest.webmanifest']) {
+for (const publicFile of ['logo.jpg', 'icon-192.png', 'icon-512.png', 'sw.js', 'manifest.webmanifest']) {
   const src = path.join(distDir, publicFile);
   const dest = path.join(root, publicFile);
   if (fs.existsSync(src)) {
@@ -30,4 +30,4 @@ for (const publicFile of ['logo.jpg', 'manifest.webmanifest']) {
   }
 }
 
-console.log('Synced static GitHub Pages bundle, logo.jpg, and manifest to root!');
+console.log('Synced static GitHub Pages bundle, icons, sw.js, and manifest to root!');
