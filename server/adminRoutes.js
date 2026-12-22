@@ -202,7 +202,6 @@ export function createApiRouter({
     res.json({
       ok: true,
       sort: sortBy,
-      totalPlayers: ranked.length,
       entries: ranked.slice(0, 10).map((entry, idx) => ({ rank: idx + 1, ...entry })),
       myRank: myIndex >= 0 ? myIndex + 1 : null,
       myEntry: myIndex >= 0 ? { rank: myIndex + 1, ...ranked[myIndex] } : null,

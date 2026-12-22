@@ -354,8 +354,8 @@ export function hasNoActiveCorkOnBoard(colorTokens) {
 }
 
 /**
- * Guarantees a 6 arrives within 4-5 rolls whenever all unfinished corks for a player
- * remain inside the yard (no active cork out on the board), while preserving normal rules.
+ * Keeps early dice rolls 100% natural and fair (rolls 1-6), with a gentle safety
+ * net after 6-7 straight misses while all unfinished corks remain inside the yard.
  */
 export function rollDiceWithYardAssist({
   colorTokens,
@@ -370,10 +370,10 @@ export function rollDiceWithYardAssist({
   }
 
   if (consecutiveSixes < 2) {
-    if (dryRolls >= 4) {
+    if (dryRolls >= 7) {
       return { roll: 6, nextDryRolls: 0 };
     }
-    if (dryRolls === 3 && randomFloatFn() < 0.55) {
+    if (dryRolls === 6 && randomFloatFn() < 0.35) {
       return { roll: 6, nextDryRolls: 0 };
     }
   }

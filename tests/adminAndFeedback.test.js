@@ -665,7 +665,7 @@ test('Normal Admin strict RBAC, Player Feedback workflow, and Super Admin Image 
     ).json();
     assert.equal(lbRes.ok, true);
     assert.equal(lbRes.entries.length, 10);
-    assert.ok(lbRes.totalPlayers >= 12);
+    assert.equal(lbRes.totalPlayers, undefined);
     assert.ok(lbRes.entries.some((e) => e.playerId === rahulId));
     assert.ok(lbRes.myRank >= 1);
 

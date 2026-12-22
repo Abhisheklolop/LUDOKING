@@ -91,10 +91,10 @@ test('home stretch coordinates lead cleanly toward center 3x3', () => {
   assert.deepEqual({ row: blueLast.row, col: blueLast.col }, { row: 9, col: 7 });
 });
 
-test('rollDiceWithYardAssist guarantees a 6 within 4-5 rolls when all corks are inside yard', () => {
+test('rollDiceWithYardAssist stays natural for 6-7 rolls then rescues unlucky players', () => {
   let dryRolls = 0;
-  // Simulate 4 unlucky non-6 rolls in a row (randomIntFn always returns 3, randomFloatFn >= 0.55)
-  for (let i = 0; i < 4; i += 1) {
+  // First 7 rolls stay pure natural when randomFloatFn >= 0.35 and randomIntFn returns 3
+  for (let i = 0; i < 7; i += 1) {
     const res = rollDiceWithYardAssist({
       colorTokens: [-1, -1, -1, -1],
       dryRolls,
@@ -105,34 +105,34 @@ test('rollDiceWithYardAssist guarantees a 6 within 4-5 rolls when all corks are 
     assert.equal(res.roll, 3);
     dryRolls = res.nextDryRolls;
   }
-  assert.equal(dryRolls, 4);
+  assert.equal(dryRolls, 7);
 
-  // 5th roll guarantees a 6 and resets dryRolls
-  const fifth = rollDiceWithYardAssist({
+  // 8th roll rescues with a guaranteed 6 and resets dryRolls
+  const eighth = rollDiceWithYardAssist({
     colorTokens: [-1, -1, -1, -1],
     dryRolls,
     consecutiveSixes: 0,
     randomIntFn: () => 2,
     randomFloatFn: () => 0.9,
   });
-  assert.equal(fifth.roll, 6);
-  assert.equal(fifth.nextDryRolls, 0);
+  assert.equal(eighth.roll, 6);
+  assert.equal(eighth.nextDryRolls, 0);
 
-  // 4th roll boost triggers a 6 when randomFloatFn < 0.55
-  const fourthBoost = rollDiceWithYardAssist({
+  // 7th roll gentle assist triggers a 6 when randomFloatFn < 0.35
+  const seventhAssist = rollDiceWithYardAssist({
     colorTokens: [-1, -1, -1, -1],
-    dryRolls: 3,
+    dryRolls: 6,
     consecutiveSixes: 0,
     randomIntFn: () => 1,
     randomFloatFn: () => 0.2,
   });
-  assert.equal(fourthBoost.roll, 6);
-  assert.equal(fourthBoost.nextDryRolls, 0);
+  assert.equal(seventhAssist.roll, 6);
+  assert.equal(seventhAssist.nextDryRolls, 0);
 
   // Once a cork is active on board, rolls stay pure natural without forcing 6
   const withActiveCork = rollDiceWithYardAssist({
     colorTokens: [5, -1, -1, -1],
-    dryRolls: 4,
+    dryRolls: 7,
     consecutiveSixes: 0,
     randomIntFn: () => 2,
   });

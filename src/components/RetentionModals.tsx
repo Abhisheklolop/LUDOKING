@@ -492,7 +492,6 @@ export const StatsModal: React.FC<{
   const [sortBy, setSortBy] = useState<'wins' | 'coins' | 'streak'>('wins');
   const [entries, setEntries] = useState<LeaderboardEntry[]>([]);
   const [myRank, setMyRank] = useState<number | null>(null);
-  const [totalPlayers, setTotalPlayers] = useState<number>(0);
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
@@ -507,7 +506,6 @@ export const StatsModal: React.FC<{
         if (res?.ok) {
           setEntries(Array.isArray(res.entries) ? res.entries : []);
           setMyRank(typeof res.myRank === 'number' ? res.myRank : null);
-          setTotalPlayers(Number(res.totalPlayers || 0));
         }
       })
       .catch(() => {})
@@ -583,7 +581,7 @@ export const StatsModal: React.FC<{
               </div>
               {myRank && (
                 <span className="px-2.5 py-1 rounded-full bg-emerald-500/20 border border-emerald-400/40 text-[11px] font-extrabold text-emerald-300">
-                  Your Rank: #{myRank} / {totalPlayers}
+                  Your Rank: #{myRank}
                 </span>
               )}
             </div>
