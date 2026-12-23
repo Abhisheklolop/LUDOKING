@@ -355,7 +355,7 @@ export function hasNoActiveCorkOnBoard(colorTokens) {
 
 /**
  * Keeps early dice rolls 100% natural and fair (rolls 1-6), with a gentle safety
- * net after 6-7 straight misses while all unfinished corks remain inside the yard.
+ * net only after 10+ straight misses while all unfinished corks remain inside the yard.
  */
 export function rollDiceWithYardAssist({
   colorTokens,
@@ -370,10 +370,10 @@ export function rollDiceWithYardAssist({
   }
 
   if (consecutiveSixes < 2) {
-    if (dryRolls >= 7) {
+    if (dryRolls >= 11) {
       return { roll: 6, nextDryRolls: 0 };
     }
-    if (dryRolls === 6 && randomFloatFn() < 0.35) {
+    if (dryRolls === 10 && randomFloatFn() < 0.3) {
       return { roll: 6, nextDryRolls: 0 };
     }
   }

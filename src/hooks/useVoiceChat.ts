@@ -98,43 +98,67 @@ export function useVoiceChat({
 
   const attachLocalTracks = useCallback((remoteSocketId: string, pc: RTCPeerConnection) => {
     let needsOffer = false;
-    const audioTrack = localStreamRef.current?.getAudioTracks()[0] || null;
-    if (audioTrack && localStreamRef.current) {
-      const existingAudioSender = audioSendersRef.current.get(remoteSocketId);
-      if (existingAudioSender) {
-        if (existingAudioSender.track !== audioTrack) {
-          existingAudioSender.replaceTrack(audioTrack).catch(() => {});
+    const isSilent = silentPeersRef.current.has(remoteSocketId);
+    const targetDir: RTCRtpTransceiverDirection = isSilent ? 'sendonly' : 'sendrecv';
+
+    const bindTrackToPeer = (
+      kind: 'audio' | 'video',
+      track: MediaStreamTrack,
+      stream: MediaStream,
+      sendersMap: Map<string, RTCRtpSender>
+    ) => {
+      const existingSender = sendersMap.get(remoteSocketId);
+      if (existingSender) {
+        if (existingSender.track !== track) {
+          existingSender.replaceTrack(track).catch(() => {});
         }
-        const trans = pc.getTransceivers().find((t) => t.sender === existingAudioSender);
-        if (trans && (trans.direction === 'recvonly' || trans.direction === 'inactive')) {
-          trans.direction = 'sendrecv';
+        const trans = pc.getTransceivers().find((t) => t.sender === existingSender);
+        if (trans && trans.direction !== targetDir) {
+          trans.direction = targetDir;
           needsOffer = true;
         }
-      } else {
-        const sender = pc.addTrack(audioTrack, localStreamRef.current);
-        audioSendersRef.current.set(remoteSocketId, sender);
-        needsOffer = true;
+        return;
       }
+
+      // Reuse an existing matching transceiver (essential when answering a recvonly spectator offer!)
+      const existingTrans = pc.getTransceivers().find((t) => {
+        const tKind = t.receiver?.track?.kind || t.sender?.track?.kind;
+        return tKind === kind && !t.sender.track;
+      });
+      if (existingTrans) {
+        existingTrans.sender.replaceTrack(track).catch(() => {});
+        if (typeof (existingTrans.sender as any).setStreams === 'function') {
+          try {
+            (existingTrans.sender as any).setStreams(stream);
+          } catch {
+            // ignore
+          }
+        }
+        existingTrans.direction = targetDir;
+        sendersMap.set(remoteSocketId, existingTrans.sender);
+        needsOffer = true;
+        return;
+      }
+
+      const sender = pc.addTrack(track, stream);
+      sendersMap.set(remoteSocketId, sender);
+      const addedTrans = pc.getTransceivers().find((t) => t.sender === sender);
+      if (addedTrans && isSilent) {
+        addedTrans.direction = 'sendonly';
+      }
+      needsOffer = true;
+    };
+
+    const audioTrack = localStreamRef.current?.getAudioTracks()[0] || null;
+    if (audioTrack && localStreamRef.current) {
+      bindTrackToPeer('audio', audioTrack, localStreamRef.current, audioSendersRef.current);
     }
 
     const videoTrack = localVideoStreamRef.current?.getVideoTracks()[0] || null;
     if (videoTrack && localVideoStreamRef.current) {
-      const existingVideoSender = videoSendersRef.current.get(remoteSocketId);
-      if (existingVideoSender) {
-        if (existingVideoSender.track !== videoTrack) {
-          existingVideoSender.replaceTrack(videoTrack).catch(() => {});
-        }
-        const trans = pc.getTransceivers().find((t) => t.sender === existingVideoSender);
-        if (trans && (trans.direction === 'recvonly' || trans.direction === 'inactive')) {
-          trans.direction = 'sendrecv';
-          needsOffer = true;
-        }
-      } else {
-        const sender = pc.addTrack(videoTrack, localVideoStreamRef.current);
-        videoSendersRef.current.set(remoteSocketId, sender);
-        needsOffer = true;
-      }
+      bindTrackToPeer('video', videoTrack, localVideoStreamRef.current, videoSendersRef.current);
     }
+
     return needsOffer;
   }, []);
 

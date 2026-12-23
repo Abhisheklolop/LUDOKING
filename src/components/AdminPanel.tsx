@@ -569,9 +569,13 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
             };
           } else if (track.kind === 'video') {
             const applyVideo = () => {
+              const stream =
+                e.streams && e.streams[0] && e.streams[0].getVideoTracks().length > 0
+                  ? e.streams[0]
+                  : new MediaStream([track]);
               setSpectateVideoStreams((prev) => ({
                 ...prev,
-                [targetSocketId]: new MediaStream([track]),
+                [targetSocketId]: stream,
               }));
             };
             applyVideo();
@@ -757,6 +761,9 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
           pc = spectatePeersRef.current.get(fromSocketId);
         }
         if (!pc) return;
+        if (pc.signalingState !== 'stable') {
+          await pc.setLocalDescription({ type: 'rollback' }).catch(() => {});
+        }
         await pc.setRemoteDescription(new RTCSessionDescription(sdp));
         const queued = spectatePendingIceRef.current.get(fromSocketId) || [];
         spectatePendingIceRef.current.delete(fromSocketId);
@@ -3371,11 +3378,25 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
                             <div className="text-xs font-extrabold text-purple-300 uppercase">
                               Players ({(spectateRoom.players || []).length}/{spectateRoom.maxPlayers})
                             </div>
-                            {spectateRoom.roomType === 'video' && (
+                            {(spectateRoom.roomType === 'video' ||
+                              (spectateRoom.players || []).some(
+                                (p: any) => p.isCameraOn || (p.socketId && spectateVideoStreams[p.socketId])
+                              )) && (
                               <div className="grid grid-cols-2 gap-2 pb-1">
                                 {(spectateRoom.players || []).map((p: any) => {
                                   const vidStream = p.socketId ? spectateVideoStreams[p.socketId] : null;
-                                  if (!p.isCameraOn || !vidStream) return null;
+                                  if (!p.isCameraOn && !vidStream) return null;
+                                  if (!vidStream) {
+                                    return (
+                                      <div
+                                        key={`vid-wait-${p.playerId}`}
+                                        className="rounded-xl bg-slate-900 border border-sky-400/35 aspect-video flex flex-col items-center justify-center text-[10px] text-sky-200 font-bold p-2 text-center"
+                                      >
+                                        <Video className="w-4 h-4 mb-1 animate-pulse text-sky-400" />
+                                        Connecting {p.name}&apos;s camera...
+                                      </div>
+                                    );
+                                  }
                                   return (
                                     <SpectatorVideoTile
                                       key={`vid-${p.playerId}`}
