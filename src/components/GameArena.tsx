@@ -341,62 +341,8 @@ export const GameArena: React.FC<GameArenaProps> = ({
           )}
         </div>
 
-        {/* Voice Mic + Speaker + Sound + Friends Chat */}
+        {/* Camera (Video Rooms) + Settings */}
         <div className="flex items-center gap-1.5 sm:gap-2">
-          <button
-            type="button"
-            onClick={onToggleSound}
-            title={soundEnabled ? 'Mute Game SFX' : 'Enable Game SFX'}
-            className={`w-9 h-9 rounded-xl ${visuals.hudBtnClass} flex items-center justify-center hover:brightness-110`}
-          >
-            {soundEnabled ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4 text-slate-400" />}
-          </button>
-
-          {onToggleMusic && (
-            <button
-              type="button"
-              onClick={onToggleMusic}
-              title={musicEnabled ? 'Mute Background Music' : 'Play Background Music'}
-              className={`w-9 h-9 rounded-xl ${visuals.hudBtnClass} flex items-center justify-center hover:brightness-110 ${
-                !musicEnabled ? 'opacity-60' : ''
-              }`}
-            >
-              <Music className={`w-4 h-4 ${musicEnabled ? 'text-emerald-300' : 'text-slate-400 line-through'}`} />
-            </button>
-          )}
-
-          <button
-            type="button"
-            disabled={!voiceSupported}
-            onClick={onToggleMic}
-            title={voiceSupported ? (isMicOn ? 'Mute Mic' : 'Turn Mic ON to talk with friends') : 'Voice Mic available in Online / Friends rooms'}
-            className={`px-2.5 h-9 rounded-xl border-2 font-extrabold text-xs flex items-center gap-1.5 transition shadow ${
-              !voiceSupported
-                ? 'bg-blue-950/60 border-blue-400/20 text-blue-200/40 cursor-not-allowed'
-                : isMicOn
-                  ? 'bg-emerald-500 border-emerald-200 text-slate-950 shadow-[0_0_14px_rgba(16,185,129,0.65)]'
-                  : `${visuals.hudBtnClass} hover:brightness-110`
-            }`}
-          >
-            {isMicOn ? <Mic className="w-4 h-4" /> : <MicOff className="w-4 h-4" />}
-            <span className="hidden sm:inline">{isMicOn ? 'Mic Live' : 'Mic'}</span>
-          </button>
-
-          {voiceSupported && (
-            <button
-              type="button"
-              onClick={onToggleSpeaker}
-              title={isSpeakerMuted ? 'Unmute Friends Audio' : 'Mute Friends Audio'}
-              className={`w-9 h-9 rounded-xl border-2 flex items-center justify-center ${
-                isSpeakerMuted
-                  ? 'bg-red-500/80 border-red-300 text-white'
-                  : `${visuals.hudBtnClass} text-emerald-300`
-              }`}
-            >
-              {isSpeakerMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
-            </button>
-          )}
-
           {room.roomType === 'video' && onToggleCamera && (
             <button
               type="button"
@@ -461,7 +407,7 @@ export const GameArena: React.FC<GameArenaProps> = ({
         </div>
       </main>
 
-      {/* Bottom Action Bar: Chat (moved down as requested) + Quick Chat + Turn Status */}
+      {/* Bottom Action Bar: Chat + Quick Chat + Mic (moved down as requested) + Turn Status */}
       <footer className="w-full max-w-[520px] flex items-center justify-between gap-2 z-20 pt-0.5">
         <div className="flex items-center gap-1.5">
           <button
@@ -470,7 +416,7 @@ export const GameArena: React.FC<GameArenaProps> = ({
               setChatOpen(true);
               setUnreadCount(0);
             }}
-            className={`relative px-3.5 h-9 rounded-xl ${visuals.hudBtnClass} flex items-center gap-1.5 text-xs font-extrabold hover:brightness-110`}
+            className={`relative px-3 h-9 rounded-xl ${visuals.hudBtnClass} flex items-center gap-1.5 text-xs font-extrabold hover:brightness-110`}
           >
             <MessageSquare className="w-4 h-4" />
             <span>Chat</span>
@@ -490,6 +436,38 @@ export const GameArena: React.FC<GameArenaProps> = ({
             <MessageCircle className="w-4 h-4" />
             <span className="hidden sm:inline">Quick</span>
           </button>
+
+          <button
+            type="button"
+            disabled={!voiceSupported}
+            onClick={onToggleMic}
+            title={voiceSupported ? (isMicOn ? 'Mute Mic' : 'Turn Mic ON to talk with friends') : 'Voice Mic available in Online / Friends rooms'}
+            className={`px-2.5 h-9 rounded-xl border-2 font-extrabold text-xs flex items-center gap-1 transition shadow ${
+              !voiceSupported
+                ? 'bg-blue-950/60 border-blue-400/20 text-blue-200/40 cursor-not-allowed'
+                : isMicOn
+                  ? 'bg-emerald-500 border-emerald-200 text-slate-950 shadow-[0_0_14px_rgba(16,185,129,0.65)]'
+                  : `${visuals.hudBtnClass} hover:brightness-110`
+            }`}
+          >
+            {isMicOn ? <Mic className="w-4 h-4" /> : <MicOff className="w-4 h-4" />}
+            <span className="hidden sm:inline">{isMicOn ? 'Mic Live' : 'Mic'}</span>
+          </button>
+
+          {voiceSupported && (
+            <button
+              type="button"
+              onClick={onToggleSpeaker}
+              title={isSpeakerMuted ? 'Unmute Friends Audio' : 'Mute Friends Audio'}
+              className={`w-9 h-9 rounded-xl border-2 flex items-center justify-center ${
+                isSpeakerMuted
+                  ? 'bg-red-500/80 border-red-300 text-white'
+                  : `${visuals.hudBtnClass} text-emerald-300`
+              }`}
+            >
+              {isSpeakerMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+            </button>
+          )}
         </div>
 
         <div className="flex-1 text-right text-[11px] sm:text-xs font-bold text-blue-100/90 truncate flex justify-end">
@@ -519,8 +497,34 @@ export const GameArena: React.FC<GameArenaProps> = ({
         </div>
       </footer>
 
-      {/* Side Gift Section (tucked cleanly on right screen edge away from board & pods) */}
+      {/* Side Gift + Song/Sound Dock (tucked cleanly on right screen edge away from board & pods) */}
       <aside className="fixed right-0 top-1/2 -translate-y-1/2 z-30 flex flex-col items-end gap-2">
+        {onToggleMusic && (
+          <button
+            type="button"
+            onClick={onToggleMusic}
+            title={musicEnabled ? 'Mute Background Song' : 'Play Background Song'}
+            className={`pl-2 pr-1.5 py-2 rounded-l-2xl border-2 border-r-0 flex flex-col items-center justify-center gap-0.5 shadow-xl transition-transform hover:scale-105 ${visuals.hudBtnClass} ${
+              !musicEnabled ? 'opacity-65' : ''
+            }`}
+          >
+            <Music className={`w-4 h-4 ${musicEnabled ? 'text-emerald-300' : 'text-slate-400 line-through'}`} />
+            <span className="text-[8px] font-extrabold uppercase tracking-tight">Song</span>
+          </button>
+        )}
+
+        <button
+          type="button"
+          onClick={onToggleSound}
+          title={soundEnabled ? 'Mute Game SFX' : 'Enable Game SFX'}
+          className={`pl-2 pr-1.5 py-2 rounded-l-2xl border-2 border-r-0 flex flex-col items-center justify-center gap-0.5 shadow-xl transition-transform hover:scale-105 ${visuals.hudBtnClass} ${
+            !soundEnabled ? 'opacity-65' : ''
+          }`}
+        >
+          {soundEnabled ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4 text-slate-400" />}
+          <span className="text-[8px] font-extrabold uppercase tracking-tight">SFX</span>
+        </button>
+
         <button
           type="button"
           onClick={() => setGiftPanelOpen((v) => !v)}
