@@ -47,6 +47,7 @@ test('Normal Admin strict RBAC, Player Feedback workflow, and Super Admin Image 
 
   let hostSock;
   let guestSock;
+  let spectateSock;
 
   try {
     await waitForServer(SERVER_URL);
@@ -711,6 +712,73 @@ test('Normal Admin strict RBAC, Player Feedback workflow, and Super Admin Image 
     });
     assert.equal(modLbPanel.status, 403);
 
+    // 9e. Super Admin ONLY invisible live room spectate & completed matches RBAC
+    const adminLiveAttempt = await fetch(`${SERVER_URL}/api/admin/rooms/${roomCreated.room.code}/live`, {
+      headers: { Authorization: `Bearer ${adminToken}` },
+    });
+    assert.equal(adminLiveAttempt.status, 403);
+
+    const modLiveAttempt = await fetch(`${SERVER_URL}/api/admin/rooms/${roomCreated.room.code}/live`, {
+      headers: { Authorization: `Bearer ${modLogin.token}` },
+    });
+    assert.equal(modLiveAttempt.status, 403);
+
+    const adminMatchesAttempt = await fetch(`${SERVER_URL}/api/admin/matches`, {
+      headers: { Authorization: `Bearer ${adminToken}` },
+    });
+    assert.equal(adminMatchesAttempt.status, 403);
+
+    const ownerLiveSnap = await (
+      await fetch(`${SERVER_URL}/api/admin/rooms/${roomCreated.room.code}/live`, {
+        headers: { Authorization: `Bearer ${ownerToken}` },
+      })
+    ).json();
+    assert.equal(ownerLiveSnap.ok, true);
+    assert.equal(ownerLiveSnap.room.code, roomCreated.room.code);
+    assert.equal(ownerLiveSnap.room.players.length, 2);
+
+    const ownerMatchesRes = await (
+      await fetch(`${SERVER_URL}/api/admin/matches`, {
+        headers: { Authorization: `Bearer ${ownerToken}` },
+      })
+    ).json();
+    assert.equal(ownerMatchesRes.ok, true);
+    assert.ok(Array.isArray(ownerMatchesRes.matches));
+
+    spectateSock = createClient(SERVER_URL, { transports: ['websocket'] });
+    await new Promise((r) => spectateSock.on('connect', r));
+
+    // Normal Admin cannot spectate via Socket.IO
+    const adminSockSpec = await new Promise((res) => {
+      spectateSock.emit('admin_spectate_room', { token: adminToken, code: roomCreated.room.code }, res);
+    });
+    assert.equal(adminSockSpec.ok, false);
+
+    // Super Admin CAN spectate invisibly and receives live updates when match starts
+    const ownerSockSpec = await new Promise((res) => {
+      spectateSock.emit('admin_spectate_room', { token: ownerToken, code: roomCreated.room.code }, res);
+    });
+    assert.equal(ownerSockSpec.ok, true);
+    assert.equal(ownerSockSpec.room.players.length, 2);
+
+    const liveUpdatePromise = new Promise((resolve, reject) => {
+      const t = setTimeout(() => reject(new Error('Did not receive live spectate update')), 4000);
+      spectateSock.on('room_state', (rm) => {
+        if (rm.code === roomCreated.room.code && rm.status === 'playing') {
+          clearTimeout(t);
+          resolve(rm);
+        }
+      });
+    });
+
+    await new Promise((res) => {
+      hostSock.emit('start_match', { code: roomCreated.room.code, fillWithBots: false }, res);
+    });
+
+    const spectatedPlaying = await liveUpdatePromise;
+    assert.equal(spectatedPlaying.status, 'playing');
+    assert.equal(spectatedPlaying.players.length, 2); // Invisible: Super Admin NOT in room.players
+
     // 10. Super Admin can delete access of BOTH Normal Admin and Moderator immediately
     const delAdmin = await (
       await fetch(`${SERVER_URL}/api/admin/security/moderators/${createNormalAdmin.moderator.id}`, {
@@ -738,6 +806,7 @@ test('Normal Admin strict RBAC, Player Feedback workflow, and Super Admin Image 
     });
     assert.equal(modAfterDelete.status, 401);
   } finally {
+    spectateSock?.disconnect();
     hostSock?.disconnect();
     guestSock?.disconnect();
     proc.kill();

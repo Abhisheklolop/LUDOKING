@@ -76,6 +76,7 @@ export class DataStore {
       loginHistory: [],
       auditLogs: [],
       renameHistory: [],
+      completedMatches: [],
       avatars: createDefaultAvatarCatalog(),
       themes: createDefaultThemeCatalog(),
       music: { home: null, game: null },
@@ -102,6 +103,7 @@ export class DataStore {
 
   normalizeLoadedState() {
     if (!Array.isArray(this.state.renameHistory)) this.state.renameHistory = [];
+    if (!Array.isArray(this.state.completedMatches)) this.state.completedMatches = [];
     if (!Array.isArray(this.state.playerSessions)) this.state.playerSessions = [];
     if (!Array.isArray(this.state.feedbacks)) this.state.feedbacks = [];
     if (!Array.isArray(this.state.staffMessages)) this.state.staffMessages = [];
@@ -518,6 +520,44 @@ export class DataStore {
       this.state.reports = this.state.reports.slice(0, 300);
     }
     await this.saveKey('reports');
+    return entry;
+  }
+
+  async addCompletedMatch({
+    roomCode,
+    mode,
+    roomType,
+    themeId,
+    maxPlayers,
+    activeColors,
+    startedAt,
+    finishedAt,
+    rankings,
+    players,
+    finalTokens,
+    chatHistory,
+  }) {
+    const entry = {
+      id: `mat_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
+      roomCode: String(roomCode || ''),
+      mode: String(mode || 'online'),
+      roomType: String(roomType || 'standard'),
+      themeId: String(themeId || DEFAULT_THEME_ID),
+      maxPlayers: Number(maxPlayers || 4),
+      activeColors: Array.isArray(activeColors) ? activeColors : [],
+      startedAt: startedAt || finishedAt || Date.now(),
+      finishedAt: finishedAt || Date.now(),
+      durationMs: Math.max(0, (finishedAt || Date.now()) - (startedAt || finishedAt || Date.now())),
+      rankings: Array.isArray(rankings) ? rankings : [],
+      players: Array.isArray(players) ? players : [],
+      finalTokens: finalTokens || {},
+      chatHistory: Array.isArray(chatHistory) ? chatHistory.slice(-25) : [],
+    };
+    this.state.completedMatches.unshift(entry);
+    if (this.state.completedMatches.length > 150) {
+      this.state.completedMatches = this.state.completedMatches.slice(0, 150);
+    }
+    await this.saveKey('completedMatches');
     return entry;
   }
 

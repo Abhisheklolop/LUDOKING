@@ -94,6 +94,8 @@ export function createApiRouter({
   sessionTtlHours = 8,
   onConfigUpdated,
   syncPlayerIdentityAcrossRooms,
+  serializeRoom,
+  emitToRoom,
 }) {
   const router = express.Router();
 
@@ -838,22 +840,68 @@ export function createApiRouter({
       code: r.code,
       mode: r.mode,
       roomType: r.roomType || 'standard',
+      themeId: r.themeId || DEFAULT_THEME_ID,
       status: r.status,
+      phase: r.phase || 'ROLL',
+      diceValue: r.diceValue ?? null,
       maxPlayers: r.maxPlayers,
       turnColor: r.turnColor,
+      startedAt: r.startedAt || null,
       createdAt: r.createdAt || null,
       players: r.players.map((p) => ({
         playerId: p.playerId,
         name: p.name,
+        avatar: p.avatar,
         color: p.color,
         isBot: Boolean(p.isBot),
         isHost: Boolean(p.isHost),
         connected: Boolean(p.connected),
         isMicOn: Boolean(p.isMicOn),
+        isSpeaking: Boolean(p.isSpeaking),
         isCameraOn: Boolean(p.isCameraOn),
       })),
     }));
     res.json({ ok: true, rooms: list });
+  });
+
+  // Super Admin ONLY: invisible live room snapshot + completed match history
+  router.get('/admin/rooms/:code/live', requireAdminAuth, requireSuperAdmin, (req, res) => {
+    const code = String(req.params.code || '').trim().toUpperCase();
+    const room = rooms.get(code);
+    if (!room) return res.status(404).json({ ok: false, error: 'Room not found or already closed.' });
+    const payload = serializeRoom
+      ? serializeRoom(room)
+      : {
+          code: room.code,
+          mode: room.mode,
+          roomType: room.roomType || 'standard',
+          themeId: room.themeId || DEFAULT_THEME_ID,
+          themeConfig: room.themeConfig || null,
+          maxPlayers: room.maxPlayers,
+          status: room.status,
+          activeColors: room.activeColors,
+          players: room.players,
+          tokens: room.tokens,
+          turnColor: room.turnColor,
+          phase: room.phase,
+          diceValue: room.diceValue,
+          rankings: room.rankings,
+          turnDeadline: room.turnDeadline,
+          serverNow: Date.now(),
+          chatHistory: (room.chatHistory || []).slice(-40),
+        };
+    res.json({ ok: true, room: payload });
+  });
+
+  router.get('/admin/matches', requireAdminAuth, requireSuperAdmin, (req, res) => {
+    const typeFilter = String(req.query?.type || 'all').trim().toLowerCase();
+    let list = Array.isArray(db.state.completedMatches) ? db.state.completedMatches : [];
+    if (typeFilter === 'video') {
+      list = list.filter((m) => m.roomType === 'video');
+    } else if (typeFilter === 'online' || typeFilter === 'friends') {
+      list = list.filter((m) => m.mode === typeFilter);
+    }
+    res.json({ ok: true, matches: list });
   });
 
   router.post('/admin/rooms/:code/close', requireAdminAuth, requirePerm('closeRooms'), async (req, res) => {
@@ -865,11 +913,18 @@ export function createApiRouter({
     if (room.botTimer) clearTimeout(room.botTimer);
     if (room.animTimer) clearTimeout(room.animTimer);
 
-    io.to(code).emit('room_closed_by_admin', {
+    const payload = {
       code,
       reason: String(req.body?.reason || 'Closed by moderator/admin.'),
-    });
+    };
+    if (emitToRoom) {
+      emitToRoom(code, 'room_closed_by_admin', payload);
+    } else {
+      io.to(code).emit('room_closed_by_admin', payload);
+      io.to(`admin_watch:${code}`).emit('room_closed_by_admin', payload);
+    }
     io.in(code).socketsLeave(code);
+    io.in(`admin_watch:${code}`).socketsLeave(`admin_watch:${code}`);
     rooms.delete(code);
 
     await audit(req, 'CLOSE_ROOM', code, String(req.body?.reason || 'Closed problematic room'));

@@ -1,4 +1,5 @@
-﻿import React, { useCallback, useEffect, useState } from 'react';
+﻿import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { io, type Socket } from 'socket.io-client';
 import {
   Activity,
   AlertTriangle,
@@ -41,7 +42,10 @@ import {
   X,
 } from 'lucide-react';
 import { getConfiguredBackendUrl, setConfiguredBackendUrl } from '../config/backend';
+import { COLOR_META } from '../../shared/ludoCore.js';
+import type { PlayerColor, StepAnimationState } from '../types/game';
 import { AvatarDisplay } from './AvatarDisplay';
+import { LudoBoard } from './LudoBoard';
 
 interface AdminUser {
   id: string;
@@ -183,6 +187,17 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
   const [newThemeDesc, setNewThemeDesc] = useState('');
 
   const [rooms, setRooms] = useState<any[]>([]);
+  const [roomsSubView, setRoomsSubView] = useState<'live' | 'completed'>('live');
+  const [roomsFilter, setRoomsFilter] = useState<'all' | 'video' | 'online' | 'friends'>('all');
+  const [completedMatches, setCompletedMatches] = useState<any[]>([]);
+  const [spectateCode, setSpectateCode] = useState<string | null>(null);
+  const [spectateRoom, setSpectateRoom] = useState<any | null>(null);
+  const [spectateStatus, setSpectateStatus] = useState<string | null>(null);
+  const [spectateStepAnim, setSpectateStepAnim] = useState<StepAnimationState | null>(null);
+  const [spectateNowMs, setSpectateNowMs] = useState(() => Date.now());
+  const [completedDetailMatch, setCompletedDetailMatch] = useState<any | null>(null);
+  const spectateSocketRef = useRef<Socket | null>(null);
+  const spectateStepRef = useRef<number | null>(null);
   const [reports, setReports] = useState<any[]>([]);
   const [feedbacks, setFeedbacks] = useState<any[]>([]);
   const [feedbackFilter, setFeedbackFilter] = useState<'all' | 'open' | 'resolved'>('all');
@@ -311,6 +326,10 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
     } else if (activeTab === 'rooms') {
       const res = await apiFetch('/api/admin/rooms');
       if (res.ok) setRooms(res.rooms || []);
+      if (isOwner) {
+        const mRes = await apiFetch('/api/admin/matches');
+        if (mRes.ok) setCompletedMatches(mRes.matches || []);
+      }
     } else if (activeTab === 'reports') {
       const res = await apiFetch('/api/admin/reports');
       if (res.ok) setReports(res.reports || []);
@@ -353,6 +372,140 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
   useEffect(() => {
     loadTabData();
   }, [loadTabData]);
+
+  // Auto-refresh active rooms while Super Admin / Staff views the Rooms tab
+  useEffect(() => {
+    if (!token || !admin || activeTab !== 'rooms') return;
+    const id = window.setInterval(() => {
+      apiFetch('/api/admin/rooms').then((res) => {
+        if (res.ok) setRooms(res.rooms || []);
+      });
+    }, 4500);
+    return () => window.clearInterval(id);
+  }, [activeTab, admin, apiFetch, token]);
+
+  // Super Admin ONLY: Silent/Invisible Socket.IO spectator stream for live rooms (Online, Friends, Video Call)
+  useEffect(() => {
+    if (!spectateCode || !token || admin?.role !== 'super_admin') {
+      if (spectateSocketRef.current) {
+        spectateSocketRef.current.disconnect();
+        spectateSocketRef.current = null;
+      }
+      if (spectateStepRef.current) {
+        window.clearInterval(spectateStepRef.current);
+        spectateStepRef.current = null;
+      }
+      setSpectateRoom(null);
+      setSpectateStatus(null);
+      setSpectateStepAnim(null);
+      return;
+    }
+
+    let cancelled = false;
+    setSpectateStatus('Connecting silently to live match...');
+    apiFetch(`/api/admin/rooms/${encodeURIComponent(spectateCode)}/live`).then((res) => {
+      if (!cancelled && res.ok && res.room) {
+        setSpectateRoom(res.room);
+      }
+    });
+
+    const sock = io(apiBase || undefined, {
+      transports: ['websocket', 'polling'],
+    });
+    spectateSocketRef.current = sock;
+
+    const subscribeSpectate = () => {
+      sock.emit('admin_spectate_room', { token, code: spectateCode }, (ack: { ok: boolean; room?: any; error?: string }) => {
+        if (cancelled) return;
+        if (ack?.ok && ack.room) {
+          setSpectateRoom(ack.room);
+          setSpectateStatus(null);
+        } else {
+          setSpectateStatus(ack?.error || 'Room unavailable or already finished.');
+        }
+      });
+    };
+
+    sock.on('connect', subscribeSpectate);
+    sock.on('room_state', (rm: any) => {
+      if (!cancelled && rm?.code === spectateCode) {
+        setSpectateRoom(rm);
+        setSpectateStatus(null);
+      }
+    });
+    sock.on('token_moved', (evt: { color: PlayerColor; tokenIndex: number; stepPath: number[]; captures?: any[] }) => {
+      if (cancelled || !evt?.stepPath?.length) return;
+      if (spectateStepRef.current) {
+        window.clearInterval(spectateStepRef.current);
+        spectateStepRef.current = null;
+      }
+      let idx = 0;
+      setSpectateStepAnim({ color: evt.color, tokenIndex: evt.tokenIndex, stepPath: evt.stepPath, currentStepIdx: 0 });
+      spectateStepRef.current = window.setInterval(() => {
+        idx += 1;
+        if (idx >= evt.stepPath.length) {
+          if (spectateStepRef.current) {
+            window.clearInterval(spectateStepRef.current);
+            spectateStepRef.current = null;
+          }
+          setSpectateStepAnim(null);
+          return;
+        }
+        setSpectateStepAnim({ color: evt.color, tokenIndex: evt.tokenIndex, stepPath: evt.stepPath, currentStepIdx: idx });
+      }, 145);
+    });
+    sock.on('chat_message', (msg: any) => {
+      if (cancelled) return;
+      setSpectateRoom((curr: any) => {
+        if (!curr) return curr;
+        if ((curr.chatHistory || []).some((m: any) => m.id === msg.id)) return curr;
+        return { ...curr, chatHistory: [...(curr.chatHistory || []).slice(-39), msg] };
+      });
+    });
+    sock.on('peer_mic_update', (upd: { playerId: string; isMicOn: boolean; isSpeaking: boolean }) => {
+      if (cancelled) return;
+      setSpectateRoom((curr: any) =>
+        curr
+          ? {
+              ...curr,
+              players: (curr.players || []).map((p: any) =>
+                p.playerId === upd.playerId ? { ...p, isMicOn: upd.isMicOn, isSpeaking: upd.isSpeaking } : p
+              ),
+            }
+          : curr
+      );
+    });
+    sock.on('peer_camera_update', (upd: { playerId: string; isCameraOn: boolean }) => {
+      if (cancelled) return;
+      setSpectateRoom((curr: any) =>
+        curr
+          ? {
+              ...curr,
+              players: (curr.players || []).map((p: any) =>
+                p.playerId === upd.playerId ? { ...p, isCameraOn: upd.isCameraOn } : p
+              ),
+            }
+          : curr
+      );
+    });
+    sock.on('room_closed_by_admin', () => {
+      if (!cancelled) setSpectateStatus('Room was closed.');
+    });
+
+    const tickId = window.setInterval(() => setSpectateNowMs(Date.now()), 500);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(tickId);
+      if (spectateStepRef.current) {
+        window.clearInterval(spectateStepRef.current);
+        spectateStepRef.current = null;
+      }
+      sock.emit('admin_unspectate_room', { code: spectateCode });
+      sock.disconnect();
+      spectateSocketRef.current = null;
+    };
+  }, [admin?.role, apiBase, apiFetch, spectateCode, token]);
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -2447,78 +2600,530 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
             </div>
           )}
 
-          {/* ---------------- ROOMS ---------------- */}
+          {/* ---------------- ROOMS & SUPER ADMIN LIVE SPECTATOR ---------------- */}
           {activeTab === 'rooms' && (
             <div className="space-y-4">
-              <div className="flex justify-end">
-                <button
-                  type="button"
-                  onClick={async () => {
-                    const r = await apiFetch('/api/admin/rooms/cleanup-inactive', { method: 'POST' });
-                    if (r.ok) {
-                      showNotice(`Cleaned ${r.removed} inactive/finished rooms`);
-                      loadTabData();
-                    }
-                  }}
-                  className="px-4 py-2 rounded-xl bg-purple-600 hover:bg-purple-500 text-xs font-extrabold text-white"
-                >
-                  Remove Inactive / Finished Rooms
-                </button>
-              </div>
-
-              {rooms.length === 0 && (
-                <div className="text-center text-sm text-slate-500 py-10">No active rooms right now.</div>
-              )}
-
-              <div className="grid md:grid-cols-2 gap-4">
-                {rooms.map((rm) => (
-                  <div key={rm.code} className="rounded-2xl bg-[#0c0e1a] border border-purple-500/30 p-4 space-y-3">
-                    <div className="flex items-center justify-between">
-                      <div>
-                        <span className="font-display text-lg font-extrabold text-sky-300 tracking-wider">
-                          {rm.code}
-                        </span>
-                        <span className="ml-2 px-2 py-0.5 rounded-full bg-purple-500/20 text-purple-200 text-[10px] font-bold uppercase">
-                          {rm.mode} {rm.roomType === 'video' ? '• VIDEO 🔒' : ''}
-                        </span>
-                      </div>
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  {isOwner && (
+                    <div className="flex rounded-xl overflow-hidden border border-purple-500/35 bg-[#0c0e1a]">
                       <button
                         type="button"
-                        onClick={async () => {
-                          const r = await apiFetch(`/api/admin/rooms/${rm.code}/close`, {
-                            method: 'POST',
-                            body: JSON.stringify({ reason: 'Closed by Admin Control Center' }),
-                          });
-                          if (r.ok) {
-                            showNotice(`Closed room ${rm.code}`);
-                            loadTabData();
-                          }
-                        }}
-                        className="px-3 py-1.5 rounded-xl bg-red-500/20 hover:bg-red-500/35 border border-red-400/40 text-red-300 text-xs font-bold flex items-center gap-1"
+                        onClick={() => setRoomsSubView('live')}
+                        className={`px-3.5 py-2 text-xs font-extrabold flex items-center gap-1.5 ${
+                          roomsSubView === 'live' ? 'bg-sky-500 text-slate-950' : 'text-slate-300 hover:text-white'
+                        }`}
                       >
-                        <DoorClosed className="w-3.5 h-3.5" /> Close Room
+                        <Eye className="w-3.5 h-3.5" /> Live Games ({rooms.length})
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setRoomsSubView('completed')}
+                        className={`px-3.5 py-2 text-xs font-extrabold flex items-center gap-1.5 ${
+                          roomsSubView === 'completed' ? 'bg-amber-400 text-slate-950' : 'text-slate-300 hover:text-white'
+                        }`}
+                      >
+                        <History className="w-3.5 h-3.5" /> Completed Matches ({completedMatches.length})
+                      </button>
+                    </div>
+                  )}
+
+                  <div className="flex rounded-xl overflow-hidden border border-purple-500/25 bg-[#0c0e1a]">
+                    {(['all', 'video', 'online', 'friends'] as const).map((f) => (
+                      <button
+                        key={f}
+                        type="button"
+                        onClick={() => setRoomsFilter(f)}
+                        className={`px-2.5 py-1.5 text-[11px] font-bold capitalize ${
+                          roomsFilter === f ? 'bg-purple-600 text-white' : 'text-slate-400 hover:text-white'
+                        }`}
+                      >
+                        {f === 'video' ? 'Video Call 🔒' : f}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {roomsSubView === 'live' && (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const r = await apiFetch('/api/admin/rooms/cleanup-inactive', { method: 'POST' });
+                      if (r.ok) {
+                        showNotice(`Cleaned ${r.removed} inactive/finished rooms`);
+                        loadTabData();
+                      }
+                    }}
+                    className="px-4 py-2 rounded-xl bg-purple-600 hover:bg-purple-500 text-xs font-extrabold text-white"
+                  >
+                    Remove Inactive / Finished Rooms
+                  </button>
+                )}
+              </div>
+
+              {isOwner && roomsSubView === 'live' && (
+                <div className="rounded-xl bg-sky-500/10 border border-sky-400/30 px-3.5 py-2 text-[11px] text-sky-200 flex items-center gap-2">
+                  <Eye className="w-4 h-4 text-sky-300 shrink-0" />
+                  <span>
+                    <strong>Super Admin Stealth Spectate:</strong> Click <strong>Watch Live</strong> on any Online, Friends, or Video Call room to watch the board, dice, turns, chat, and mic/camera activity in real time without players ever knowing.
+                  </span>
+                </div>
+              )}
+
+              {roomsSubView === 'live' && (() => {
+                const filteredRooms = rooms.filter((rm) => {
+                  if (roomsFilter === 'video') return rm.roomType === 'video';
+                  if (roomsFilter === 'online' || roomsFilter === 'friends') return rm.mode === roomsFilter;
+                  return true;
+                });
+
+                if (filteredRooms.length === 0) {
+                  return (
+                    <div className="text-center text-sm text-slate-500 py-10">
+                      No active rooms matching this filter right now.
+                    </div>
+                  );
+                }
+
+                return (
+                  <div className="grid md:grid-cols-2 gap-4">
+                    {filteredRooms.map((rm) => (
+                      <div key={rm.code} className="rounded-2xl bg-[#0c0e1a] border border-purple-500/30 p-4 space-y-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="font-display text-lg font-extrabold text-sky-300 tracking-wider">
+                              {rm.code}
+                            </span>
+                            <span className="px-2 py-0.5 rounded-full bg-purple-500/20 text-purple-200 text-[10px] font-bold uppercase">
+                              {rm.mode}
+                            </span>
+                            {rm.roomType === 'video' && (
+                              <span className="px-2 py-0.5 rounded-full bg-sky-500/25 border border-sky-400/40 text-sky-200 text-[10px] font-extrabold uppercase">
+                                VIDEO CALL 🔒
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="flex items-center gap-1.5">
+                            {isOwner && (
+                              <button
+                                type="button"
+                                onClick={() => setSpectateCode(rm.code)}
+                                className="px-3 py-1.5 rounded-xl bg-sky-500/20 hover:bg-sky-500/35 border border-sky-400/45 text-sky-200 text-xs font-extrabold flex items-center gap-1"
+                              >
+                                <Eye className="w-3.5 h-3.5" /> Watch Live
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                const r = await apiFetch(`/api/admin/rooms/${rm.code}/close`, {
+                                  method: 'POST',
+                                  body: JSON.stringify({ reason: 'Closed by Admin Control Center' }),
+                                });
+                                if (r.ok) {
+                                  showNotice(`Closed room ${rm.code}`);
+                                  loadTabData();
+                                }
+                              }}
+                              className="px-3 py-1.5 rounded-xl bg-red-500/20 hover:bg-red-500/35 border border-red-400/40 text-red-300 text-xs font-bold flex items-center gap-1"
+                            >
+                              <DoorClosed className="w-3.5 h-3.5" /> Close
+                            </button>
+                          </div>
+                        </div>
+
+                        <div className="text-xs text-slate-400 flex flex-wrap items-center gap-2">
+                          <span>
+                            Status: <span className="text-white font-bold uppercase">{rm.status}</span>
+                          </span>
+                          <span>• {rm.maxPlayers}P</span>
+                          {rm.status === 'playing' && (
+                            <span>
+                              • Turn:{' '}
+                              <span className="font-bold uppercase text-amber-300">{rm.turnColor}</span>
+                              {rm.diceValue ? ` (🎲 ${rm.diceValue})` : ''}
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="space-y-1">
+                          {rm.players.map((p: any) => (
+                            <div key={p.playerId} className="flex items-center justify-between text-xs bg-white/5 px-3 py-1.5 rounded-lg">
+                              <span className="font-bold text-white flex items-center gap-1.5">
+                                {p.avatar && (
+                                  <span className="w-5 h-5 rounded-full overflow-hidden inline-flex items-center justify-center shrink-0">
+                                    <AvatarDisplay avatar={p.avatar} alt={p.name} emojiClassName="text-xs" />
+                                  </span>
+                                )}
+                                <span>
+                                  {p.name} {p.isBot ? '🤖' : ''} {p.isHost ? '👑' : ''}
+                                </span>
+                              </span>
+                              <span className="text-[11px] text-slate-400">
+                                {p.color} • {p.connected ? 'Online' : 'Offline'} {p.isMicOn ? '🎙️' : ''} {p.isCameraOn ? '📹' : ''}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                );
+              })()}
+
+              {/* SUPER ADMIN ONLY: Completed Match History */}
+              {isOwner && roomsSubView === 'completed' && (() => {
+                const filteredMatches = completedMatches.filter((m) => {
+                  if (roomsFilter === 'video') return m.roomType === 'video';
+                  if (roomsFilter === 'online' || roomsFilter === 'friends') return m.mode === roomsFilter;
+                  return true;
+                });
+
+                if (filteredMatches.length === 0) {
+                  return (
+                    <div className="text-center text-sm text-slate-500 py-10">
+                      No completed matches recorded yet. Completed Online, Friends, and Video Call matches will appear here automatically.
+                    </div>
+                  );
+                }
+
+                return (
+                  <div className="grid md:grid-cols-2 gap-4">
+                    {filteredMatches.map((m) => {
+                      const winner = (m.players || []).find((p: any) => p.rank === 1) || m.players?.[0];
+                      const mins = Math.floor((m.durationMs || 0) / 60000);
+                      const secs = Math.floor(((m.durationMs || 0) % 60000) / 1000);
+                      return (
+                        <div key={m.id} className="rounded-2xl bg-[#0c0e1a] border border-amber-400/25 p-4 space-y-3">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="font-display text-base font-extrabold text-amber-300 tracking-wider">
+                                {m.roomCode}
+                              </span>
+                              <span className="px-2 py-0.5 rounded-full bg-purple-500/20 text-purple-200 text-[10px] font-bold uppercase">
+                                {m.mode}
+                              </span>
+                              {m.roomType === 'video' && (
+                                <span className="px-2 py-0.5 rounded-full bg-sky-500/25 border border-sky-400/40 text-sky-200 text-[10px] font-extrabold uppercase">
+                                  VIDEO CALL 📹
+                                </span>
+                              )}
+                            </div>
+
+                            <button
+                              type="button"
+                              onClick={() => setCompletedDetailMatch(m)}
+                              className="px-3 py-1.5 rounded-xl bg-amber-400/20 hover:bg-amber-400/30 border border-amber-300/40 text-amber-200 text-xs font-extrabold flex items-center gap-1"
+                            >
+                              <Eye className="w-3.5 h-3.5" /> View Final Board
+                            </button>
+                          </div>
+
+                          <div className="text-[11px] text-slate-400 flex flex-wrap items-center gap-2">
+                            <span>Finished: {new Date(m.finishedAt).toLocaleString()}</span>
+                            <span>• Duration: {mins}m {secs}s</span>
+                            {winner && (
+                              <span className="text-amber-300 font-bold">
+                                • Winner: 👑 {winner.name}
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="space-y-1">
+                            {(m.players || []).map((p: any, idx: number) => (
+                              <div
+                                key={`${m.id}-${p.playerId}-${idx}`}
+                                className="flex items-center justify-between text-xs bg-white/5 px-3 py-1.5 rounded-lg"
+                              >
+                                <span className="font-bold text-white flex items-center gap-1.5">
+                                  <span className="px-1.5 py-0.5 rounded bg-white/10 text-[10px] font-extrabold text-amber-300">
+                                    {p.rank ? `#${p.rank}` : '—'}
+                                  </span>
+                                  <span>{p.name} {p.isBot ? '🤖' : ''}</span>
+                                </span>
+                                <span className="text-[11px] text-slate-300">
+                                  {p.color} {p.coinGain ? `• +${p.coinGain} 🪙` : ''}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                );
+              })()}
+
+              {/* SUPER ADMIN INVISIBLE LIVE SPECTATOR MODAL */}
+              {isOwner && spectateCode && (
+                <div className="fixed inset-0 z-50 bg-slate-950/90 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4 overflow-y-auto">
+                  <div className="w-full max-w-4xl rounded-3xl bg-[#0c0e1a] border border-sky-400/45 shadow-[0_0_50px_rgba(56,189,248,0.22)] p-4 sm:p-5 space-y-4 my-auto">
+                    <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-white/10">
+                      <div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="px-2.5 py-1 rounded-full bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 text-[11px] font-extrabold flex items-center gap-1.5">
+                            <Eye className="w-3.5 h-3.5" /> INVISIBLE SUPER ADMIN VIEW
+                          </span>
+                          <span className="font-display text-lg font-extrabold text-sky-300">
+                            Room {spectateCode}
+                          </span>
+                          {spectateRoom?.roomType === 'video' && (
+                            <span className="px-2 py-0.5 rounded-full bg-sky-500/25 border border-sky-400/40 text-sky-200 text-[10px] font-extrabold">
+                              VIDEO CALL 🔒
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-[11px] text-slate-400 mt-1">
+                          Players cannot detect your presence. Board, corks, dice, turns, chat, and mic/cam status update live.
+                        </p>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => setSpectateCode(null)}
+                        className="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-extrabold flex items-center gap-1"
+                      >
+                        <X className="w-4 h-4" /> Close View
                       </button>
                     </div>
 
-                    <div className="text-xs text-slate-400">
-                      Status: <span className="text-white font-bold uppercase">{rm.status}</span> • Max: {rm.maxPlayers}P
+                    {/* Multi-room live switcher when multiple matches run at the same time */}
+                    {rooms.length > 1 && (
+                      <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+                        <span className="text-[10px] font-extrabold uppercase text-slate-400 shrink-0 mr-1">
+                          Switch Live Room:
+                        </span>
+                        {rooms.map((rm) => (
+                          <button
+                            key={`sw-${rm.code}`}
+                            type="button"
+                            onClick={() => setSpectateCode(rm.code)}
+                            className={`px-2.5 py-1 rounded-lg text-[11px] font-extrabold border shrink-0 transition ${
+                              rm.code === spectateCode
+                                ? 'bg-sky-500 text-slate-950 border-sky-200'
+                                : 'bg-white/5 text-slate-300 border-white/10 hover:border-sky-400/40'
+                            }`}
+                          >
+                            {rm.code} {rm.roomType === 'video' ? '📹' : ''} ({rm.players?.length || 0}P)
+                          </button>
+                        ))}
+                      </div>
+                    )}
+
+                    {spectateStatus && (
+                      <div className="px-3.5 py-2.5 rounded-xl bg-amber-500/15 border border-amber-400/40 text-xs font-bold text-amber-200">
+                        {spectateStatus}
+                      </div>
+                    )}
+
+                    {spectateRoom && (
+                      <div className="grid lg:grid-cols-[minmax(0,1fr)_320px] gap-4 items-start">
+                        {/* Live Ludo Board Preview */}
+                        <div className="flex flex-col items-center justify-center bg-[#06070f] rounded-2xl border border-purple-500/25 p-3">
+                          <div className="w-full flex items-center justify-between text-xs mb-2 px-1">
+                            <span className="font-bold text-slate-300 uppercase">
+                              {spectateRoom.mode} • {spectateRoom.status}
+                              {spectateRoom.status === 'playing' ? ` • ${spectateRoom.phase}` : ''}
+                            </span>
+                            {spectateRoom.status === 'playing' && (
+                              <span className="font-extrabold text-amber-300 flex items-center gap-1.5">
+                                <span>Turn: {String(spectateRoom.turnColor || '').toUpperCase()}</span>
+                                {spectateRoom.diceValue ? <span>• 🎲 {spectateRoom.diceValue}</span> : null}
+                                {spectateRoom.turnDeadline ? (
+                                  <span className="px-1.5 py-0.5 rounded bg-amber-400 text-slate-950 text-[10px]">
+                                    {Math.max(0, Math.ceil((spectateRoom.turnDeadline - spectateNowMs) / 1000))}s
+                                  </span>
+                                ) : null}
+                              </span>
+                            )}
+                          </div>
+
+                          <LudoBoard
+                            activeColors={(spectateRoom.activeColors || ['red', 'green', 'yellow', 'blue']) as PlayerColor[]}
+                            tokens={spectateRoom.tokens || { red: [-1, -1, -1, -1], green: [-1, -1, -1, -1], yellow: [-1, -1, -1, -1], blue: [-1, -1, -1, -1] }}
+                            turnColor={(spectateRoom.turnColor || 'blue') as PlayerColor}
+                            movableTokenIds={[]}
+                            canSelectToken={false}
+                            onSelectToken={() => {}}
+                            stepAnim={spectateStepAnim}
+                            captureFlashCell={null}
+                            themeId={spectateRoom.themeId || 'classic'}
+                            themeConfig={spectateRoom.themeConfig || null}
+                            rotationDeg={0}
+                          />
+                        </div>
+
+                        {/* Players & Live Chat Panel */}
+                        <div className="space-y-3">
+                          <div className="rounded-2xl bg-[#06070f] border border-purple-500/25 p-3 space-y-2">
+                            <div className="text-xs font-extrabold text-purple-300 uppercase">
+                              Players ({(spectateRoom.players || []).length}/{spectateRoom.maxPlayers})
+                            </div>
+                            {(spectateRoom.players || []).map((p: any) => {
+                              const colorMeta = COLOR_META[p.color as PlayerColor] || COLOR_META.blue;
+                              const isTurn = spectateRoom.status === 'playing' && spectateRoom.turnColor === p.color;
+                              const rankIdx = (spectateRoom.rankings || []).indexOf(p.color);
+                              return (
+                                <div
+                                  key={p.playerId}
+                                  className={`p-2.5 rounded-xl border text-xs flex items-center justify-between gap-2 ${
+                                    isTurn
+                                      ? 'bg-amber-500/10 border-amber-300/60'
+                                      : 'bg-white/5 border-white/10'
+                                  }`}
+                                >
+                                  <div className="flex items-center gap-2 min-w-0">
+                                    <span
+                                      className="w-3 h-3 rounded-full shrink-0 border border-white/40"
+                                      style={{ backgroundColor: colorMeta.hex }}
+                                    />
+                                    <span className="w-7 h-7 rounded-full overflow-hidden inline-flex items-center justify-center shrink-0 bg-blue-950">
+                                      <AvatarDisplay avatar={p.avatar || '👑'} alt={p.name} emojiClassName="text-sm" />
+                                    </span>
+                                    <div className="min-w-0">
+                                      <div className="font-extrabold text-white truncate">
+                                        {p.name} {p.isBot ? '🤖' : ''} {p.isHost ? '👑' : ''}
+                                      </div>
+                                      <div className="text-[10px] text-slate-400">
+                                        {p.playerId} • 🪙 {(p.coins ?? 0).toLocaleString()}
+                                      </div>
+                                    </div>
+                                  </div>
+
+                                  <div className="flex items-center gap-1 shrink-0 text-[11px]">
+                                    {rankIdx !== -1 && (
+                                      <span className="px-1.5 py-0.5 rounded bg-amber-400 text-slate-950 font-extrabold text-[10px]">
+                                        #{rankIdx + 1}
+                                      </span>
+                                    )}
+                                    <span className={p.connected ? 'text-emerald-400' : 'text-red-400'}>
+                                      {p.connected ? '●' : '○'}
+                                    </span>
+                                    {p.isMicOn && <span title="Mic Active">{p.isSpeaking ? '🔊' : '🎙️'}</span>}
+                                    {p.isCameraOn && <span title="Camera ON">📹</span>}
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+
+                          <div className="rounded-2xl bg-[#06070f] border border-purple-500/25 p-3">
+                            <div className="text-xs font-extrabold text-sky-300 uppercase mb-2">
+                              Live Match Chat
+                            </div>
+                            <div className="space-y-1.5 max-h-52 overflow-y-auto text-[11px]">
+                              {(spectateRoom.chatHistory || []).length === 0 ? (
+                                <div className="text-slate-500 py-4 text-center">No chat messages yet.</div>
+                              ) : (
+                                (spectateRoom.chatHistory || []).map((msg: any) => (
+                                  <div key={msg.id} className="bg-white/5 px-2.5 py-1.5 rounded-lg">
+                                    {msg.system ? (
+                                      <span className="text-slate-400 italic">{msg.text}</span>
+                                    ) : (
+                                      <>
+                                        <span className="font-bold text-amber-300">{msg.senderName}: </span>
+                                        <span className="text-slate-200">{msg.text}</span>
+                                      </>
+                                    )}
+                                  </div>
+                                ))
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {/* SUPER ADMIN COMPLETED MATCH SNAPSHOT MODAL */}
+              {isOwner && completedDetailMatch && (
+                <div className="fixed inset-0 z-50 bg-slate-950/90 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4 overflow-y-auto">
+                  <div className="w-full max-w-3xl rounded-3xl bg-[#0c0e1a] border border-amber-400/45 p-4 sm:p-5 space-y-4 my-auto">
+                    <div className="flex items-center justify-between pb-3 border-b border-white/10">
+                      <div>
+                        <h4 className="font-display text-lg font-extrabold text-amber-300">
+                          Completed Match • Room {completedDetailMatch.roomCode}
+                        </h4>
+                        <div className="text-xs text-slate-400">
+                          {completedDetailMatch.mode?.toUpperCase()}
+                          {completedDetailMatch.roomType === 'video' ? ' • VIDEO CALL 📹' : ''}
+                          {' • Finished '}
+                          {new Date(completedDetailMatch.finishedAt).toLocaleString()}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setCompletedDetailMatch(null)}
+                        className="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-extrabold flex items-center gap-1"
+                      >
+                        <X className="w-4 h-4" /> Close
+                      </button>
                     </div>
 
-                    <div className="space-y-1">
-                      {rm.players.map((p: any) => (
-                        <div key={p.playerId} className="flex items-center justify-between text-xs bg-white/5 px-3 py-1.5 rounded-lg">
-                          <span className="font-bold text-white">
-                            {p.name} {p.isBot ? '🤖' : ''} {p.isHost ? '👑' : ''}
-                          </span>
-                          <span className="text-[11px] text-slate-400">
-                            {p.color} • {p.connected ? 'Online' : 'Offline'} {p.isMicOn ? '🎙️' : ''} {p.isCameraOn ? '📹' : ''}
-                          </span>
+                    <div className="grid md:grid-cols-[minmax(0,1fr)_270px] gap-4 items-start">
+                      <div className="flex justify-center bg-[#06070f] rounded-2xl border border-purple-500/25 p-3">
+                        <LudoBoard
+                          activeColors={(completedDetailMatch.activeColors || ['red', 'green', 'yellow', 'blue']) as PlayerColor[]}
+                          tokens={completedDetailMatch.finalTokens || { red: [-1, -1, -1, -1], green: [-1, -1, -1, -1], yellow: [-1, -1, -1, -1], blue: [-1, -1, -1, -1] }}
+                          turnColor={(completedDetailMatch.rankings?.[0] || 'blue') as PlayerColor}
+                          movableTokenIds={[]}
+                          canSelectToken={false}
+                          onSelectToken={() => {}}
+                          stepAnim={null}
+                          themeId={completedDetailMatch.themeId || 'classic'}
+                          rotationDeg={0}
+                        />
+                      </div>
+
+                      <div className="space-y-3">
+                        <div className="rounded-2xl bg-[#06070f] border border-purple-500/25 p-3 space-y-2">
+                          <div className="text-xs font-extrabold text-amber-300 uppercase">Final Podium</div>
+                          {(completedDetailMatch.players || []).map((p: any, idx: number) => (
+                            <div
+                              key={`fin-${idx}`}
+                              className="flex items-center justify-between text-xs bg-white/5 px-2.5 py-2 rounded-xl"
+                            >
+                              <span className="font-bold text-white">
+                                {p.rank ? `#${p.rank}` : '—'} {p.name}
+                              </span>
+                              <span className="text-amber-300 font-bold">
+                                {p.coinGain ? `+${p.coinGain} 🪙` : p.color}
+                              </span>
+                            </div>
+                          ))}
                         </div>
-                      ))}
+
+                        <div className="rounded-2xl bg-[#06070f] border border-purple-500/25 p-3">
+                          <div className="text-xs font-extrabold text-sky-300 uppercase mb-1.5">
+                            Match Chat Log
+                          </div>
+                          <div className="space-y-1 max-h-40 overflow-y-auto text-[11px]">
+                            {(completedDetailMatch.chatHistory || []).length === 0 ? (
+                              <div className="text-slate-500 py-2 text-center">No chat messages</div>
+                            ) : (
+                              (completedDetailMatch.chatHistory || []).map((msg: any) => (
+                                <div key={msg.id} className="bg-white/5 px-2 py-1 rounded">
+                                  {msg.system ? (
+                                    <span className="text-slate-400 italic">{msg.text}</span>
+                                  ) : (
+                                    <>
+                                      <span className="font-bold text-amber-300">{msg.senderName}: </span>
+                                      <span className="text-slate-200">{msg.text}</span>
+                                    </>
+                                  )}
+                                </div>
+                              ))
+                            )}
+                          </div>
+                        </div>
+                      </div>
                     </div>
                   </div>
-                ))}
-              </div>
+                </div>
+              )}
             </div>
           )}
 

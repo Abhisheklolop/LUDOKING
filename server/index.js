@@ -250,6 +250,8 @@ app.use(
       io.emit('server_config_update', getPublicConfig(updatedConfig));
     },
     syncPlayerIdentityAcrossRooms,
+    serializeRoom: (room) => serializeRoom(room),
+    emitToRoom: (roomCode, event, payload) => emitToRoom(roomCode, event, payload),
   })
 );
 
@@ -349,8 +351,13 @@ function clearRoomTimers(room) {
   }
 }
 
+function emitToRoom(roomCode, event, payload) {
+  io.to(roomCode).emit(event, payload);
+  io.to(`admin_watch:${roomCode}`).emit(event, payload);
+}
+
 function broadcastRoom(room) {
-  io.to(room.code).emit('room_state', serializeRoom(room));
+  emitToRoom(room.code, 'room_state', serializeRoom(room));
 }
 
 function isPasskeyValid(entered) {
@@ -409,7 +416,7 @@ function scheduleTurnLifecycle(room) {
     room.diceValue = null;
     room.consecutiveSixes = 0;
 
-    io.to(room.code).emit('turn_timed_out', room.lastEvent);
+    emitToRoom(room.code, 'turn_timed_out', room.lastEvent);
     scheduleTurnLifecycle(room);
   }, turnMs);
 
@@ -454,7 +461,7 @@ function handleRoll(room, player) {
   room.diceValue = roll;
   room.consecutiveSixes = nextSixes;
 
-  io.to(room.code).emit('dice_rolled', {
+  emitToRoom(room.code, 'dice_rolled', {
     color: player.color,
     value: roll,
     consecutiveSixes: nextSixes,
@@ -526,13 +533,23 @@ async function recordMatchCompletion(room) {
   try {
     const cfg = db.getConfig();
     await db.updateConfig({ totalGamesPlayed: (cfg.totalGamesPlayed || 0) + 1 });
+    const matchPlayers = [];
     for (const p of room.players) {
+      const rank = room.rankings.indexOf(p.color);
+      const won = rank === 0;
+      const coinGain = p.isBot ? 0 : won ? 500 : rank === 1 ? 150 : 50;
+      matchPlayers.push({
+        playerId: p.playerId,
+        name: p.name,
+        avatar: p.avatar,
+        color: p.color,
+        isBot: Boolean(p.isBot),
+        rank: rank === -1 ? null : rank + 1,
+        coinGain,
+      });
       if (p.isBot) continue;
       const rec = db.getPlayer(p.playerId);
       if (!rec) continue;
-      const rank = room.rankings.indexOf(p.color);
-      const won = rank === 0;
-      const coinGain = won ? 500 : rank === 1 ? 150 : 50;
       const nextStreak = won ? (rec.winStreak || 0) + 1 : 0;
       const nextCoins = (rec.coins || 0) + coinGain;
       await db.upsertPlayer(p.playerId, {
@@ -554,6 +571,20 @@ async function recordMatchCompletion(room) {
         io.to(p.socketId).emit('player_economy_sync', { coins: nextCoins });
       }
     }
+    await db.addCompletedMatch({
+      roomCode: room.code,
+      mode: room.mode,
+      roomType: room.roomType || 'standard',
+      themeId: room.themeId || DEFAULT_THEME_ID,
+      maxPlayers: room.maxPlayers,
+      activeColors: room.activeColors,
+      startedAt: room.startedAt || room.createdAt || Date.now(),
+      finishedAt: Date.now(),
+      rankings: room.rankings,
+      players: matchPlayers,
+      finalTokens: JSON.parse(JSON.stringify(room.tokens || {})),
+      chatHistory: room.chatHistory,
+    });
   } catch {
     // non-fatal stats persistence error
   }
@@ -603,7 +634,7 @@ function handleMove(room, player, tokenIndex) {
     at: Date.now(),
   };
 
-  io.to(room.code).emit('token_moved', room.lastEvent);
+  emitToRoom(room.code, 'token_moved', room.lastEvent);
   broadcastRoom(room);
 
   const animDuration =
@@ -678,6 +709,7 @@ function startRoomMatch(room, fillWithBots = true) {
 
   room.tokens = createInitialTokens(room.activeColors);
   room.status = 'playing';
+  room.startedAt = Date.now();
   room.turnColor = room.activeColors[0];
   room.phase = 'ROLL';
   room.diceValue = null;
@@ -1215,7 +1247,7 @@ io.on('connection', (socket) => {
     if (room.chatHistory.length > 80) {
       room.chatHistory = room.chatHistory.slice(-80);
     }
-    io.to(room.code).emit('chat_message', msg);
+    emitToRoom(room.code, 'chat_message', msg);
   });
 
   socket.on('send_gift', ({ code, toColor, emoji, label } = {}) => {
@@ -1236,7 +1268,7 @@ io.on('connection', (socket) => {
       label: sanitizeName(label, 'Gift').slice(0, 24),
       timestamp: Date.now(),
     };
-    io.to(room.code).emit('gift_popped', giftEvent);
+    emitToRoom(room.code, 'gift_popped', giftEvent);
   });
 
   socket.on('mic_state', ({ code, isMicOn, isSpeaking } = {}) => {
@@ -1260,7 +1292,7 @@ io.on('connection', (socket) => {
     if (typeof isMicOn === 'boolean') player.isMicOn = isMicOn;
     if (typeof isSpeaking === 'boolean') player.isSpeaking = isSpeaking;
 
-    io.to(room.code).emit('peer_mic_update', {
+    emitToRoom(room.code, 'peer_mic_update', {
       playerId: player.playerId,
       socketId: socket.id,
       color: player.color,
@@ -1280,7 +1312,7 @@ io.on('connection', (socket) => {
     if (isCameraOn && cfg.callPermission === 'hosts_only' && !player.isHost) return;
 
     player.isCameraOn = Boolean(isCameraOn);
-    io.to(room.code).emit('peer_camera_update', {
+    emitToRoom(room.code, 'peer_camera_update', {
       playerId: player.playerId,
       socketId: socket.id,
       color: player.color,
@@ -1356,6 +1388,7 @@ io.on('connection', (socket) => {
     clearRoomTimers(room);
     room.tokens = createInitialTokens(room.activeColors);
     room.status = 'playing';
+    room.startedAt = Date.now();
     room.turnColor = room.activeColors[0];
     room.phase = 'ROLL';
     room.diceValue = null;
@@ -1367,6 +1400,39 @@ io.on('connection', (socket) => {
     room.lastEvent = { type: 'REMATCH_STARTED', at: Date.now() };
     scheduleTurnLifecycle(room);
     if (ack) ack({ ok: true });
+  });
+
+  socket.on('admin_spectate_room', ({ token, code } = {}, ack) => {
+    const found = db.getSession(String(token || '').trim());
+    if (!found || found.admin?.role !== 'super_admin') {
+      if (ack) ack({ ok: false, error: 'Forbidden: Super Admin access required.' });
+      return;
+    }
+    const cleanCode = sanitizeRoomCode(code);
+    const room = rooms.get(cleanCode);
+    if (!room) {
+      if (ack) ack({ ok: false, error: 'Room not found or already closed.' });
+      return;
+    }
+    for (const joined of socket.rooms) {
+      if (typeof joined === 'string' && joined.startsWith('admin_watch:')) {
+        socket.leave(joined);
+      }
+    }
+    socket.join(`admin_watch:${cleanCode}`);
+    if (ack) ack({ ok: true, room: serializeRoom(room) });
+  });
+
+  socket.on('admin_unspectate_room', ({ code } = {}) => {
+    if (code) {
+      socket.leave(`admin_watch:${sanitizeRoomCode(code)}`);
+      return;
+    }
+    for (const joined of socket.rooms) {
+      if (typeof joined === 'string' && joined.startsWith('admin_watch:')) {
+        socket.leave(joined);
+      }
+    }
   });
 
   socket.on('leave_room', ({ code } = {}) => {
