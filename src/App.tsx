@@ -346,6 +346,7 @@ export function App() {
     const socket = useBackend
       ? io(backendUrl || undefined, {
           transports: ['websocket', 'polling'],
+          timeout: 20000,
         })
       : new P2PRoomClient();
     socketRef.current = socket;
@@ -359,7 +360,9 @@ export function App() {
       setConnectionError(
         !useBackend
           ? 'Peer connection interrupted. Check your internet connection or ask the host to recreate the room.'
-          : 'Unable to reach multiplayer server. Start server or check Backend URL.'
+          : backendUrl.includes('onrender.com')
+            ? 'Unable to reach Render server from this network. If your Wi-Fi/SIM blocks onrender.com, switch network/VPN or wait 30s if server is waking up.'
+            : 'Unable to reach multiplayer server. Start server or check Backend URL.'
       );
     });
 

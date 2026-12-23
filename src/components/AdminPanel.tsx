@@ -151,6 +151,7 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
   const [password, setPassword] = useState('');
   const [loginError, setLoginError] = useState<string | null>(null);
   const [loggingIn, setLoggingIn] = useState(false);
+  const [serverHealth, setServerHealth] = useState<'checking' | 'online' | 'offline'>('checking');
 
   const [activeTab, setActiveTab] = useState<AdminTab>('dashboard');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -241,6 +242,27 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
   const [credNewPw, setCredNewPw] = useState('');
 
   const apiBase = backendUrl.trim().replace(/\/+$/, '');
+
+  const checkServerHealth = useCallback(async (targetBase = apiBase) => {
+    setServerHealth('checking');
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 7000);
+    try {
+      const res = await fetch(`${targetBase}/api/health`, { signal: controller.signal });
+      const json = await res.json().catch(() => null);
+      setServerHealth(res.ok && json?.ok ? 'online' : 'offline');
+    } catch {
+      setServerHealth('offline');
+    } finally {
+      window.clearTimeout(timer);
+    }
+  }, [apiBase]);
+
+  useEffect(() => {
+    if (!admin) {
+      checkServerHealth();
+    }
+  }, [admin, checkServerHealth]);
 
   const showNotice = (msg: string) => {
     setStatusMsg(msg);
@@ -527,7 +549,11 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
         setLoginError(res.error || 'Login failed. Check your credentials and Backend URL.');
       }
     } catch {
-      setLoginError('Cannot connect to backend server. Verify the Render Backend URL.');
+      setLoginError(
+        apiBase.includes('onrender.com')
+          ? 'Cannot reach Render server from this network. Try switching SIM/VPN (1.1.1.1 WARP) if your ISP blocks onrender.com, or enter another Backend URL / http://localhost:3001.'
+          : 'Cannot connect to backend server. Verify the Backend URL is running and accessible.'
+      );
     } finally {
       setLoggingIn(false);
     }
@@ -577,17 +603,77 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
           </div>
 
           <form onSubmit={handleLogin} className="space-y-4">
+            <div className="rounded-xl bg-[#06070f] border border-purple-500/25 px-3 py-2 flex items-center justify-between gap-2 text-[11px]">
+              <div className="flex items-center gap-1.5 font-bold">
+                <span
+                  className={`w-2 h-2 rounded-full ${
+                    serverHealth === 'online'
+                      ? 'bg-emerald-400'
+                      : serverHealth === 'checking'
+                        ? 'bg-amber-400 animate-pulse'
+                        : 'bg-red-400'
+                  }`}
+                />
+                <span
+                  className={
+                    serverHealth === 'online'
+                      ? 'text-emerald-300'
+                      : serverHealth === 'checking'
+                        ? 'text-amber-300'
+                        : 'text-red-300'
+                  }
+                >
+                  {serverHealth === 'online'
+                    ? 'Backend Connected'
+                    : serverHealth === 'checking'
+                      ? 'Checking backend server...'
+                      : 'Backend Unreachable from this network'}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => checkServerHealth()}
+                className="text-sky-400 hover:text-sky-300 font-extrabold flex items-center gap-1"
+              >
+                <RefreshCw className="w-3 h-3" /> Check
+              </button>
+            </div>
+
+            {serverHealth === 'offline' && apiBase.includes('onrender.com') && (
+              <div className="p-2.5 rounded-xl bg-amber-500/15 border border-amber-400/35 text-[11px] text-amber-200 leading-relaxed">
+                <strong>Network Tip:</strong> Some Indian Wi-Fi/SIMs (Airtel/Jio) block or time out <code className="text-white">*.onrender.com</code>. If login fails here, switch to mobile data / VPN (1.1.1.1 WARP), or run/open <code className="text-white">http://localhost:3001/admin</code>.
+              </div>
+            )}
+
             {window.location.hostname.endsWith('github.io') && (
               <div>
-                <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-1.5">
-                  Backend API URL (Render)
-                </label>
+                <div className="flex items-center justify-between mb-1.5">
+                  <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                    Backend API URL (Render / Custom)
+                  </label>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setBackendUrl('https://ludo-king-royale-backend.onrender.com')}
+                      className="px-2 py-0.5 rounded bg-purple-500/20 text-[10px] font-bold text-purple-200 hover:bg-purple-500/35"
+                    >
+                      Render
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setBackendUrl('http://localhost:3001')}
+                      className="px-2 py-0.5 rounded bg-sky-500/20 text-[10px] font-bold text-sky-200 hover:bg-sky-500/35"
+                    >
+                      Local PC
+                    </button>
+                  </div>
+                </div>
                 <input
                   type="url"
                   required
                   value={backendUrl}
                   onChange={(e) => setBackendUrl(e.target.value)}
-                  placeholder="https://your-ludo-backend.onrender.com"
+                  placeholder="https://ludo-king-royale-backend.onrender.com"
                   className="w-full px-3.5 py-2.5 rounded-xl bg-[#06070f] border border-purple-500/30 text-xs font-semibold text-sky-300 focus:outline-none focus:border-sky-400"
                 />
               </div>

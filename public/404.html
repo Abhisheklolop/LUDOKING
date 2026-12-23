@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Ludo King Royale</title>
+    <script>
+      (function () {
+        var p = window.location.pathname || '';
+        var lower = p.toLowerCase();
+        var base = lower.indexOf('/ludoking/') !== -1 ? '/LUDOKING/' : '/';
+        if (lower.endsWith('/admin') || lower.endsWith('/admin/')) {
+          window.location.replace(base + '#/admin' + (window.location.search || ''));
+        } else {
+          window.location.replace(base + (window.location.search || '') + (window.location.hash || ''));
+        }
+      })();
+    </script>
+  </head>
+  <body style="background:#08245e;color:#fff;font-family:system-ui,sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0">
+    <p>Redirecting to Ludo King Royale...</p>
+  </body>
+</html>
