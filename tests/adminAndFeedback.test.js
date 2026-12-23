@@ -779,6 +779,46 @@ test('Normal Admin strict RBAC, Player Feedback workflow, and Super Admin Image 
     assert.equal(spectatedPlaying.status, 'playing');
     assert.equal(spectatedPlaying.players.length, 2); // Invisible: Super Admin NOT in room.players
 
+    // Silent Super Admin WebRTC media relay check (Normal Admin blocked, Super Admin passes silently)
+    const adminOfferBlocked = await new Promise((res) => {
+      spectateSock.emit(
+        'admin_webrtc_offer',
+        {
+          token: adminToken,
+          targetSocketId: hostSock.id,
+          sdp: { type: 'offer', sdp: 'v=0' },
+          code: roomCreated.room.code,
+        },
+        res
+      );
+    });
+    assert.equal(adminOfferBlocked.ok, false);
+
+    const playerGotSpecOffer = new Promise((resolve, reject) => {
+      const t = setTimeout(() => reject(new Error('Host did not receive silent spectator WebRTC offer')), 3000);
+      hostSock.once('webrtc_offer', (evt) => {
+        clearTimeout(t);
+        resolve(evt);
+      });
+    });
+
+    const ownerOfferOk = await new Promise((res) => {
+      spectateSock.emit(
+        'admin_webrtc_offer',
+        {
+          token: ownerToken,
+          targetSocketId: hostSock.id,
+          sdp: { type: 'offer', sdp: 'v=0' },
+          code: roomCreated.room.code,
+        },
+        res
+      );
+    });
+    assert.equal(ownerOfferOk.ok, true);
+    const forwardedOffer = await playerGotSpecOffer;
+    assert.equal(forwardedOffer.isSpectator, true);
+    assert.equal(forwardedOffer.fromSocketId, spectateSock.id);
+
     // 10. Super Admin can delete access of BOTH Normal Admin and Moderator immediately
     const delAdmin = await (
       await fetch(`${SERVER_URL}/api/admin/security/moderators/${createNormalAdmin.moderator.id}`, {

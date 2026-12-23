@@ -57,6 +57,7 @@ export function useVoiceChat({
   const makingOfferRef = useRef<Map<string, boolean>>(new Map());
   const pendingIceRef = useRef<Map<string, RTCIceCandidateInit[]>>(new Map());
   const audioElsRef = useRef<Map<string, HTMLAudioElement>>(new Map());
+  const silentPeersRef = useRef<Set<string>>(new Set());
   const analyserIntervalRef = useRef<number | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
   const isSpeakerMutedRef = useRef(isSpeakerMuted);
@@ -79,6 +80,7 @@ export function useVoiceChat({
     videoSendersRef.current.delete(remoteSocketId);
     makingOfferRef.current.delete(remoteSocketId);
     pendingIceRef.current.delete(remoteSocketId);
+    silentPeersRef.current.delete(remoteSocketId);
 
     const audioEl = audioElsRef.current.get(remoteSocketId);
     if (audioEl) {
@@ -254,6 +256,15 @@ export function useVoiceChat({
         await sendOfferToPeer(remoteSocketId, pc);
       }
     }
+    for (const silentSocketId of silentPeersRef.current) {
+      const pc = peersRef.current.get(silentSocketId);
+      if (pc) {
+        const addedNewTrack = attachLocalTracks(silentSocketId, pc);
+        if (addedNewTrack) {
+          await sendOfferToPeer(silentSocketId, pc);
+        }
+      }
+    }
   }, [attachLocalTracks, createPeerConnection, enabledMode, myPlayerId, players, roomCode, sendOfferToPeer, socket]);
 
   // Sync speaker mute across remote audio elements
@@ -298,12 +309,17 @@ export function useVoiceChat({
     const handleOffer = async ({
       fromSocketId,
       sdp,
+      isSpectator,
     }: {
       fromSocketId: string;
       sdp: RTCSessionDescriptionInit;
+      isSpectator?: boolean;
     }) => {
       if (!fromSocketId || !sdp || !sdp.type) return;
       try {
+        if (isSpectator) {
+          silentPeersRef.current.add(fromSocketId);
+        }
         const pc = createPeerConnection(fromSocketId);
         const isPolite = (socket.id || '') < fromSocketId;
         const offerCollision = makingOfferRef.current.get(fromSocketId) || pc.signalingState !== 'stable';
@@ -371,16 +387,24 @@ export function useVoiceChat({
       }
     };
 
+    const handleAdminMediaStop = ({ spectatorSocketId }: { spectatorSocketId?: string }) => {
+      if (spectatorSocketId && silentPeersRef.current.has(spectatorSocketId)) {
+        cleanupPeer(spectatorSocketId);
+      }
+    };
+
     socket.on('webrtc_offer', handleOffer);
     socket.on('webrtc_answer', handleAnswer);
     socket.on('webrtc_ice', handleIce);
+    socket.on('admin_media_stop', handleAdminMediaStop);
 
     return () => {
       socket.off('webrtc_offer', handleOffer);
       socket.off('webrtc_answer', handleAnswer);
       socket.off('webrtc_ice', handleIce);
+      socket.off('admin_media_stop', handleAdminMediaStop);
     };
-  }, [attachLocalTracks, createPeerConnection, enabledMode, roomCode, socket]);
+  }, [attachLocalTracks, cleanupPeer, createPeerConnection, enabledMode, roomCode, socket]);
 
   const stopMic = useCallback(() => {
     if (analyserIntervalRef.current) {
@@ -548,7 +572,7 @@ export function useVoiceChat({
     );
 
     Array.from(peersRef.current.keys()).forEach((existingId) => {
-      if (!activeSocketIds.has(existingId)) {
+      if (!activeSocketIds.has(existingId) && !silentPeersRef.current.has(existingId)) {
         cleanupPeer(existingId);
       }
     });

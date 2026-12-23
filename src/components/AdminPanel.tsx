@@ -38,14 +38,43 @@ import {
   UserPlus,
   Users,
   Video,
+  Volume2,
   VolumeX,
   X,
 } from 'lucide-react';
 import { getConfiguredBackendUrl, setConfiguredBackendUrl } from '../config/backend';
 import { COLOR_META } from '../../shared/ludoCore.js';
 import type { PlayerColor, StepAnimationState } from '../types/game';
+import { soundEngine } from '../utils/soundEngine';
 import { AvatarDisplay } from './AvatarDisplay';
 import { LudoBoard } from './LudoBoard';
+
+const SPECTATOR_ICE_SERVERS: RTCConfiguration = {
+  iceServers: [
+    { urls: 'stun:stun.l.google.com:19302' },
+    { urls: 'stun:stun1.l.google.com:19302' },
+    { urls: 'stun:stun2.l.google.com:19302' },
+    { urls: 'stun:stun.cloudflare.com:3478' },
+  ],
+};
+
+const SpectatorVideoTile: React.FC<{ stream: MediaStream; name: string }> = ({ stream, name }) => {
+  const ref = useRef<HTMLVideoElement | null>(null);
+  useEffect(() => {
+    if (ref.current) {
+      ref.current.srcObject = stream;
+      ref.current.play().catch(() => {});
+    }
+  }, [stream]);
+  return (
+    <div className="relative rounded-xl overflow-hidden bg-slate-950 border border-sky-400/50 aspect-video">
+      <video ref={ref} autoPlay playsInline muted className="w-full h-full object-cover" />
+      <span className="absolute bottom-1 left-1.5 px-1.5 py-0.5 rounded bg-black/70 text-[10px] font-bold text-white">
+        📹 {name}
+      </span>
+    </div>
+  );
+};
 
 interface AdminUser {
   id: string;
@@ -196,9 +225,19 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
   const [spectateStatus, setSpectateStatus] = useState<string | null>(null);
   const [spectateStepAnim, setSpectateStepAnim] = useState<StepAnimationState | null>(null);
   const [spectateNowMs, setSpectateNowMs] = useState(() => Date.now());
+  const [spectateSoundOn, setSpectateSoundOn] = useState(true);
+  const [spectateVoiceOn, setSpectateVoiceOn] = useState(true);
+  const [spectateVideoStreams, setSpectateVideoStreams] = useState<Record<string, MediaStream>>({});
   const [completedDetailMatch, setCompletedDetailMatch] = useState<any | null>(null);
   const spectateSocketRef = useRef<Socket | null>(null);
   const spectateStepRef = useRef<number | null>(null);
+  const spectateSoundRef = useRef(spectateSoundOn);
+  spectateSoundRef.current = spectateSoundOn;
+  const spectateVoiceRef = useRef(spectateVoiceOn);
+  spectateVoiceRef.current = spectateVoiceOn;
+  const spectatePeersRef = useRef<Map<string, RTCPeerConnection>>(new Map());
+  const spectateAudioElsRef = useRef<Map<string, HTMLAudioElement>>(new Map());
+  const spectatePendingIceRef = useRef<Map<string, RTCIceCandidateInit[]>>(new Map());
   const [reports, setReports] = useState<any[]>([]);
   const [feedbacks, setFeedbacks] = useState<any[]>([]);
   const [feedbackFilter, setFeedbackFilter] = useState<'all' | 'open' | 'resolved'>('all');
@@ -406,8 +445,28 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
     return () => window.clearInterval(id);
   }, [activeTab, admin, apiFetch, token]);
 
-  // Super Admin ONLY: Silent/Invisible Socket.IO spectator stream for live rooms (Online, Friends, Video Call)
+  // Sync mute toggle across Super Admin spectator voice <audio> elements
   useEffect(() => {
+    spectateAudioElsRef.current.forEach((el) => {
+      el.muted = !spectateVoiceOn;
+      if (spectateVoiceOn) el.play().catch(() => {});
+    });
+  }, [spectateVoiceOn]);
+
+  // Super Admin ONLY: Silent/Invisible Socket.IO + WebRTC recvonly spectator stream (Online, Friends, Video Call)
+  useEffect(() => {
+    const cleanupSpectateMedia = () => {
+      spectatePeersRef.current.forEach((pc) => pc.close());
+      spectatePeersRef.current.clear();
+      spectatePendingIceRef.current.clear();
+      spectateAudioElsRef.current.forEach((el) => {
+        el.srcObject = null;
+        el.remove();
+      });
+      spectateAudioElsRef.current.clear();
+      setSpectateVideoStreams({});
+    };
+
     if (!spectateCode || !token || admin?.role !== 'super_admin') {
       if (spectateSocketRef.current) {
         spectateSocketRef.current.disconnect();
@@ -417,6 +476,7 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
         window.clearInterval(spectateStepRef.current);
         spectateStepRef.current = null;
       }
+      cleanupSpectateMedia();
       setSpectateRoom(null);
       setSpectateStatus(null);
       setSpectateStepAnim(null);
@@ -433,8 +493,136 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
 
     const sock = io(apiBase || undefined, {
       transports: ['websocket', 'polling'],
+      timeout: 20000,
     });
     spectateSocketRef.current = sock;
+
+    const cleanupPeer = (targetSocketId: string) => {
+      const pc = spectatePeersRef.current.get(targetSocketId);
+      if (pc) {
+        pc.close();
+        spectatePeersRef.current.delete(targetSocketId);
+      }
+      spectatePendingIceRef.current.delete(targetSocketId);
+      const audioEl = spectateAudioElsRef.current.get(targetSocketId);
+      if (audioEl) {
+        audioEl.srcObject = null;
+        audioEl.remove();
+        spectateAudioElsRef.current.delete(targetSocketId);
+      }
+      setSpectateVideoStreams((prev) => {
+        if (!prev[targetSocketId]) return prev;
+        const next = { ...prev };
+        delete next[targetSocketId];
+        return next;
+      });
+    };
+
+    const ensureRecvPeerForPlayer = async (targetSocketId: string) => {
+      if (cancelled || !targetSocketId || spectatePeersRef.current.has(targetSocketId)) return;
+      if (typeof RTCPeerConnection === 'undefined') return;
+      try {
+        const pc = new RTCPeerConnection(SPECTATOR_ICE_SERVERS);
+        spectatePeersRef.current.set(targetSocketId, pc);
+        pc.addTransceiver('audio', { direction: 'recvonly' });
+        pc.addTransceiver('video', { direction: 'recvonly' });
+
+        pc.onicecandidate = (e) => {
+          if (e.candidate && !cancelled) {
+            const candidate =
+              typeof e.candidate.toJSON === 'function'
+                ? e.candidate.toJSON()
+                : {
+                    candidate: e.candidate.candidate,
+                    sdpMid: e.candidate.sdpMid,
+                    sdpMLineIndex: e.candidate.sdpMLineIndex,
+                  };
+            sock.emit('admin_webrtc_ice', {
+              token,
+              targetSocketId,
+              candidate,
+              code: spectateCode,
+            });
+          }
+        };
+
+        pc.ontrack = (e) => {
+          const track = e.track;
+          if (track.kind === 'audio') {
+            let audioEl = spectateAudioElsRef.current.get(targetSocketId);
+            if (!audioEl) {
+              audioEl = document.createElement('audio');
+              audioEl.autoplay = true;
+              audioEl.setAttribute('playsinline', 'true');
+              document.body.appendChild(audioEl);
+              spectateAudioElsRef.current.set(targetSocketId, audioEl);
+            }
+            audioEl.srcObject = new MediaStream([track]);
+            audioEl.muted = !spectateVoiceRef.current;
+            audioEl.play().catch(() => {});
+            track.onunmute = () => {
+              if (audioEl) {
+                audioEl.srcObject = new MediaStream([track]);
+                audioEl.muted = !spectateVoiceRef.current;
+                audioEl.play().catch(() => {});
+              }
+            };
+          } else if (track.kind === 'video') {
+            const applyVideo = () => {
+              setSpectateVideoStreams((prev) => ({
+                ...prev,
+                [targetSocketId]: new MediaStream([track]),
+              }));
+            };
+            applyVideo();
+            track.onunmute = applyVideo;
+            track.onended = () => {
+              setSpectateVideoStreams((prev) => {
+                const next = { ...prev };
+                delete next[targetSocketId];
+                return next;
+              });
+            };
+          }
+        };
+
+        pc.onconnectionstatechange = () => {
+          if (pc.connectionState === 'failed' || pc.connectionState === 'closed') {
+            cleanupPeer(targetSocketId);
+          }
+        };
+
+        const offer = await pc.createOffer();
+        await pc.setLocalDescription(offer);
+        if (pc.localDescription && !cancelled) {
+          sock.emit('admin_webrtc_offer', {
+            token,
+            targetSocketId,
+            sdp: { type: pc.localDescription.type, sdp: pc.localDescription.sdp },
+            code: spectateCode,
+          });
+        }
+      } catch {
+        // ignore transient WebRTC setup errors
+      }
+    };
+
+    const syncMediaPeersFromRoom = (rm: any) => {
+      if (!rm || !Array.isArray(rm.players)) return;
+      const activeIds = new Set(
+        rm.players
+          .filter((p: any) => !p.isBot && p.connected && p.socketId)
+          .map((p: any) => String(p.socketId))
+      );
+      Array.from(spectatePeersRef.current.keys()).forEach((id) => {
+        if (!activeIds.has(id)) cleanupPeer(id);
+      });
+      rm.players.forEach((p: any) => {
+        if (!p.isBot && p.connected && p.socketId && (p.isCameraOn || p.isMicOn || rm.roomType === 'video')) {
+          ensureRecvPeerForPlayer(String(p.socketId));
+        }
+      });
+    };
 
     const subscribeSpectate = () => {
       sock.emit('admin_spectate_room', { token, code: spectateCode }, (ack: { ok: boolean; room?: any; error?: string }) => {
@@ -442,6 +630,7 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
         if (ack?.ok && ack.room) {
           setSpectateRoom(ack.room);
           setSpectateStatus(null);
+          syncMediaPeersFromRoom(ack.room);
         } else {
           setSpectateStatus(ack?.error || 'Room unavailable or already finished.');
         }
@@ -451,17 +640,47 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
     sock.on('connect', subscribeSpectate);
     sock.on('room_state', (rm: any) => {
       if (!cancelled && rm?.code === spectateCode) {
-        setSpectateRoom(rm);
+        soundEngine.setTheme(rm.themeId || 'classic');
+        setSpectateRoom((prev: any) => {
+          if (prev?.status !== 'finished' && rm.status === 'finished' && spectateSoundRef.current) {
+            soundEngine.enabled = true;
+            soundEngine.playWinFanfare();
+          }
+          return rm;
+        });
         setSpectateStatus(null);
+        syncMediaPeersFromRoom(rm);
       }
     });
-    sock.on('token_moved', (evt: { color: PlayerColor; tokenIndex: number; stepPath: number[]; captures?: any[] }) => {
+    sock.on('dice_rolled', () => {
+      if (!cancelled && spectateSoundRef.current) {
+        soundEngine.enabled = true;
+        soundEngine.playDiceRoll();
+      }
+    });
+    sock.on('turn_timed_out', () => {
+      if (!cancelled && spectateSoundRef.current) {
+        soundEngine.enabled = true;
+        soundEngine.playTimeout();
+      }
+    });
+    sock.on('gift_popped', () => {
+      if (!cancelled && spectateSoundRef.current) {
+        soundEngine.enabled = true;
+        soundEngine.playGiftPop();
+      }
+    });
+    sock.on('token_moved', (evt: { color: PlayerColor; tokenIndex: number; stepPath: number[]; captures?: any[]; reachedHome?: boolean }) => {
       if (cancelled || !evt?.stepPath?.length) return;
       if (spectateStepRef.current) {
         window.clearInterval(spectateStepRef.current);
         spectateStepRef.current = null;
       }
       let idx = 0;
+      if (spectateSoundRef.current) {
+        soundEngine.enabled = true;
+        soundEngine.playStepHop(0);
+      }
       setSpectateStepAnim({ color: evt.color, tokenIndex: evt.tokenIndex, stepPath: evt.stepPath, currentStepIdx: 0 });
       spectateStepRef.current = window.setInterval(() => {
         idx += 1;
@@ -471,21 +690,37 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
             spectateStepRef.current = null;
           }
           setSpectateStepAnim(null);
+          if (spectateSoundRef.current) {
+            soundEngine.enabled = true;
+            if (evt.captures && evt.captures.length > 0) soundEngine.playCapture();
+            else if (evt.reachedHome) soundEngine.playHomeReached();
+          }
           return;
+        }
+        if (spectateSoundRef.current) {
+          soundEngine.enabled = true;
+          soundEngine.playStepHop(idx);
         }
         setSpectateStepAnim({ color: evt.color, tokenIndex: evt.tokenIndex, stepPath: evt.stepPath, currentStepIdx: idx });
       }, 145);
     });
     sock.on('chat_message', (msg: any) => {
       if (cancelled) return;
+      if (!msg?.system && spectateSoundRef.current) {
+        soundEngine.enabled = true;
+        soundEngine.playChatPing();
+      }
       setSpectateRoom((curr: any) => {
         if (!curr) return curr;
         if ((curr.chatHistory || []).some((m: any) => m.id === msg.id)) return curr;
         return { ...curr, chatHistory: [...(curr.chatHistory || []).slice(-39), msg] };
       });
     });
-    sock.on('peer_mic_update', (upd: { playerId: string; isMicOn: boolean; isSpeaking: boolean }) => {
+    sock.on('peer_mic_update', (upd: { playerId: string; socketId?: string; isMicOn: boolean; isSpeaking: boolean }) => {
       if (cancelled) return;
+      if (upd.isMicOn && upd.socketId) {
+        ensureRecvPeerForPlayer(upd.socketId);
+      }
       setSpectateRoom((curr: any) =>
         curr
           ? {
@@ -497,8 +732,11 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
           : curr
       );
     });
-    sock.on('peer_camera_update', (upd: { playerId: string; isCameraOn: boolean }) => {
+    sock.on('peer_camera_update', (upd: { playerId: string; socketId?: string; isCameraOn: boolean }) => {
       if (cancelled) return;
+      if (upd.isCameraOn && upd.socketId) {
+        ensureRecvPeerForPlayer(upd.socketId);
+      }
       setSpectateRoom((curr: any) =>
         curr
           ? {
@@ -509,6 +747,66 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
             }
           : curr
       );
+    });
+    sock.on('webrtc_offer', async ({ fromSocketId, sdp }: { fromSocketId: string; sdp: RTCSessionDescriptionInit }) => {
+      if (cancelled || !fromSocketId || !sdp) return;
+      try {
+        let pc = spectatePeersRef.current.get(fromSocketId);
+        if (!pc) {
+          await ensureRecvPeerForPlayer(fromSocketId);
+          pc = spectatePeersRef.current.get(fromSocketId);
+        }
+        if (!pc) return;
+        await pc.setRemoteDescription(new RTCSessionDescription(sdp));
+        const queued = spectatePendingIceRef.current.get(fromSocketId) || [];
+        spectatePendingIceRef.current.delete(fromSocketId);
+        for (const c of queued) {
+          await pc.addIceCandidate(new RTCIceCandidate(c)).catch(() => {});
+        }
+        const answer = await pc.createAnswer();
+        await pc.setLocalDescription(answer);
+        if (pc.localDescription) {
+          sock.emit('admin_webrtc_answer', {
+            token,
+            targetSocketId: fromSocketId,
+            sdp: { type: pc.localDescription.type, sdp: pc.localDescription.sdp },
+            code: spectateCode,
+          });
+        }
+      } catch {
+        // ignore renegotiation failure
+      }
+    });
+    sock.on('webrtc_answer', async ({ fromSocketId, sdp }: { fromSocketId: string; sdp: RTCSessionDescriptionInit }) => {
+      if (cancelled || !fromSocketId || !sdp) return;
+      try {
+        const pc = spectatePeersRef.current.get(fromSocketId);
+        if (pc && pc.signalingState === 'have-local-offer') {
+          await pc.setRemoteDescription(new RTCSessionDescription(sdp));
+          const queued = spectatePendingIceRef.current.get(fromSocketId) || [];
+          spectatePendingIceRef.current.delete(fromSocketId);
+          for (const c of queued) {
+            await pc.addIceCandidate(new RTCIceCandidate(c)).catch(() => {});
+          }
+        }
+      } catch {
+        // ignore
+      }
+    });
+    sock.on('webrtc_ice', async ({ fromSocketId, candidate }: { fromSocketId: string; candidate: RTCIceCandidateInit }) => {
+      if (cancelled || !fromSocketId || !candidate?.candidate) return;
+      try {
+        const pc = spectatePeersRef.current.get(fromSocketId);
+        if (pc && pc.remoteDescription) {
+          await pc.addIceCandidate(new RTCIceCandidate(candidate));
+        } else {
+          const list = spectatePendingIceRef.current.get(fromSocketId) || [];
+          list.push(candidate);
+          spectatePendingIceRef.current.set(fromSocketId, list);
+        }
+      } catch {
+        // ignore
+      }
     });
     sock.on('room_closed_by_admin', () => {
       if (!cancelled) setSpectateStatus('Room was closed.');
@@ -523,6 +821,7 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
         window.clearInterval(spectateStepRef.current);
         spectateStepRef.current = null;
       }
+      cleanupSpectateMedia();
       sock.emit('admin_unspectate_room', { code: spectateCode });
       sock.disconnect();
       spectateSocketRef.current = null;
@@ -2965,13 +3264,39 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
                         </p>
                       </div>
 
-                      <button
-                        type="button"
-                        onClick={() => setSpectateCode(null)}
-                        className="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-extrabold flex items-center gap-1"
-                      >
-                        <X className="w-4 h-4" /> Close View
-                      </button>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setSpectateSoundOn((v) => !v)}
+                          className={`px-3 py-1.5 rounded-xl border text-xs font-extrabold flex items-center gap-1.5 ${
+                            spectateSoundOn
+                              ? 'bg-amber-400/20 border-amber-300/50 text-amber-200'
+                              : 'bg-white/5 border-white/15 text-slate-400'
+                          }`}
+                        >
+                          {spectateSoundOn ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
+                          {spectateSoundOn ? 'Game Sound ON' : 'Game Sound OFF'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setSpectateVoiceOn((v) => !v)}
+                          className={`px-3 py-1.5 rounded-xl border text-xs font-extrabold flex items-center gap-1.5 ${
+                            spectateVoiceOn
+                              ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-200'
+                              : 'bg-white/5 border-white/15 text-slate-400'
+                          }`}
+                        >
+                          <Mic className="w-3.5 h-3.5" />
+                          {spectateVoiceOn ? 'Voice Audio ON' : 'Voice Muted'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setSpectateCode(null)}
+                          className="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-extrabold flex items-center gap-1"
+                        >
+                          <X className="w-4 h-4" /> Close View
+                        </button>
+                      </div>
                     </div>
 
                     {/* Multi-room live switcher when multiple matches run at the same time */}
@@ -3046,6 +3371,21 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
                             <div className="text-xs font-extrabold text-purple-300 uppercase">
                               Players ({(spectateRoom.players || []).length}/{spectateRoom.maxPlayers})
                             </div>
+                            {spectateRoom.roomType === 'video' && (
+                              <div className="grid grid-cols-2 gap-2 pb-1">
+                                {(spectateRoom.players || []).map((p: any) => {
+                                  const vidStream = p.socketId ? spectateVideoStreams[p.socketId] : null;
+                                  if (!p.isCameraOn || !vidStream) return null;
+                                  return (
+                                    <SpectatorVideoTile
+                                      key={`vid-${p.playerId}`}
+                                      stream={vidStream}
+                                      name={p.name}
+                                    />
+                                  );
+                                })}
+                              </div>
+                            )}
                             {(spectateRoom.players || []).map((p: any) => {
                               const colorMeta = COLOR_META[p.color as PlayerColor] || COLOR_META.blue;
                               const isTurn = spectateRoom.status === 'playing' && spectateRoom.turnColor === p.color;

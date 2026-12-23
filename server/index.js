@@ -1321,15 +1321,16 @@ io.on('connection', (socket) => {
   });
 
   socket.on('webrtc_offer', ({ targetSocketId, sdp, code } = {}) => {
-    if (!rateLimiter.allow(`rtc_sig:${socket.id}`, 24, 10000)) return;
+    if (!rateLimiter.allow(`rtc_sig:${socket.id}`, 32, 10000)) return;
     if (!targetSocketId || !sdp) return;
     const room = rooms.get(sanitizeRoomCode(code));
     if (!room) return;
     const sender = room.players.find((p) => p.socketId === socket.id && p.connected);
-    const target = room.players.find((p) => p.socketId === targetSocketId && !p.isBot && p.connected);
-    if (!sender || !target || sender.socketId === target.socketId) return;
+    const targetPlayer = room.players.find((p) => p.socketId === targetSocketId && !p.isBot && p.connected);
+    const isTargetSpectator = Boolean(room.spectatorIds && room.spectatorIds.has(targetSocketId));
+    if (!sender || (!targetPlayer && !isTargetSpectator) || sender.socketId === targetSocketId) return;
 
-    io.to(target.socketId).emit('webrtc_offer', {
+    io.to(targetSocketId).emit('webrtc_offer', {
       fromSocketId: socket.id,
       sdp,
       code: room.code,
@@ -1337,15 +1338,16 @@ io.on('connection', (socket) => {
   });
 
   socket.on('webrtc_answer', ({ targetSocketId, sdp, code } = {}) => {
-    if (!rateLimiter.allow(`rtc_sig:${socket.id}`, 24, 10000)) return;
+    if (!rateLimiter.allow(`rtc_sig:${socket.id}`, 32, 10000)) return;
     if (!targetSocketId || !sdp) return;
     const room = rooms.get(sanitizeRoomCode(code));
     if (!room) return;
     const sender = room.players.find((p) => p.socketId === socket.id && p.connected);
-    const target = room.players.find((p) => p.socketId === targetSocketId && !p.isBot && p.connected);
-    if (!sender || !target || sender.socketId === target.socketId) return;
+    const targetPlayer = room.players.find((p) => p.socketId === targetSocketId && !p.isBot && p.connected);
+    const isTargetSpectator = Boolean(room.spectatorIds && room.spectatorIds.has(targetSocketId));
+    if (!sender || (!targetPlayer && !isTargetSpectator) || sender.socketId === targetSocketId) return;
 
-    io.to(target.socketId).emit('webrtc_answer', {
+    io.to(targetSocketId).emit('webrtc_answer', {
       fromSocketId: socket.id,
       sdp,
       code: room.code,
@@ -1353,14 +1355,76 @@ io.on('connection', (socket) => {
   });
 
   socket.on('webrtc_ice', ({ targetSocketId, candidate, code } = {}) => {
-    if (!rateLimiter.allow(`rtc_ice:${socket.id}`, 120, 10000)) return;
+    if (!rateLimiter.allow(`rtc_ice:${socket.id}`, 160, 10000)) return;
     if (!targetSocketId || !candidate) return;
     const room = rooms.get(sanitizeRoomCode(code));
     if (!room) return;
     const sender = room.players.find((p) => p.socketId === socket.id && p.connected);
-    const target = room.players.find((p) => p.socketId === targetSocketId && !p.isBot && p.connected);
-    if (!sender || !target || sender.socketId === target.socketId) return;
+    const targetPlayer = room.players.find((p) => p.socketId === targetSocketId && !p.isBot && p.connected);
+    const isTargetSpectator = Boolean(room.spectatorIds && room.spectatorIds.has(targetSocketId));
+    if (!sender || (!targetPlayer && !isTargetSpectator) || sender.socketId === targetSocketId) return;
 
+    io.to(targetSocketId).emit('webrtc_ice', {
+      fromSocketId: socket.id,
+      candidate,
+      code: room.code,
+    });
+  });
+
+  // Super Admin ONLY: silent recvonly WebRTC signaling to watch Video Call & hear Voice Chat invisibly
+  socket.on('admin_webrtc_offer', ({ token, targetSocketId, sdp, code } = {}, ack) => {
+    const found = db.getSession(String(token || '').trim());
+    if (!found || found.admin?.role !== 'super_admin') {
+      if (ack) ack({ ok: false, error: 'Forbidden' });
+      return;
+    }
+    const cleanCode = sanitizeRoomCode(code);
+    const room = rooms.get(cleanCode);
+    if (!room || !room.spectatorIds || !room.spectatorIds.has(socket.id)) {
+      if (ack) ack({ ok: false, error: 'Not spectating room' });
+      return;
+    }
+    const target = room.players.find((p) => p.socketId === targetSocketId && !p.isBot && p.connected);
+    if (!target || !sdp) {
+      if (ack) ack({ ok: false, error: 'Target unavailable' });
+      return;
+    }
+    io.to(target.socketId).emit('webrtc_offer', {
+      fromSocketId: socket.id,
+      sdp,
+      code: room.code,
+      isSpectator: true,
+    });
+    if (ack) ack({ ok: true });
+  });
+
+  socket.on('admin_webrtc_answer', ({ token, targetSocketId, sdp, code } = {}, ack) => {
+    const found = db.getSession(String(token || '').trim());
+    if (!found || found.admin?.role !== 'super_admin') {
+      if (ack) ack({ ok: false, error: 'Forbidden' });
+      return;
+    }
+    const cleanCode = sanitizeRoomCode(code);
+    const room = rooms.get(cleanCode);
+    if (!room || !room.spectatorIds || !room.spectatorIds.has(socket.id)) return;
+    const target = room.players.find((p) => p.socketId === targetSocketId && !p.isBot && p.connected);
+    if (!target || !sdp) return;
+    io.to(target.socketId).emit('webrtc_answer', {
+      fromSocketId: socket.id,
+      sdp,
+      code: room.code,
+    });
+    if (ack) ack({ ok: true });
+  });
+
+  socket.on('admin_webrtc_ice', ({ token, targetSocketId, candidate, code } = {}) => {
+    const found = db.getSession(String(token || '').trim());
+    if (!found || found.admin?.role !== 'super_admin') return;
+    const cleanCode = sanitizeRoomCode(code);
+    const room = rooms.get(cleanCode);
+    if (!room || !room.spectatorIds || !room.spectatorIds.has(socket.id)) return;
+    const target = room.players.find((p) => p.socketId === targetSocketId && !p.isBot && p.connected);
+    if (!target || !candidate) return;
     io.to(target.socketId).emit('webrtc_ice', {
       fromSocketId: socket.id,
       candidate,
@@ -1414,19 +1478,39 @@ io.on('connection', (socket) => {
       if (ack) ack({ ok: false, error: 'Room not found or already closed.' });
       return;
     }
+    for (const r of rooms.values()) {
+      if (r.spectatorIds && r.spectatorIds.has(socket.id) && r.code !== cleanCode) {
+        r.spectatorIds.delete(socket.id);
+        io.to(r.code).emit('admin_media_stop', { spectatorSocketId: socket.id });
+      }
+    }
     for (const joined of socket.rooms) {
       if (typeof joined === 'string' && joined.startsWith('admin_watch:')) {
         socket.leave(joined);
       }
     }
+    if (!room.spectatorIds) room.spectatorIds = new Set();
+    room.spectatorIds.add(socket.id);
     socket.join(`admin_watch:${cleanCode}`);
     if (ack) ack({ ok: true, room: serializeRoom(room) });
   });
 
   socket.on('admin_unspectate_room', ({ code } = {}) => {
     if (code) {
-      socket.leave(`admin_watch:${sanitizeRoomCode(code)}`);
+      const cleanCode = sanitizeRoomCode(code);
+      const rm = rooms.get(cleanCode);
+      if (rm?.spectatorIds?.has(socket.id)) {
+        rm.spectatorIds.delete(socket.id);
+        io.to(rm.code).emit('admin_media_stop', { spectatorSocketId: socket.id });
+      }
+      socket.leave(`admin_watch:${cleanCode}`);
       return;
+    }
+    for (const rm of rooms.values()) {
+      if (rm.spectatorIds?.has(socket.id)) {
+        rm.spectatorIds.delete(socket.id);
+        io.to(rm.code).emit('admin_media_stop', { spectatorSocketId: socket.id });
+      }
     }
     for (const joined of socket.rooms) {
       if (typeof joined === 'string' && joined.startsWith('admin_watch:')) {
@@ -1463,6 +1547,12 @@ io.on('connection', (socket) => {
   });
 
   socket.on('disconnect', () => {
+    for (const rm of rooms.values()) {
+      if (rm.spectatorIds?.has(socket.id)) {
+        rm.spectatorIds.delete(socket.id);
+        io.to(rm.code).emit('admin_media_stop', { spectatorSocketId: socket.id });
+      }
+    }
     unbindSocketIdentity(socket);
     const found = findRoomBySocket(socket.id);
     if (!found) return;
