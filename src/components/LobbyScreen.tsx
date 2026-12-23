@@ -54,6 +54,8 @@ interface LobbyScreenProps {
   canClaimDaily: boolean;
   canSpinToday: boolean;
   connectionError?: string | null;
+  onClearConnectionError?: () => void;
+  pendingMatchLabel?: string | null;
   announcement?: string;
   maintenanceMode?: boolean;
 }
@@ -82,6 +84,8 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
   canClaimDaily,
   canSpinToday,
   connectionError,
+  onClearConnectionError,
+  pendingMatchLabel,
   announcement,
   maintenanceMode,
 }) => {
@@ -394,7 +398,10 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
           <div className="grid grid-cols-2 gap-4 sm:gap-5">
             <button
               type="button"
-              onClick={() => setActiveSheet('online')}
+              onClick={() => {
+                onClearConnectionError?.();
+                setActiveSheet('online');
+              }}
               className="ludo-gold-btn rounded-3xl p-4 sm:p-5 flex flex-col items-center justify-center gap-2.5 min-h-[132px]"
             >
               <div className="w-14 h-14 rounded-2xl bg-blue-950/60 border border-amber-300/40 flex items-center justify-center">
@@ -407,7 +414,10 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
 
             <button
               type="button"
-              onClick={() => setActiveSheet('friends')}
+              onClick={() => {
+                onClearConnectionError?.();
+                setActiveSheet('friends');
+              }}
               className="ludo-gold-btn rounded-3xl p-4 sm:p-5 flex flex-col items-center justify-center gap-2.5 min-h-[132px]"
             >
               <div className="w-14 h-14 rounded-2xl bg-blue-950/60 border border-amber-300/40 flex items-center justify-center">
@@ -502,8 +512,9 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
           <div className="w-full max-w-md rounded-3xl ludo-pod-frame p-6 relative">
             <button
               type="button"
+              disabled={Boolean(pendingMatchLabel)}
               onClick={() => setActiveSheet('none')}
-              className="absolute top-4 right-4 w-8 h-8 rounded-full bg-blue-950 text-blue-200 hover:text-white font-bold"
+              className="absolute top-4 right-4 w-8 h-8 rounded-full bg-blue-950 text-blue-200 hover:text-white disabled:opacity-40 font-bold"
             >
               ✕
             </button>
@@ -643,14 +654,17 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
 
                 <button
                   type="button"
-                  disabled={roomType === 'video' && videoPasskey.trim().length === 0}
+                  disabled={Boolean(pendingMatchLabel) || (roomType === 'video' && videoPasskey.trim().length === 0)}
                   onClick={() => {
                     onCreateFriendRoom(playerCount, roomType, videoPasskey.trim(), profile.boardTheme || 'classic');
-                    setActiveSheet('none');
                   }}
-                  className="w-full py-3.5 rounded-2xl bg-gradient-to-b from-emerald-400 to-emerald-600 disabled:opacity-45 border-2 border-amber-300 text-slate-950 font-extrabold text-base shadow-lg hover:brightness-105 transition"
+                  className="w-full py-3.5 rounded-2xl bg-gradient-to-b from-emerald-400 to-emerald-600 disabled:opacity-60 border-2 border-amber-300 text-slate-950 font-extrabold text-base shadow-lg hover:brightness-105 transition"
                 >
-                  {roomType === 'video' ? 'Create Video Call Room' : 'Create Private Room'}
+                  {pendingMatchLabel
+                    ? pendingMatchLabel
+                    : roomType === 'video'
+                      ? 'Create Video Call Room'
+                      : 'Create Private Room'}
                 </button>
 
                 <div className="relative flex items-center justify-center my-1">
@@ -670,31 +684,46 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                   />
                   <button
                     type="button"
-                    disabled={joinCode.trim().length < 4}
+                    disabled={Boolean(pendingMatchLabel) || joinCode.trim().length < 4}
                     onClick={() => {
                       onJoinFriendRoom(joinCode.trim(), videoPasskey.trim() || undefined);
-                      setActiveSheet('none');
                     }}
-                    className="px-5 py-2.5 rounded-xl bg-amber-400 disabled:opacity-40 text-slate-950 font-extrabold text-sm hover:bg-amber-300 transition"
+                    className="px-5 py-2.5 rounded-xl bg-amber-400 disabled:opacity-50 text-slate-950 font-extrabold text-sm hover:bg-amber-300 transition"
                   >
-                    Join
+                    {pendingMatchLabel ? '...' : 'Join'}
                   </button>
                 </div>
+                {connectionError && (
+                  <div className="px-3 py-2 rounded-xl bg-red-500/20 border border-red-400/50 text-xs font-bold text-red-200 text-center">
+                    {connectionError}
+                  </div>
+                )}
               </div>
             ) : (
-              <button
-                type="button"
-                onClick={() => {
-                  const chosenTheme = profile.boardTheme || 'classic';
-                  if (activeSheet === 'online') onPlayOnline(playerCount === 3 ? 4 : playerCount, chosenTheme);
-                  if (activeSheet === 'computer') onStartComputer(playerCount, chosenTheme);
-                  if (activeSheet === 'passplay') onStartPassPlay(playerCount, chosenTheme);
-                  setActiveSheet('none');
-                }}
-                className="w-full py-3.5 rounded-2xl bg-gradient-to-b from-amber-300 to-amber-500 border-2 border-yellow-100 text-slate-950 font-extrabold text-base shadow-lg hover:brightness-105 transition"
-              >
-                Start Match Now
-              </button>
+              <div className="space-y-3">
+                <button
+                  type="button"
+                  disabled={Boolean(pendingMatchLabel)}
+                  onClick={() => {
+                    const chosenTheme = profile.boardTheme || 'classic';
+                    if (activeSheet === 'online') {
+                      onPlayOnline(playerCount === 3 ? 4 : playerCount, chosenTheme);
+                      return;
+                    }
+                    if (activeSheet === 'computer') onStartComputer(playerCount, chosenTheme);
+                    if (activeSheet === 'passplay') onStartPassPlay(playerCount, chosenTheme);
+                    setActiveSheet('none');
+                  }}
+                  className="w-full py-3.5 rounded-2xl bg-gradient-to-b from-amber-300 to-amber-500 disabled:opacity-70 border-2 border-yellow-100 text-slate-950 font-extrabold text-base shadow-lg hover:brightness-105 transition"
+                >
+                  {pendingMatchLabel || 'Start Match Now'}
+                </button>
+                {activeSheet === 'online' && connectionError && (
+                  <div className="px-3 py-2 rounded-xl bg-red-500/20 border border-red-400/50 text-xs font-bold text-red-200 text-center">
+                    {connectionError}
+                  </div>
+                )}
+              </div>
             )}
           </div>
         </div>

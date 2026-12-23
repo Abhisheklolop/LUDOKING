@@ -16,6 +16,8 @@ interface WaitingRoomModalProps {
   localVideoStream?: MediaStream | null;
   onToggleMic: () => void;
   onToggleCamera?: () => void;
+  isStarting?: boolean;
+  startingLabel?: string | null;
   onStartMatch: (fillWithBots: boolean) => void;
   onLeave: () => void;
 }
@@ -30,6 +32,8 @@ export const WaitingRoomModal: React.FC<WaitingRoomModalProps> = ({
   localVideoStream,
   onToggleMic,
   onToggleCamera,
+  isStarting = false,
+  startingLabel = null,
   onStartMatch,
   onLeave,
 }) => {
@@ -234,21 +238,23 @@ export const WaitingRoomModal: React.FC<WaitingRoomModalProps> = ({
               {room.players.length >= 2 && (
                 <button
                   type="button"
+                  disabled={isStarting}
                   onClick={() => onStartMatch(false)}
-                  className="flex-1 py-3 px-4 rounded-2xl bg-gradient-to-b from-amber-300 to-amber-500 border-2 border-yellow-100 text-slate-950 font-extrabold text-sm flex items-center justify-center gap-1.5 shadow-lg hover:brightness-105"
+                  className="flex-1 py-3 px-4 rounded-2xl bg-gradient-to-b from-amber-300 to-amber-500 disabled:opacity-65 border-2 border-yellow-100 text-slate-950 font-extrabold text-sm flex items-center justify-center gap-1.5 shadow-lg hover:brightness-105"
                 >
                   <Play className="w-4 h-4 fill-current" />
-                  Start ({room.players.length}P)
+                  {isStarting ? startingLabel || 'Starting...' : `Start (${room.players.length}P)`}
                 </button>
               )}
               {room.players.length < room.maxPlayers && (
                 <button
                   type="button"
+                  disabled={isStarting}
                   onClick={() => onStartMatch(true)}
-                  className="flex-1 py-3 px-4 rounded-2xl bg-gradient-to-b from-emerald-400 to-emerald-600 border-2 border-amber-300 text-slate-950 font-extrabold text-sm flex items-center justify-center gap-1.5 shadow-lg hover:brightness-105"
+                  className="flex-1 py-3 px-4 rounded-2xl bg-gradient-to-b from-emerald-400 to-emerald-600 disabled:opacity-65 border-2 border-amber-300 text-slate-950 font-extrabold text-sm flex items-center justify-center gap-1.5 shadow-lg hover:brightness-105"
                 >
                   <Play className="w-4 h-4 fill-current" />
-                  Start + Bots
+                  {isStarting ? startingLabel || 'Starting...' : 'Start + Bots'}
                 </button>
               )}
             </div>

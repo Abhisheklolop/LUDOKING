@@ -119,6 +119,7 @@ export function App() {
   const [bannerToast, setBannerToast] = useState<string | null>(null);
   const [captureFlashCell, setCaptureFlashCell] = useState<{ row: number; col: number; key: number } | null>(null);
   const [connectionError, setConnectionError] = useState<string | null>(null);
+  const [pendingMatchLabel, setPendingMatchLabel] = useState<string | null>(null);
 
   const [modal, setModal] = useState<'none' | 'daily' | 'shop' | 'avatars' | 'stats' | 'settings' | 'feedback'>('none');
   const [verifiedVideoPasskey, setVerifiedVideoPasskey] = useState<string | null>(null);
@@ -126,6 +127,7 @@ export function App() {
   const [passkeyModalInput, setPasskeyModalInput] = useState('');
 
   const socketRef = useRef<ReturnType<typeof io> | P2PRoomClient | null>(null);
+  const pendingTimerRef = useRef<number | null>(null);
   const localTurnTimerRef = useRef<number | null>(null);
   const localBotTimerRef = useRef<number | null>(null);
   const localRollTimerRef = useRef<number | null>(null);
@@ -349,6 +351,11 @@ export function App() {
     socketRef.current = socket;
 
     socket.on('connect_error', () => {
+      if (pendingTimerRef.current) {
+        window.clearTimeout(pendingTimerRef.current);
+        pendingTimerRef.current = null;
+      }
+      setPendingMatchLabel(null);
       setConnectionError(
         !useBackend
           ? 'Peer connection interrupted. Check your internet connection or ask the host to recreate the room.'
@@ -365,6 +372,11 @@ export function App() {
     });
 
     socket.on('room_state', (serverRoom: RoomState) => {
+      if (pendingTimerRef.current) {
+        window.clearTimeout(pendingTimerRef.current);
+        pendingTimerRef.current = null;
+      }
+      setPendingMatchLabel(null);
       setRoom(serverRoom);
     });
 
@@ -908,9 +920,35 @@ export function App() {
     startLocalTurnTimer(newRoom);
   };
 
+  const beginPendingMatch = useCallback((label: string) => {
+    if (pendingTimerRef.current) {
+      window.clearTimeout(pendingTimerRef.current);
+    }
+    setPendingMatchLabel(label);
+    pendingTimerRef.current = window.setTimeout(() => {
+      pendingTimerRef.current = null;
+      setPendingMatchLabel(null);
+    }, 15000);
+  }, []);
+
+  const clearPendingMatch = useCallback(() => {
+    if (pendingTimerRef.current) {
+      window.clearTimeout(pendingTimerRef.current);
+      pendingTimerRef.current = null;
+    }
+    setPendingMatchLabel(null);
+  }, []);
+
+  // Pre-warm Socket.IO connection on mount so clicking Play Online / Friends joins without cold-start delay
+  useEffect(() => {
+    if (isAdminRoute || !profile.identitySet || !hasBackendServer()) return;
+    ensureSocket();
+  }, [ensureSocket, isAdminRoute, profile.identitySet]);
+
   const handlePlayOnline = (playerCount: 2 | 4, themeId?: string) => {
     const s = ensureSocket();
     setConnectionError(null);
+    beginPendingMatch('Joining online match...');
     s.emit(
       'find_online_match',
       {
@@ -923,6 +961,7 @@ export function App() {
         themeId: themeId || profile.boardTheme || DEFAULT_THEME_ID,
       },
       (res: { ok: boolean; room?: RoomState; seatToken?: string; error?: string }) => {
+        clearPendingMatch();
         if (res?.ok && res.room) {
           storeSeatToken(res.room.code, res.seatToken);
           setRoom(res.room);
@@ -939,6 +978,7 @@ export function App() {
   ) => {
     const s = ensureSocket();
     setConnectionError(null);
+    beginPendingMatch(roomType === 'video' ? 'Creating video room...' : 'Creating private room...');
     s.emit(
       'create_room',
       {
@@ -954,6 +994,7 @@ export function App() {
         themeId: themeId || profile.boardTheme || DEFAULT_THEME_ID,
       },
       (res: { ok: boolean; room?: RoomState; seatToken?: string; error?: string }) => {
+        clearPendingMatch();
         if (res?.ok && res.room) {
           storeSeatToken(res.room.code, res.seatToken);
           setRoom(res.room);
@@ -965,6 +1006,7 @@ export function App() {
   const handleJoinFriendRoom = (code: string, passkey?: string) => {
     const s = ensureSocket();
     setConnectionError(null);
+    beginPendingMatch(`Joining room ${code.toUpperCase()}...`);
     s.emit(
       'join_room',
       {
@@ -978,6 +1020,7 @@ export function App() {
         passkey,
       },
       (res: { ok: boolean; room?: RoomState; seatToken?: string; error?: string; requiresPasskey?: boolean }) => {
+        clearPendingMatch();
         if (res?.ok && res.room) {
           storeSeatToken(res.room.code, res.seatToken);
           setPasskeyPrompt(null);
@@ -1006,6 +1049,7 @@ export function App() {
     });
 
   const handleLeaveRoom = () => {
+    clearPendingMatch();
     clearLocalTimers();
     if (stepIntervalRef.current) {
       window.clearInterval(stepIntervalRef.current);
@@ -1323,8 +1367,18 @@ export function App() {
         localVideoStream={voice.localVideoStream}
         onToggleMic={voice.toggleMic}
         onToggleCamera={voice.toggleCamera}
+        isStarting={Boolean(pendingMatchLabel)}
+        startingLabel={pendingMatchLabel}
         onStartMatch={(fillWithBots) => {
-          socketRef.current?.emit('start_match', { code: room.code, fillWithBots });
+          beginPendingMatch('Starting match...');
+          socketRef.current?.emit(
+            'start_match',
+            { code: room.code, fillWithBots },
+            (res?: { ok: boolean; error?: string }) => {
+              clearPendingMatch();
+              if (res && !res.ok && res.error) setConnectionError(res.error);
+            }
+          );
         }}
         onLeave={handleLeaveRoom}
       />
@@ -1515,6 +1569,8 @@ export function App() {
         canClaimDaily={canClaimDaily}
         canSpinToday={canSpinToday}
         connectionError={connectionError}
+        onClearConnectionError={() => setConnectionError(null)}
+        pendingMatchLabel={pendingMatchLabel}
         announcement={serverConfig?.announcement}
         maintenanceMode={serverConfig?.maintenanceMode}
       />

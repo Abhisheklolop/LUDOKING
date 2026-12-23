@@ -230,7 +230,13 @@ const MULTI_OFFSETS: Record<number, [number, number][]> = {
   4: [[-0.2, -0.2], [0.2, -0.2], [-0.2, 0.2], [0.2, 0.2]],
 };
 
-export const LudoBoard: React.FC<LudoBoardProps> = ({
+const BOARD_CELLS = Array.from({ length: 225 }, (_, idx) => {
+  const r = Math.floor(idx / 15);
+  const c = idx % 15;
+  return { idx, r, c, cell: getCellType(r, c) };
+});
+
+const LudoBoardComponent: React.FC<LudoBoardProps> = ({
   activeColors,
   tokens,
   turnColor,
@@ -243,8 +249,80 @@ export const LudoBoard: React.FC<LudoBoardProps> = ({
   themeConfig,
   rotationDeg = 0,
 }) => {
-  const visuals = getArenaThemeVisuals(themeId, themeConfig);
+  const visuals = useMemo(() => getArenaThemeVisuals(themeId, themeConfig), [themeId, themeConfig]);
   const isDarkTheme = visuals.isDarkTrack;
+
+  const classicGridLayer = useMemo(() => {
+    if (visuals.boardArtUrl) return null;
+    return (
+      <div
+        className="grid grid-cols-15 grid-rows-15 w-full h-full"
+        style={{ gridTemplateColumns: 'repeat(15, minmax(0, 1fr))', gridTemplateRows: 'repeat(15, minmax(0, 1fr))' }}
+      >
+        {BOARD_CELLS.map(({ idx, cell }) => {
+          if (cell.kind === 'yard' || cell.kind === 'center') {
+            return <div key={idx} className="pointer-events-none" />;
+          }
+
+          let bg = visuals.trackLightBg;
+          let textColor = isDarkTheme ? '#cbd5e1' : '#64748b';
+          if (cell.kind === 'stretch' || cell.kind === 'start') {
+            bg = visuals.isClassic
+              ? COLOR_META[cell.color!].hex
+              : visuals.yardColors[cell.color!].trackBg;
+            textColor = '#ffffff';
+          }
+
+          return (
+            <div
+              key={idx}
+              className="border-[0.5px] flex items-center justify-center relative"
+              style={{ backgroundColor: bg, color: textColor, borderColor: visuals.trackBorderColor }}
+            >
+              {cell.kind === 'star' && visuals.safeMarkerKind === 'star' && (
+                <Star
+                  className="w-[62%] h-[62%] stroke-[1.75]"
+                  style={{
+                    color: visuals.safeStarColor,
+                    fill: visuals.isClassic ? 'rgba(226,232,240,0.7)' : 'rgba(255,255,255,0.28)',
+                  }}
+                />
+              )}
+              {cell.kind === 'star' && visuals.safeMarkerKind === 'frost' && (
+                <Snowflake className="w-[62%] h-[62%] stroke-[2]" style={{ color: visuals.safeStarColor }} />
+              )}
+              {cell.kind === 'star' && visuals.safeMarkerKind === 'skull' && (
+                <Skull className="w-[58%] h-[58%] stroke-[2]" style={{ color: '#451a1a', fill: '#f5ead6' }} />
+              )}
+              {cell.kind === 'star' && visuals.safeMarkerKind === 'cyber' && (
+                <Star className="w-[62%] h-[62%] stroke-[1.8]" style={{ color: '#facc15', fill: 'rgba(250,204,21,0.3)' }} />
+              )}
+              {cell.kind === 'star' && visuals.safeMarkerKind === 'alpine' && (
+                <Star className="w-[60%] h-[60%] stroke-[1.8]" style={{ color: '#475569', fill: 'rgba(148,163,184,0.45)' }} />
+              )}
+              {cell.kind === 'start' && (
+                <span className="text-[10px] sm:text-xs font-black leading-none drop-shadow">
+                  {START_ARROWS[cell.color!]}
+                </span>
+              )}
+              {cell.kind === 'entry' && (
+                <span
+                  className="text-[10px] sm:text-xs font-black leading-none"
+                  style={{
+                    color: visuals.isClassic
+                      ? COLOR_META[cell.color!].hex
+                      : visuals.yardColors[cell.color!].trackBg,
+                  }}
+                >
+                  {cell.arrow}
+                </span>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    );
+  }, [isDarkTheme, visuals]);
 
   // Compute displayed token positions (applying active step-by-step animation!)
   const positionedTokens = useMemo(() => {
@@ -343,6 +421,7 @@ export const LudoBoard: React.FC<LudoBoardProps> = ({
           <img
             src={visuals.boardArtUrl}
             alt={`${themeId} board`}
+            decoding="async"
             className="w-full h-full object-fill block select-none pointer-events-none"
             draggable={false}
           />
@@ -392,10 +471,10 @@ export const LudoBoard: React.FC<LudoBoardProps> = ({
               </div>
             )}
 
-            {/* All Themed Corks / Tokens */}
+            {/* All Themed Corks / Tokens (GPU-composited translate3d for zero-jank movement) */}
             {positionedTokens.map((t) => {
-              const topPct = ((t.row + t.offsetRow + 0.5) / 15) * 100;
-              const leftPct = ((t.col + t.offsetCol + 0.5) / 15) * 100;
+              const xPct = (t.col + t.offsetCol) * 100;
+              const yPct = (t.row + t.offsetRow) * 100;
 
               return (
                 <button
@@ -407,20 +486,24 @@ export const LudoBoard: React.FC<LudoBoardProps> = ({
                   }}
                   aria-label={`${t.color} cork ${t.tokenIndex + 1}`}
                   style={{
-                    top: `${topPct}%`,
-                    left: `${leftPct}%`,
-                    transition: 'top 125ms linear, left 125ms linear, transform 120ms ease',
+                    top: 0,
+                    left: 0,
+                    width: '6.6667%',
+                    height: '6.6667%',
+                    transform: `translate3d(${xPct}%, ${yPct}%, 0)`,
+                    transition: 'transform 125ms linear',
+                    willChange: t.isAnimating ? 'transform' : undefined,
                   }}
-                  className={`absolute -translate-x-1/2 -translate-y-1/2 w-[6.6%] h-[6.6%] flex items-center justify-center focus:outline-none ${
+                  className={`absolute flex items-center justify-center focus:outline-none ${
                     t.isAnimating
                       ? 'z-40'
                       : t.isMovable
-                        ? 'z-30 cursor-pointer hover:scale-125'
+                        ? 'z-30 cursor-pointer'
                         : 'z-20 cursor-default'
                   }`}
                 >
                   {t.isMovable && (
-                    <span className="absolute -inset-1.5 rounded-full border-2 border-amber-300 bg-amber-300/35 animate-ping pointer-events-none" />
+                    <span className="absolute -inset-1 rounded-full border-2 border-amber-300 bg-amber-300/30 animate-pulse pointer-events-none" />
                   )}
 
                   <div
@@ -431,8 +514,8 @@ export const LudoBoard: React.FC<LudoBoardProps> = ({
                     style={{
                       transform: `scale(${t.scale}) rotate(${-rotationDeg}deg)`,
                       filter: t.isAnimating
-                        ? 'drop-shadow(0 8px 6px rgba(0,0,0,0.55))'
-                        : 'drop-shadow(0 3px 3px rgba(0,0,0,0.5))',
+                        ? 'drop-shadow(0 6px 4px rgba(0,0,0,0.48))'
+                        : 'drop-shadow(0 2px 2px rgba(0,0,0,0.42))',
                     }}
                   >
                     {renderThemedPawnSvg(visuals.pawnStyle, t.color)}
@@ -458,74 +541,8 @@ export const LudoBoard: React.FC<LudoBoardProps> = ({
         className="relative w-full h-full rounded-xl overflow-hidden border-2 border-slate-800/80 transition-transform duration-300"
         style={{ transform: `rotate(${rotationDeg}deg)` }}
       >
-        {/* 15x15 Track & Home Stretch Grid */}
-        <div className="grid grid-cols-15 grid-rows-15 w-full h-full" style={{ gridTemplateColumns: 'repeat(15, minmax(0, 1fr))', gridTemplateRows: 'repeat(15, minmax(0, 1fr))' }}>
-          {Array.from({ length: 225 }).map((_, idx) => {
-            const r = Math.floor(idx / 15);
-            const c = idx % 15;
-            const cell = getCellType(r, c);
-
-            if (cell.kind === 'yard' || cell.kind === 'center') {
-              return <div key={idx} className="pointer-events-none" />;
-            }
-
-            let bg = visuals.trackLightBg;
-            let textColor = isDarkTheme ? '#cbd5e1' : '#64748b';
-            if (cell.kind === 'stretch' || cell.kind === 'start') {
-              bg = visuals.isClassic
-                ? COLOR_META[cell.color!].hex
-                : visuals.yardColors[cell.color!].trackBg;
-              textColor = '#ffffff';
-            }
-
-            return (
-              <div
-                key={idx}
-                className="border-[0.5px] flex items-center justify-center relative"
-                style={{ backgroundColor: bg, color: textColor, borderColor: visuals.trackBorderColor }}
-              >
-                {cell.kind === 'star' && visuals.safeMarkerKind === 'star' && (
-                  <Star
-                    className="w-[62%] h-[62%] stroke-[1.75]"
-                    style={{
-                      color: visuals.safeStarColor,
-                      fill: visuals.isClassic ? 'rgba(226,232,240,0.7)' : 'rgba(255,255,255,0.28)',
-                    }}
-                  />
-                )}
-                {cell.kind === 'star' && visuals.safeMarkerKind === 'frost' && (
-                  <Snowflake className="w-[62%] h-[62%] stroke-[2]" style={{ color: visuals.safeStarColor }} />
-                )}
-                {cell.kind === 'star' && visuals.safeMarkerKind === 'skull' && (
-                  <Skull className="w-[58%] h-[58%] stroke-[2]" style={{ color: '#451a1a', fill: '#f5ead6' }} />
-                )}
-                {cell.kind === 'star' && visuals.safeMarkerKind === 'cyber' && (
-                  <Star className="w-[62%] h-[62%] stroke-[1.8]" style={{ color: '#facc15', fill: 'rgba(250,204,21,0.3)' }} />
-                )}
-                {cell.kind === 'star' && visuals.safeMarkerKind === 'alpine' && (
-                  <Star className="w-[60%] h-[60%] stroke-[1.8]" style={{ color: '#475569', fill: 'rgba(148,163,184,0.45)' }} />
-                )}
-                {cell.kind === 'start' && (
-                  <span className="text-[10px] sm:text-xs font-black leading-none drop-shadow">
-                    {START_ARROWS[cell.color!]}
-                  </span>
-                )}
-                {cell.kind === 'entry' && (
-                  <span
-                    className="text-[10px] sm:text-xs font-black leading-none"
-                    style={{
-                      color: visuals.isClassic
-                        ? COLOR_META[cell.color!].hex
-                        : visuals.yardColors[cell.color!].trackBg,
-                    }}
-                  >
-                    {cell.arrow}
-                  </span>
-                )}
-              </div>
-            );
-          })}
-        </div>
+        {/* 15x15 Track & Home Stretch Grid (memoized static layer) */}
+        {classicGridLayer}
 
         {/* 4 Colored 6x6 Home Yards Overlay */}
         {(
@@ -731,10 +748,10 @@ export const LudoBoard: React.FC<LudoBoardProps> = ({
           </div>
         )}
 
-        {/* All Corks / Tokens */}
+        {/* All Corks / Tokens (GPU-composited translate3d for zero-jank movement) */}
         {positionedTokens.map((t) => {
-          const topPct = ((t.row + t.offsetRow + 0.5) / 15) * 100;
-          const leftPct = ((t.col + t.offsetCol + 0.5) / 15) * 100;
+          const xPct = (t.col + t.offsetCol) * 100;
+          const yPct = (t.row + t.offsetRow) * 100;
 
           return (
             <button
@@ -746,21 +763,25 @@ export const LudoBoard: React.FC<LudoBoardProps> = ({
               }}
               aria-label={`${t.color} cork ${t.tokenIndex + 1}`}
               style={{
-                top: `${topPct}%`,
-                left: `${leftPct}%`,
-                transition: 'top 125ms linear, left 125ms linear, transform 120ms ease',
+                top: 0,
+                left: 0,
+                width: '6.6667%',
+                height: '6.6667%',
+                transform: `translate3d(${xPct}%, ${yPct}%, 0)`,
+                transition: 'transform 125ms linear',
+                willChange: t.isAnimating ? 'transform' : undefined,
               }}
-              className={`absolute -translate-x-1/2 -translate-y-1/2 w-[6.6%] h-[6.6%] flex items-center justify-center focus:outline-none ${
+              className={`absolute flex items-center justify-center focus:outline-none ${
                 t.isAnimating
                   ? 'z-40'
                   : t.isMovable
-                    ? 'z-30 cursor-pointer hover:scale-125'
+                    ? 'z-30 cursor-pointer'
                     : 'z-20 cursor-default'
               }`}
             >
               {/* Movable Halo Ring */}
               {t.isMovable && (
-                <span className="absolute -inset-1.5 rounded-full border-2 border-amber-300 bg-amber-300/30 animate-ping pointer-events-none" />
+                <span className="absolute -inset-1 rounded-full border-2 border-amber-300 bg-amber-300/30 animate-pulse pointer-events-none" />
               )}
 
               {/* Hop Animation Wrapper keyed by step index for box-by-box bounce */}
@@ -772,8 +793,8 @@ export const LudoBoard: React.FC<LudoBoardProps> = ({
                 style={{
                   transform: `scale(${t.scale}) rotate(${-rotationDeg}deg)`,
                   filter: t.isAnimating
-                    ? 'drop-shadow(0 8px 6px rgba(0,0,0,0.48))'
-                    : 'drop-shadow(0 3px 3px rgba(0,0,0,0.42))',
+                    ? 'drop-shadow(0 6px 4px rgba(0,0,0,0.45))'
+                    : 'drop-shadow(0 2px 2px rgba(0,0,0,0.38))',
                 }}
               >
                 {renderThemedPawnSvg(visuals.pawnStyle, t.color)}
@@ -785,3 +806,5 @@ export const LudoBoard: React.FC<LudoBoardProps> = ({
     </div>
   );
 };
+
+export const LudoBoard = React.memo(LudoBoardComponent);

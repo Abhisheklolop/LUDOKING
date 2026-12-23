@@ -40,6 +40,8 @@ import { ChatDrawer } from './ChatDrawer';
 import { PodiumModal } from './RetentionModals';
 import { AvatarDisplay } from './AvatarDisplay';
 
+const EMPTY_TOKEN_IDS: number[] = [];
+
 interface GameArenaProps {
   room: RoomState;
   myPlayerId: string;
@@ -117,25 +119,13 @@ export const GameArena: React.FC<GameArenaProps> = ({
   const [giftTargetColor, setGiftTargetColor] = useState<PlayerColor | null>(null);
   const [quickChatOpen, setQuickChatOpen] = useState(false);
   const [copiedCode, setCopiedCode] = useState(false);
-  const [nowMs, setNowMs] = useState(Date.now());
   const prevMsgCountRef = useRef(room.chatHistory.length);
-  const lastTickSecRef = useRef<number | null>(null);
 
-  // Sync clock offset between server & client for accurate 15s countdown
-  const clockOffsetRef = useRef(0);
-  useEffect(() => {
-    if (room.serverNow) {
-      clockOffsetRef.current = room.serverNow - Date.now();
-    }
-  }, [room.serverNow]);
-
-  // 100ms ticker for crisp 15s ring animation
-  useEffect(() => {
-    const id = window.setInterval(() => {
-      setNowMs(Date.now() + clockOffsetRef.current);
-    }, 100);
-    return () => window.clearInterval(id);
-  }, []);
+  // Sync clock offset between server & client for accurate 15s countdown without re-rendering GameArena every 100ms
+  const clockOffsetMs = useMemo(
+    () => (room.serverNow ? room.serverNow - Date.now() : 0),
+    [room.serverNow]
+  );
 
   // Unread chat badge counter
   useEffect(() => {
@@ -148,28 +138,24 @@ export const GameArena: React.FC<GameArenaProps> = ({
   }, [chatOpen, room.chatHistory.length]);
 
   const effectiveTurnMs = room.turnDurationMs || TURN_DURATION_MS;
-  const timeRemainingMs = useMemo(() => {
-    if (!room.turnDeadline || room.status !== 'playing') return effectiveTurnMs;
-    return Math.max(0, room.turnDeadline - nowMs);
-  }, [effectiveTurnMs, nowMs, room.status, room.turnDeadline]);
 
-  const timeRemainingSec = timeRemainingMs / 1000;
-  const timerPct = timeRemainingMs / effectiveTurnMs;
-
-  // Tick warning sound on last 3 seconds
+  // Schedule tick warning sound on last 3 seconds without per-100ms state updates
   useEffect(() => {
-    if (room.status !== 'playing' || room.phase === 'ANIMATING') {
-      lastTickSecRef.current = null;
+    if (room.status !== 'playing' || room.phase === 'ANIMATING' || !room.turnDeadline) {
       return;
     }
-    const secCeil = Math.ceil(timeRemainingSec);
-    if (secCeil >= 1 && secCeil <= 3 && lastTickSecRef.current !== secCeil) {
-      lastTickSecRef.current = secCeil;
-      soundEngine.playTimerTick();
-    } else if (secCeil > 3) {
-      lastTickSecRef.current = null;
+    const remMs = room.turnDeadline - (Date.now() + clockOffsetMs);
+    const timers: number[] = [];
+    for (const sec of [3, 2, 1]) {
+      const delay = remMs - sec * 1000;
+      if (delay >= 0) {
+        timers.push(window.setTimeout(() => soundEngine.playTimerTick(), delay));
+      }
     }
-  }, [room.phase, room.status, timeRemainingSec]);
+    return () => {
+      timers.forEach((id) => window.clearTimeout(id));
+    };
+  }, [clockOffsetMs, room.phase, room.status, room.turnDeadline]);
 
   const playerByColor = useMemo(() => {
     const map: Partial<Record<PlayerColor, (typeof room.players)[number]>> = {};
@@ -194,7 +180,7 @@ export const GameArena: React.FC<GameArenaProps> = ({
   }, [activePlayer, myPlayer, room.mode, room.phase, room.status, room.turnColor]);
 
   const movableTokenIds = useMemo(() => {
-    if (!isMyTurnToAct || room.phase !== 'MOVE' || !room.diceValue) return [];
+    if (!isMyTurnToAct || room.phase !== 'MOVE' || !room.diceValue) return EMPTY_TOKEN_IDS;
     return getMovableTokenIds(room.tokens[room.turnColor], room.diceValue);
   }, [isMyTurnToAct, room.diceValue, room.phase, room.tokens, room.turnColor]);
 
@@ -286,8 +272,9 @@ export const GameArena: React.FC<GameArenaProps> = ({
         color={color}
         side={side}
         isTurn={isTurn}
-        timeRemainingSec={isTurn ? timeRemainingSec : 15}
-        timerPct={isTurn ? timerPct : 1}
+        turnDeadline={isTurn ? room.turnDeadline : null}
+        turnDurationMs={effectiveTurnMs}
+        clockOffsetMs={clockOffsetMs}
         diceValue={isTurn ? room.diceValue : null}
         isRolling={isTurn && isRolling}
         canRoll={isTurn && isMyTurnToAct && room.phase === 'ROLL' && !isRolling}
@@ -324,6 +311,7 @@ export const GameArena: React.FC<GameArenaProps> = ({
             src={visuals.backdropUrl}
             alt=""
             aria-hidden="true"
+            decoding="async"
             className="absolute inset-0 w-full h-full object-cover object-center pointer-events-none select-none z-0"
           />
           <div className="absolute inset-0 bg-slate-950/15 pointer-events-none z-0" />

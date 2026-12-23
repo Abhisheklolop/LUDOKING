@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Mic, MicOff, Bot, Video } from 'lucide-react';
 import type { GiftEvent, PlayerColor, PlayerInfo } from '../types/game';
 import { Dice3D } from './Dice3D';
@@ -10,8 +10,9 @@ interface PlayerPodProps {
   color: PlayerColor;
   side: 'left' | 'right';
   isTurn: boolean;
-  timeRemainingSec: number;
-  timerPct: number;
+  turnDeadline?: number | null;
+  turnDurationMs?: number;
+  clockOffsetMs?: number;
   diceValue: number | null;
   isRolling: boolean;
   canRoll: boolean;
@@ -25,6 +26,78 @@ interface PlayerPodProps {
   themeId?: string;
   themeConfig?: { customBackdrop?: string; borderColor?: string; frameColor?: string } | null;
 }
+
+function useTurnTimerValues(
+  isTurn: boolean,
+  turnDeadline?: number | null,
+  turnDurationMs = 15000,
+  clockOffsetMs = 0
+) {
+  const [nowMs, setNowMs] = useState(() => Date.now() + clockOffsetMs);
+
+  useEffect(() => {
+    if (!isTurn || !turnDeadline) return;
+    setNowMs(Date.now() + clockOffsetMs);
+    const id = window.setInterval(() => {
+      setNowMs(Date.now() + clockOffsetMs);
+    }, 250);
+    return () => window.clearInterval(id);
+  }, [isTurn, turnDeadline, clockOffsetMs]);
+
+  if (!isTurn || !turnDeadline) {
+    return { sec: Math.ceil(turnDurationMs / 1000), pct: 1, urgent: false };
+  }
+  const remMs = Math.max(0, turnDeadline - nowMs);
+  const sec = remMs / 1000;
+  return {
+    sec,
+    pct: remMs / Math.max(1, turnDurationMs),
+    urgent: sec <= 4,
+  };
+}
+
+const TurnTimerRing: React.FC<{
+  turnDeadline?: number | null;
+  turnDurationMs: number;
+  clockOffsetMs: number;
+}> = ({ turnDeadline, turnDurationMs, clockOffsetMs }) => {
+  const { pct, urgent } = useTurnTimerValues(true, turnDeadline, turnDurationMs, clockOffsetMs);
+  const circumference = 2 * Math.PI * 22;
+  const strokeDashoffset = circumference * (1 - Math.max(0, Math.min(1, pct)));
+  const ringColor = urgent ? '#ef4444' : '#fde047';
+
+  return (
+    <circle
+      cx="25"
+      cy="25"
+      r="22"
+      fill="none"
+      stroke={ringColor}
+      strokeWidth="4"
+      strokeLinecap="round"
+      strokeDasharray={circumference}
+      strokeDashoffset={strokeDashoffset}
+      className="transition-[stroke-dashoffset] duration-200 ease-linear"
+    />
+  );
+};
+
+const TurnTimerBadge: React.FC<{
+  turnDeadline?: number | null;
+  turnDurationMs: number;
+  clockOffsetMs: number;
+}> = ({ turnDeadline, turnDurationMs, clockOffsetMs }) => {
+  const { sec, urgent } = useTurnTimerValues(true, turnDeadline, turnDurationMs, clockOffsetMs);
+  return (
+    <span
+      className={`mt-1 px-1.5 py-0.5 rounded text-[10px] font-extrabold leading-none ${
+        urgent ? 'bg-red-500 text-white animate-pulse' : 'bg-amber-400 text-slate-950'
+      }`}
+    >
+      {Math.ceil(sec)}s
+    </span>
+  );
+};
 
 const COLOR_ACCENT: Record<PlayerColor, string> = {
   red: '#ef4444',
@@ -41,13 +114,14 @@ const FLAG_MAP: Record<string, string> = {
   CA: '🇨🇦',
 };
 
-export const PlayerPod: React.FC<PlayerPodProps> = ({
+const PlayerPodComponent: React.FC<PlayerPodProps> = ({
   player,
   color,
   side,
   isTurn,
-  timeRemainingSec,
-  timerPct,
+  turnDeadline = null,
+  turnDurationMs = 15000,
+  clockOffsetMs = 0,
   diceValue,
   isRolling,
   canRoll,
@@ -63,6 +137,22 @@ export const PlayerPod: React.FC<PlayerPodProps> = ({
 }) => {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const visuals = getArenaThemeVisuals(themeId, themeConfig);
+  const [urgent, setUrgent] = useState(false);
+
+  useEffect(() => {
+    if (!isTurn || !turnDeadline) {
+      setUrgent(false);
+      return;
+    }
+    const remMs = turnDeadline - (Date.now() + clockOffsetMs);
+    if (remMs <= 4000) {
+      setUrgent(true);
+      return;
+    }
+    setUrgent(false);
+    const id = window.setTimeout(() => setUrgent(true), remMs - 4000);
+    return () => window.clearTimeout(id);
+  }, [isTurn, turnDeadline, clockOffsetMs]);
 
   useEffect(() => {
     const el = videoRef.current;
@@ -83,11 +173,6 @@ export const PlayerPod: React.FC<PlayerPodProps> = ({
       </div>
     );
   }
-
-  const urgent = isTurn && timeRemainingSec <= 4;
-  const ringColor = urgent ? '#ef4444' : isTurn ? '#fde047' : 'rgba(255,255,255,0.18)';
-  const circumference = 2 * Math.PI * 22;
-  const strokeDashoffset = circumference * (1 - Math.max(0, Math.min(1, timerPct)));
 
   const avatarBlock = (
     <div className="relative flex flex-col items-center">
@@ -135,17 +220,10 @@ export const PlayerPod: React.FC<PlayerPodProps> = ({
               strokeWidth="3.5"
             />
             {isTurn && (
-              <circle
-                cx="25"
-                cy="25"
-                r="22"
-                fill="none"
-                stroke={ringColor}
-                strokeWidth="4"
-                strokeLinecap="round"
-                strokeDasharray={circumference}
-                strokeDashoffset={strokeDashoffset}
-                className="transition-[stroke-dashoffset] duration-200 ease-linear"
+              <TurnTimerRing
+                turnDeadline={turnDeadline}
+                turnDurationMs={turnDurationMs}
+                clockOffsetMs={clockOffsetMs}
               />
             )}
           </svg>
@@ -229,13 +307,11 @@ export const PlayerPod: React.FC<PlayerPodProps> = ({
       />
       {/* 15s Numeric Countdown Badge */}
       {isTurn && (
-        <span
-          className={`mt-1 px-1.5 py-0.5 rounded text-[10px] font-extrabold leading-none ${
-            urgent ? 'bg-red-500 text-white animate-pulse' : 'bg-amber-400 text-slate-950'
-          }`}
-        >
-          {Math.ceil(timeRemainingSec)}s
-        </span>
+        <TurnTimerBadge
+          turnDeadline={turnDeadline}
+          turnDurationMs={turnDurationMs}
+          clockOffsetMs={clockOffsetMs}
+        />
       )}
     </div>
   );
@@ -277,3 +353,5 @@ export const PlayerPod: React.FC<PlayerPodProps> = ({
     </div>
   );
 };
+
+export const PlayerPod = React.memo(PlayerPodComponent);
