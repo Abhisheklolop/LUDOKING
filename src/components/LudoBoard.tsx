@@ -494,7 +494,7 @@ const LudoBoardComponent: React.FC<LudoBoardProps> = ({
                     transition: 'transform 125ms linear',
                     willChange: t.isAnimating ? 'transform' : undefined,
                   }}
-                  className={`absolute flex items-center justify-center focus:outline-none ${
+                  className={`group absolute flex items-center justify-center focus:outline-none ${
                     t.isAnimating
                       ? 'z-40'
                       : t.isMovable
@@ -503,13 +503,13 @@ const LudoBoardComponent: React.FC<LudoBoardProps> = ({
                   }`}
                 >
                   {t.isMovable && (
-                    <span className="absolute -inset-1 rounded-full border-2 border-amber-300 bg-amber-300/30 animate-pulse pointer-events-none" />
+                    <span className="absolute -inset-1.5 rounded-full border-2 border-amber-300 bg-amber-300/35 animate-ping pointer-events-none" />
                   )}
 
                   <div
                     key={t.isAnimating ? `step-${t.animStepKey}` : 'idle'}
-                    className={`w-full h-full flex items-center justify-center ${
-                      t.isAnimating ? 'scale-125 -translate-y-1.5' : ''
+                    className={`w-full h-full flex items-center justify-center transition-transform duration-150 ${
+                      t.isAnimating ? 'scale-125 -translate-y-1.5' : t.isMovable ? 'group-hover:scale-125' : ''
                     }`}
                     style={{
                       transform: `scale(${t.scale}) rotate(${-rotationDeg}deg)`,
@@ -771,7 +771,7 @@ const LudoBoardComponent: React.FC<LudoBoardProps> = ({
                 transition: 'transform 125ms linear',
                 willChange: t.isAnimating ? 'transform' : undefined,
               }}
-              className={`absolute flex items-center justify-center focus:outline-none ${
+              className={`group absolute flex items-center justify-center focus:outline-none ${
                 t.isAnimating
                   ? 'z-40'
                   : t.isMovable
@@ -781,14 +781,14 @@ const LudoBoardComponent: React.FC<LudoBoardProps> = ({
             >
               {/* Movable Halo Ring */}
               {t.isMovable && (
-                <span className="absolute -inset-1 rounded-full border-2 border-amber-300 bg-amber-300/30 animate-pulse pointer-events-none" />
+                <span className="absolute -inset-1.5 rounded-full border-2 border-amber-300 bg-amber-300/30 animate-ping pointer-events-none" />
               )}
 
               {/* Hop Animation Wrapper keyed by step index for box-by-box bounce */}
               <div
                 key={t.isAnimating ? `step-${t.animStepKey}` : 'idle'}
-                className={`w-full h-full flex items-center justify-center ${
-                  t.isAnimating ? 'scale-125 -translate-y-1.5' : ''
+                className={`w-full h-full flex items-center justify-center transition-transform duration-150 ${
+                  t.isAnimating ? 'scale-125 -translate-y-1.5' : t.isMovable ? 'group-hover:scale-125' : ''
                 }`}
                 style={{
                   transform: `scale(${t.scale}) rotate(${-rotationDeg}deg)`,

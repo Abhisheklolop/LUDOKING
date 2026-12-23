@@ -271,6 +271,20 @@ export function App() {
     }, duration);
   }, []);
 
+  const captureTimerRef = useRef<number | null>(null);
+  const triggerCaptureFlash = useCallback((row: number, col: number) => {
+    if (captureTimerRef.current) {
+      window.clearTimeout(captureTimerRef.current);
+      captureTimerRef.current = null;
+    }
+    const key = Date.now();
+    setCaptureFlashCell({ row, col, key });
+    captureTimerRef.current = window.setTimeout(() => {
+      captureTimerRef.current = null;
+      setCaptureFlashCell((curr) => (curr?.key === key ? null : curr));
+    }, 5000);
+  }, []);
+
   const triggerGiftPop = useCallback((gift: GiftEvent) => {
     soundEngine.playGiftPop();
     setActiveGifts((prev) => ({ ...prev, [gift.toColor]: gift }));
@@ -403,7 +417,7 @@ export function App() {
           if (evt.captures && evt.captures.length > 0) {
             soundEngine.playCapture();
             const pos = getTokenGridPos(evt.color, evt.tokenIndex, evt.toProgress);
-            setCaptureFlashCell({ row: pos.row, col: pos.col, key: Date.now() });
+            triggerCaptureFlash(pos.row, pos.col);
             showToast('CUT! Bonus Roll! 💥');
           } else if (evt.reachedHome) {
             soundEngine.playHomeReached();
@@ -533,7 +547,7 @@ export function App() {
     });
 
     return socket;
-  }, [runStepAnimation, showToast, triggerGiftPop, triggerSpeechBubble, updateProfile]);
+  }, [runStepAnimation, showToast, triggerCaptureFlash, triggerGiftPop, triggerSpeechBubble, updateProfile]);
 
   // Auto-join room from ?room=CODE invite URL once on mount
   useEffect(() => {
@@ -727,7 +741,7 @@ export function App() {
         if (transition.captures.length > 0) {
           soundEngine.playCapture();
           const pos = getTokenGridPos(curr.turnColor, tokenIndex, transition.toProgress);
-          setCaptureFlashCell({ row: pos.row, col: pos.col, key: Date.now() });
+          triggerCaptureFlash(pos.row, pos.col);
           showToast('CUT! Bonus Roll! 💥');
           if (curr.players.find((p) => p.color === curr.turnColor)?.playerId === profile.playerId) {
             updateProfile({ captures: loadProfile().captures + transition.captures.length });
@@ -1058,6 +1072,11 @@ export function App() {
       window.clearInterval(stepIntervalRef.current);
       stepIntervalRef.current = null;
     }
+    if (captureTimerRef.current) {
+      window.clearTimeout(captureTimerRef.current);
+      captureTimerRef.current = null;
+    }
+    setCaptureFlashCell(null);
     setIsRolling(false);
     setStepAnim(null);
     voice.stopMic();
