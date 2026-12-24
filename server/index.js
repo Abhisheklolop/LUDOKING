@@ -322,7 +322,7 @@ function serializeRoom(room) {
     status: room.status,
     activeColors: room.activeColors,
     players: room.players.map(sanitizePlayer),
-    tokens: room.tokens,
+    tokens: room.phase === 'ANIMATING' && room.preAnimTokens ? room.preAnimTokens : room.tokens,
     turnColor: room.turnColor,
     phase: room.phase,
     diceValue: room.diceValue,
@@ -617,6 +617,8 @@ function handleMove(room, player, tokenIndex) {
     }
   }
 
+  const preAnimTokens = JSON.parse(JSON.stringify(room.tokens || {}));
+  room.preAnimTokens = preAnimTokens;
   room.tokens = transition.tokens;
   room.rankings = transition.rankings;
   room.phase = 'ANIMATING';
@@ -643,6 +645,7 @@ function handleMove(room, player, tokenIndex) {
     (transition.reachedHome ? 320 : 0);
 
   room.animTimer = setTimeout(async () => {
+    room.preAnimTokens = null;
     if (transition.gameOver) {
       room.status = 'finished';
       room.phase = 'ROLL';
@@ -1450,6 +1453,7 @@ io.on('connection', (socket) => {
     }
 
     clearRoomTimers(room);
+    room.preAnimTokens = null;
     room.tokens = createInitialTokens(room.activeColors);
     room.status = 'playing';
     room.startedAt = Date.now();

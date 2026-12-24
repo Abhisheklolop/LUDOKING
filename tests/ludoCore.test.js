@@ -91,51 +91,26 @@ test('home stretch coordinates lead cleanly toward center 3x3', () => {
   assert.deepEqual({ row: blueLast.row, col: blueLast.col }, { row: 9, col: 7 });
 });
 
-test('rollDiceWithYardAssist stays natural for 10+ rolls then rescues unlucky players', () => {
+test('rollDiceWithYardAssist returns pure natural random rolls without forcing 6', () => {
   let dryRolls = 0;
-  // First 10 rolls stay pure natural when randomFloatFn >= 0.3 and randomIntFn returns 3
-  for (let i = 0; i < 10; i += 1) {
+  for (let i = 0; i < 20; i += 1) {
     const res = rollDiceWithYardAssist({
       colorTokens: [-1, -1, -1, -1],
       dryRolls,
       consecutiveSixes: 0,
       randomIntFn: () => 3,
-      randomFloatFn: () => 0.9,
     });
     assert.equal(res.roll, 3);
+    assert.equal(res.nextDryRolls, 0);
     dryRolls = res.nextDryRolls;
   }
-  assert.equal(dryRolls, 10);
 
-  // 11th roll gentle assist triggers a 6 when randomFloatFn < 0.3
-  const eleventhAssist = rollDiceWithYardAssist({
+  const sixRoll = rollDiceWithYardAssist({
     colorTokens: [-1, -1, -1, -1],
-    dryRolls: 10,
+    dryRolls: 0,
     consecutiveSixes: 0,
-    randomIntFn: () => 1,
-    randomFloatFn: () => 0.2,
+    randomIntFn: () => 6,
   });
-  assert.equal(eleventhAssist.roll, 6);
-  assert.equal(eleventhAssist.nextDryRolls, 0);
-
-  // 12th roll (dryRolls >= 11) rescues with a guaranteed 6 and resets dryRolls
-  const twelfth = rollDiceWithYardAssist({
-    colorTokens: [-1, -1, -1, -1],
-    dryRolls: 11,
-    consecutiveSixes: 0,
-    randomIntFn: () => 2,
-    randomFloatFn: () => 0.9,
-  });
-  assert.equal(twelfth.roll, 6);
-  assert.equal(twelfth.nextDryRolls, 0);
-
-  // Once a cork is active on board, rolls stay pure natural without forcing 6
-  const withActiveCork = rollDiceWithYardAssist({
-    colorTokens: [5, -1, -1, -1],
-    dryRolls: 11,
-    consecutiveSixes: 0,
-    randomIntFn: () => 2,
-  });
-  assert.equal(withActiveCork.roll, 2);
-  assert.equal(withActiveCork.nextDryRolls, 0);
+  assert.equal(sixRoll.roll, 6);
+  assert.equal(sixRoll.nextDryRolls, 0);
 });
