@@ -139,13 +139,9 @@ export class P2PRoomClient {
 
   private serializeHostedRoom(): RoomState | null {
     if (!this.hostedRoom) return null;
-    const { seatTokens: _st, preAnimTokens, ...rest } = this.hostedRoom as RoomState & {
-      seatTokens: Map<string, string>;
-      preAnimTokens?: Record<PlayerColor, number[]> | null;
-    };
+    const { seatTokens: _st, ...rest } = this.hostedRoom;
     return {
       ...rest,
-      tokens: rest.phase === 'ANIMATING' && preAnimTokens ? preAnimTokens : rest.tokens,
       players: rest.players.map((p) => ({ ...p })),
       serverNow: Date.now(),
       chatHistory: rest.chatHistory.slice(-40),
@@ -303,8 +299,6 @@ export class P2PRoomClient {
       rankings: room.rankings,
     });
 
-    const preAnimTokens = JSON.parse(JSON.stringify(room.tokens || {}));
-    (room as any).preAnimTokens = preAnimTokens;
     room.tokens = transition.tokens as unknown as Record<PlayerColor, number[]>;
     room.rankings = transition.rankings as PlayerColor[];
     room.phase = 'ANIMATING';
@@ -335,7 +329,6 @@ export class P2PRoomClient {
     this.animTimer = window.setTimeout(() => {
       const curr = this.hostedRoom;
       if (!curr) return;
-      (curr as any).preAnimTokens = null;
       if (transition.gameOver) {
         curr.status = 'finished';
         curr.phase = 'ROLL';

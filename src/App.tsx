@@ -133,8 +133,6 @@ export function App() {
   const localRollTimerRef = useRef<number | null>(null);
   const localYardDryRollsRef = useRef<Record<string, number>>({});
   const stepIntervalRef = useRef<number | null>(null);
-  const stepTimeoutRef = useRef<number | null>(null);
-  const diceRollTimerRef = useRef<number | null>(null);
   const roomRef = useRef<RoomState | null>(null);
   const matchRewardRecordedRef = useRef(false);
   const hasAutoJoinedRef = useRef(false);
@@ -317,10 +315,6 @@ export function App() {
         window.clearInterval(stepIntervalRef.current);
         stepIntervalRef.current = null;
       }
-      if (stepTimeoutRef.current) {
-        window.clearTimeout(stepTimeoutRef.current);
-        stepTimeoutRef.current = null;
-      }
       if (!stepPath || stepPath.length === 0) {
         onComplete?.();
         return;
@@ -331,11 +325,10 @@ export function App() {
       soundEngine.playStepHop(0);
 
       if (stepPath.length === 1) {
-        stepTimeoutRef.current = window.setTimeout(() => {
-          stepTimeoutRef.current = null;
-          onComplete?.();
+        window.setTimeout(() => {
           setStepAnim(null);
-        }, Math.max(185, STEP_MS));
+          onComplete?.();
+        }, STEP_MS);
         return;
       }
 
@@ -346,8 +339,8 @@ export function App() {
             window.clearInterval(stepIntervalRef.current);
             stepIntervalRef.current = null;
           }
-          onComplete?.();
           setStepAnim(null);
+          onComplete?.();
           return;
         }
         soundEngine.playStepHop(idx);
@@ -405,15 +398,9 @@ export function App() {
     });
 
     socket.on('dice_rolled', () => {
-      if (diceRollTimerRef.current) {
-        window.clearTimeout(diceRollTimerRef.current);
-      }
       setIsRolling(true);
       soundEngine.playDiceRoll();
-      diceRollTimerRef.current = window.setTimeout(() => {
-        diceRollTimerRef.current = null;
-        setIsRolling(false);
-      }, 360);
+      window.setTimeout(() => setIsRolling(false), 380);
     });
 
     socket.on(
@@ -427,23 +414,6 @@ export function App() {
         toProgress: number;
       }) => {
         runStepAnimation(evt.color, evt.tokenIndex, evt.stepPath, () => {
-          // Atomically lock destination progress into local room state so clearing stepAnim never snaps back
-          setRoom((curr) => {
-            if (!curr) return curr;
-            const nextTokens: Record<PlayerColor, number[]> = { ...curr.tokens };
-            const actorArr = [...(nextTokens[evt.color] || [-1, -1, -1, -1])];
-            actorArr[evt.tokenIndex] = evt.toProgress;
-            nextTokens[evt.color] = actorArr;
-            if (evt.captures && evt.captures.length > 0) {
-              for (const cap of evt.captures) {
-                const capArr = [...(nextTokens[cap.color] || [-1, -1, -1, -1])];
-                capArr[cap.tokenIndex] = -1;
-                nextTokens[cap.color] = capArr;
-              }
-            }
-            return { ...curr, tokens: nextTokens };
-          });
-
           if (evt.captures && evt.captures.length > 0) {
             soundEngine.playCapture();
             const pos = getTokenGridPos(evt.color, evt.tokenIndex, evt.toProgress);
@@ -1101,14 +1071,6 @@ export function App() {
     if (stepIntervalRef.current) {
       window.clearInterval(stepIntervalRef.current);
       stepIntervalRef.current = null;
-    }
-    if (stepTimeoutRef.current) {
-      window.clearTimeout(stepTimeoutRef.current);
-      stepTimeoutRef.current = null;
-    }
-    if (diceRollTimerRef.current) {
-      window.clearTimeout(diceRollTimerRef.current);
-      diceRollTimerRef.current = null;
     }
     if (captureTimerRef.current) {
       window.clearTimeout(captureTimerRef.current);

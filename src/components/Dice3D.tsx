@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React from 'react';
 import type { PlayerColor } from '../types/game';
 
 interface Dice3DProps {
@@ -19,8 +19,6 @@ const PIP_LAYOUTS: Record<number, number[]> = {
   6: [0, 2, 3, 5, 6, 8],
 };
 
-const TUMBLE_FACES = [2, 5, 3, 4, 1, 6];
-
 const COLOR_DOT_HEX: Record<PlayerColor, string> = {
   red: '#dc2626',
   green: '#16a34a',
@@ -36,18 +34,8 @@ export const Dice3D: React.FC<Dice3DProps> = ({
   color,
   onRoll,
 }) => {
-  const [tumbleIdx, setTumbleIdx] = useState(0);
-
-  useEffect(() => {
-    if (!rolling) return;
-    const id = window.setInterval(() => {
-      setTumbleIdx((i) => (i + 1) % TUMBLE_FACES.length);
-    }, 65);
-    return () => window.clearInterval(id);
-  }, [rolling]);
-
-  const displayVal = rolling ? TUMBLE_FACES[tumbleIdx] : (value ?? 1);
-  const pips = PIP_LAYOUTS[displayVal] || PIP_LAYOUTS[1];
+  const displayVal = value ?? 6;
+  const pips = PIP_LAYOUTS[displayVal] || PIP_LAYOUTS[6];
 
   return (
     <button

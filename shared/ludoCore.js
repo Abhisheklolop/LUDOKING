@@ -354,23 +354,33 @@ export function hasNoActiveCorkOnBoard(colorTokens) {
 }
 
 /**
- * Pure, unbiased random 1-6 dice roll (no artificial 6 boosting or forced rescues).
- */
-/**
- * Pure, unbiased random 1-6 dice roll (no artificial 6 boosting or forced rescues).
- * @param {{ colorTokens?: number[], dryRolls?: number, consecutiveSixes?: number, randomIntFn?: () => number }} [opts]
+ * Keeps early dice rolls 100% natural and fair (rolls 1-6), with a gentle safety
+ * net only after 10+ straight misses while all unfinished corks remain inside the yard.
  */
 export function rollDiceWithYardAssist({
   colorTokens,
   dryRolls = 0,
   consecutiveSixes = 0,
   randomIntFn = () => Math.floor(Math.random() * 6) + 1,
-} = {}) {
-  void colorTokens;
-  void dryRolls;
-  void consecutiveSixes;
+  randomFloatFn = () => Math.random(),
+}) {
+  const noActive = hasNoActiveCorkOnBoard(colorTokens);
+  if (!noActive) {
+    return { roll: randomIntFn(), nextDryRolls: 0 };
+  }
+
+  if (consecutiveSixes < 2) {
+    if (dryRolls >= 11) {
+      return { roll: 6, nextDryRolls: 0 };
+    }
+    if (dryRolls === 10 && randomFloatFn() < 0.3) {
+      return { roll: 6, nextDryRolls: 0 };
+    }
+  }
+
+  const roll = randomIntFn();
   return {
-    roll: randomIntFn(),
-    nextDryRolls: 0,
+    roll,
+    nextDryRolls: roll === 6 ? 0 : dryRolls + 1,
   };
 }

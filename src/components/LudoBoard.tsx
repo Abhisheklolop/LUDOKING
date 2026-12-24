@@ -507,13 +507,14 @@ const LudoBoardComponent: React.FC<LudoBoardProps> = ({
                   )}
 
                   <div
-                    className="w-full h-full flex items-center justify-center transition-transform duration-150"
+                    key={t.isAnimating ? `step-${t.animStepKey}` : 'idle'}
+                    className={`w-full h-full flex items-center justify-center transition-transform duration-150 ${
+                      t.isAnimating ? 'scale-125 -translate-y-1.5' : t.isMovable ? 'group-hover:scale-125' : ''
+                    }`}
                     style={{
-                      transform: `scale(${
-                        t.isAnimating ? t.scale * 1.2 : t.scale
-                      }) translateY(${t.isAnimating ? '-10%' : '0%'}) rotate(${-rotationDeg}deg)`,
+                      transform: `scale(${t.scale}) rotate(${-rotationDeg}deg)`,
                       filter: t.isAnimating
-                        ? 'drop-shadow(0 6px 4px rgba(0,0,0,0.55))'
+                        ? 'drop-shadow(0 6px 4px rgba(0,0,0,0.48))'
                         : 'drop-shadow(0 2px 2px rgba(0,0,0,0.42))',
                     }}
                   >
@@ -783,13 +784,14 @@ const LudoBoardComponent: React.FC<LudoBoardProps> = ({
                 <span className="absolute -inset-1.5 rounded-full border-2 border-amber-300 bg-amber-300/30 animate-ping pointer-events-none" />
               )}
 
-              {/* Hop Animation Wrapper (kept mounted smoothly to prevent SVG flicker) */}
+              {/* Hop Animation Wrapper keyed by step index for box-by-box bounce */}
               <div
-                className="w-full h-full flex items-center justify-center transition-transform duration-150"
+                key={t.isAnimating ? `step-${t.animStepKey}` : 'idle'}
+                className={`w-full h-full flex items-center justify-center transition-transform duration-150 ${
+                  t.isAnimating ? 'scale-125 -translate-y-1.5' : t.isMovable ? 'group-hover:scale-125' : ''
+                }`}
                 style={{
-                  transform: `scale(${
-                    t.isAnimating ? t.scale * 1.2 : t.scale
-                  }) translateY(${t.isAnimating ? '-10%' : '0%'}) rotate(${-rotationDeg}deg)`,
+                  transform: `scale(${t.scale}) rotate(${-rotationDeg}deg)`,
                   filter: t.isAnimating
                     ? 'drop-shadow(0 6px 4px rgba(0,0,0,0.45))'
                     : 'drop-shadow(0 2px 2px rgba(0,0,0,0.38))',
