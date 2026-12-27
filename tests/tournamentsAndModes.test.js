@@ -389,6 +389,61 @@ test('Friends Coin Challenge Escrow/Refund, Admin Match History Delete, & Full T
       })
     ).json();
     assert.equal(delAllRes.ok, true);
+
+    // 6. Snakes & Ladders 5 Custom Themes Store + Super Admin RBAC + Top 10 Tournament Leaderboard
+    const themesCat = await (await fetch(`${SERVER_URL}/api/themes`)).json();
+    assert.equal(themesCat.ok, true);
+    const snakesThemes = themesCat.themes.filter((t) => t.gameType === 'snakes');
+    assert.ok(snakesThemes.length >= 6); // snakes_classic + 5 custom themes
+    for (const sId of ['snakes_classic', 'snakes_jungle', 'snakes_frost', 'snakes_crypt', 'snakes_space', 'snakes_alpine']) {
+      assert.ok(snakesThemes.some((t) => t.id === sId), `Missing Snakes theme ${sId}`);
+    }
+
+    // Cannot create Snakes match with unowned Snakes theme
+    const unownedSnkRoom = await emitAck(sockA, 'create_room', {
+      playerId: playerIds[0],
+      gameType: 'snakes',
+      themeId: 'snakes_frost',
+      maxPlayers: 2,
+    });
+    assert.equal(unownedSnkRoom.ok, false);
+
+    // Normal Admin cannot edit Snakes theme price (Super Admin only), Super Admin CAN
+    const adminSnkPatch = await fetch(`${SERVER_URL}/api/admin/themes/snakes_jungle`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${normalToken}` },
+      body: JSON.stringify({ price: 1500 }),
+    });
+    assert.equal(adminSnkPatch.status, 403);
+
+    const ownerSnkPatch = await (
+      await fetch(`${SERVER_URL}/api/admin/themes/snakes_jungle`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${ownerToken}` },
+        body: JSON.stringify({ price: 1500 }),
+      })
+    ).json();
+    assert.equal(ownerSnkPatch.ok, true);
+    assert.equal(ownerSnkPatch.theme.price, 1500);
+
+    // Player buys Snakes Jungle Python theme -> sets snakesTheme cleanly without overwriting boardTheme
+    const buySnkRes = await (
+      await fetch(`${SERVER_URL}/api/player/themes/buy`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ playerId: playerIds[0], themeId: 'snakes_jungle' }),
+      })
+    ).json();
+    assert.equal(buySnkRes.ok, true);
+    assert.equal(buySnkRes.player.snakesTheme, 'snakes_jungle');
+    assert.equal(buySnkRes.player.boardTheme, 'classic');
+
+    // Top 10 Leaderboard sort=tournament ranks champion #1 by trophies
+    const tourLb = await (await fetch(`${SERVER_URL}/api/leaderboard?sort=tournament`)).json();
+    assert.equal(tourLb.ok, true);
+    assert.equal(tourLb.sort, 'tournament');
+    assert.equal(tourLb.entries[0].playerId, curT.winners.firstId);
+    assert.ok(tourLb.entries[0].trophies >= 3);
   } finally {
     sockA?.disconnect();
     sockB?.disconnect();

@@ -1,7 +1,14 @@
 ﻿import crypto from 'node:crypto';
 import express from 'express';
 import { AVATAR_RARITY_META, STARTER_AVATARS } from '../shared/avatarCatalog.js';
-import { DEFAULT_THEME_ID, THEME_RARITY_META, sanitizeThemeId, sanitizeThemeImageUrl } from '../shared/themeCatalog.js';
+import {
+  DEFAULT_SNAKES_THEME_ID,
+  DEFAULT_THEME_ID,
+  THEME_RARITY_META,
+  isDefaultFreeTheme,
+  sanitizeThemeId,
+  sanitizeThemeImageUrl,
+} from '../shared/themeCatalog.js';
 import {
   advanceRoundIfReady,
   buildRoundMatches,
@@ -172,8 +179,8 @@ export function createApiRouter({
         const wins = Number(p.wins || 0);
         const matchesPlayed = Number(p.matchesPlayed || 0);
         const coins = Number(p.coins || 0);
-        const winStreak = Number(p.winStreak || 0);
-        const bestStreak = Number(p.bestStreak || 0);
+        const trophies = Number(p.trophies || 0);
+        const badges = Array.isArray(p.badges) ? p.badges : [];
         return {
           playerId: p.playerId,
           name: p.name || 'Player',
@@ -183,8 +190,9 @@ export function createApiRouter({
           matchesPlayed,
           winRate: matchesPlayed > 0 ? Math.round((wins / matchesPlayed) * 100) : 0,
           coins,
-          winStreak,
-          bestStreak,
+          trophies,
+          badges,
+          tournamentWins: badges.length,
           xp: Number(p.xp || 0),
           hideFromLeaderboard: Boolean(p.hideFromLeaderboard),
         };
@@ -193,15 +201,15 @@ export function createApiRouter({
         if (sortBy === 'coins') {
           return b.coins - a.coins || b.wins - a.wins || b.xp - a.xp;
         }
-        if (sortBy === 'streak') {
-          return b.bestStreak - a.bestStreak || b.winStreak - a.winStreak || b.wins - a.wins;
+        if (sortBy === 'tournament') {
+          return b.trophies - a.trophies || b.tournamentWins - a.tournamentWins || b.wins - a.wins;
         }
         return b.wins - a.wins || b.coins - a.coins || b.matchesPlayed - a.matchesPlayed;
       });
   }
 
   router.get('/leaderboard', (req, res) => {
-    const sortBy = ['wins', 'coins', 'streak'].includes(String(req.query.sort || ''))
+    const sortBy = ['wins', 'coins', 'tournament'].includes(String(req.query.sort || ''))
       ? String(req.query.sort)
       : 'wins';
     const myPlayerId = sanitizePlayerId(req.query.playerId, '');
@@ -218,7 +226,7 @@ export function createApiRouter({
   });
 
   router.get('/admin/leaderboard', requireAdminAuth, requireAdminOrOwner, (req, res) => {
-    const sortBy = ['wins', 'coins', 'streak'].includes(String(req.query.sort || ''))
+    const sortBy = ['wins', 'coins', 'tournament'].includes(String(req.query.sort || ''))
       ? String(req.query.sort)
       : 'wins';
     const visible = buildRankedPlayers(sortBy, false);
@@ -607,7 +615,7 @@ export function createApiRouter({
     }
 
     const owned = Array.isArray(player.unlockedThemes) ? player.unlockedThemes : [DEFAULT_THEME_ID];
-    if (themeId === DEFAULT_THEME_ID || owned.includes(themeId)) {
+    if (isDefaultFreeTheme(themeId) || owned.includes(themeId)) {
       return res.status(400).json({ ok: false, error: 'You already own this theme.' });
     }
 
@@ -620,12 +628,17 @@ export function createApiRouter({
     }
 
     const nextCoins = Math.max(0, player.coins - price);
-    const updated = await db.upsertPlayer(playerId, {
+    const patch = {
       coins: nextCoins,
       unlockedThemes: [...owned, themeId],
-      boardTheme: themeId,
       lastIp: ip,
-    });
+    };
+    if (themeItem.gameType === 'snakes') {
+      patch.snakesTheme = themeId;
+    } else {
+      patch.boardTheme = themeId;
+    }
+    const updated = await db.upsertPlayer(playerId, patch);
 
     await db.addTransaction({
       playerId,
@@ -650,21 +663,27 @@ export function createApiRouter({
       return res.status(404).json({ ok: false, error: 'Register your Player Identity first.' });
     }
 
-    const themeId = sanitizeThemeId(req.body?.themeId);
+    const themeId = sanitizeThemeId(
+      req.body?.themeId,
+      String(req.body?.themeId || '').startsWith('snakes') ? 'snakes' : 'ludo'
+    );
     const owned = Array.isArray(player.unlockedThemes) ? player.unlockedThemes : [DEFAULT_THEME_ID];
-    if (themeId !== DEFAULT_THEME_ID && !owned.includes(themeId)) {
-      return res.status(403).json({ ok: false, error: 'Purchase this theme in the Theme Store before using it!' });
+    if (!isDefaultFreeTheme(themeId) && !owned.includes(themeId)) {
+      return res.status(403).json({ ok: false, error: 'Purchase this theme in the Store before using it!' });
     }
 
     const themeItem = (db.state.themes || []).find((t) => t.id === themeId);
-    if (themeId !== DEFAULT_THEME_ID && (!themeItem || themeItem.enabled === false)) {
+    if (!isDefaultFreeTheme(themeId) && (!themeItem || themeItem.enabled === false)) {
       return res.status(404).json({ ok: false, error: 'Theme not available.' });
     }
 
-    const updated = await db.upsertPlayer(playerId, {
-      boardTheme: themeId,
-      lastIp: getClientIp(req),
-    });
+    const isSnakesTheme = themeItem?.gameType === 'snakes' || themeId === DEFAULT_SNAKES_THEME_ID;
+    const updated = await db.upsertPlayer(
+      playerId,
+      isSnakesTheme
+        ? { snakesTheme: themeId, lastIp: getClientIp(req) }
+        : { boardTheme: themeId, lastIp: getClientIp(req) }
+    );
     syncPlayerIdentityAcrossRooms?.(updated, 'theme_equip');
 
     res.json({
@@ -1872,11 +1891,14 @@ export function createApiRouter({
 
     const themes = themeList.map((t) => {
       const owners = players
-        .filter((p) => t.id === DEFAULT_THEME_ID || (Array.isArray(p.unlockedThemes) && p.unlockedThemes.includes(t.id)))
+        .filter((p) => isDefaultFreeTheme(t.id) || (Array.isArray(p.unlockedThemes) && p.unlockedThemes.includes(t.id)))
         .map((p) => ({
           playerId: p.playerId,
           name: p.name,
-          equipped: (p.boardTheme || DEFAULT_THEME_ID) === t.id,
+          equipped:
+            t.gameType === 'snakes'
+              ? (p.snakesTheme || DEFAULT_SNAKES_THEME_ID) === t.id
+              : (p.boardTheme || DEFAULT_THEME_ID) === t.id,
         }));
       return {
         ...t,
@@ -1889,13 +1911,14 @@ export function createApiRouter({
       .map((p) => {
         const rawUnlocked = Array.isArray(p.unlockedThemes) ? p.unlockedThemes : [DEFAULT_THEME_ID];
         const unlockedThemes = Array.from(new Set([DEFAULT_THEME_ID, ...rawUnlocked]));
-        const purchasedThemes = unlockedThemes.filter((id) => id !== DEFAULT_THEME_ID && themeById.has(id));
+        const purchasedThemes = unlockedThemes.filter((id) => !isDefaultFreeTheme(id) && themeById.has(id));
         return {
           playerId: p.playerId,
           name: p.name,
           avatar: p.avatar,
           coins: p.coins,
           boardTheme: p.boardTheme || DEFAULT_THEME_ID,
+          snakesTheme: p.snakesTheme || DEFAULT_SNAKES_THEME_ID,
           purchasedThemeCount: purchasedThemes.length,
           totalOwnedCount: unlockedThemes.length,
           purchasedThemes,
@@ -1916,7 +1939,7 @@ export function createApiRouter({
       playerOwnership,
       stats: {
         totalThemes: themes.length,
-        premiumThemes: themes.filter((t) => t.id !== DEFAULT_THEME_ID).length,
+        premiumThemes: themes.filter((t) => !isDefaultFreeTheme(t.id)).length,
         enabledThemes: themes.filter((t) => t.enabled !== false).length,
         totalPurchases,
         totalRevenue,
@@ -1926,6 +1949,7 @@ export function createApiRouter({
 
   router.post('/admin/themes', requireAdminAuth, requireSuperAdmin, async (req, res) => {
     const name = String(req.body?.name || '').trim().slice(0, 36);
+    const gameType = req.body?.gameType === 'snakes' ? 'snakes' : 'ludo';
     const category = ['rare', 'epic', 'legendary'].includes(req.body?.category) ? req.body.category : 'epic';
     const rawPrice = Math.trunc(Number(req.body?.price || 0));
     const customBackdrop = sanitizeThemeImageUrl(req.body?.customBackdrop);
@@ -1952,6 +1976,7 @@ export function createApiRouter({
 
     const theme = {
       id: `thm_${crypto.randomBytes(4).toString('hex')}`,
+      gameType,
       name,
       category,
       price: rawPrice,
@@ -1975,8 +2000,8 @@ export function createApiRouter({
   router.patch('/admin/themes/:id', requireAdminAuth, requireSuperAdmin, async (req, res) => {
     const theme = (db.state.themes || []).find((t) => t.id === req.params.id);
     if (!theme) return res.status(404).json({ ok: false, error: 'Theme not found.' });
-    if (theme.id === DEFAULT_THEME_ID) {
-      return res.status(400).json({ ok: false, error: 'Classic Royal default theme stays free and enabled for everyone.' });
+    if (isDefaultFreeTheme(theme.id)) {
+      return res.status(400).json({ ok: false, error: 'Default free theme stays free and enabled for everyone.' });
     }
     if (typeof req.body?.name === 'string' && req.body.name.trim().length >= 2) {
       theme.name = req.body.name.trim().slice(0, 36);

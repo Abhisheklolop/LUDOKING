@@ -212,7 +212,9 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
   const [themeOwnersModal, setThemeOwnersModal] = useState<any | null>(null);
   const [themePlayerSearch, setThemePlayerSearch] = useState('');
   const [newThemeName, setNewThemeName] = useState('');
-  const [newThemeCategory, setNewThemeCategory] = useState<'premium' | 'royal' | 'classic'>('premium');
+  const [newThemeGameType, setNewThemeGameType] = useState<'ludo' | 'snakes'>('ludo');
+  const [themeGameFilter, setThemeGameFilter] = useState<'all' | 'ludo' | 'snakes'>('all');
+  const [newThemeCategory, setNewThemeCategory] = useState<'rare' | 'epic' | 'legendary'>('epic');
   const [newThemePrice, setNewThemePrice] = useState(5000);
   const [newThemeFrame, setNewThemeFrame] = useState('#f7c331');
   const [newThemeImage, setNewThemeImage] = useState('');
@@ -268,7 +270,7 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
   const [staffChatText, setStaffChatText] = useState('');
   const [staffChatImage, setStaffChatImage] = useState('');
   const [staffChatSending, setStaffChatSending] = useState(false);
-  const [lbSort, setLbSort] = useState<'wins' | 'coins' | 'streak'>('wins');
+  const [lbSort, setLbSort] = useState<'wins' | 'coins' | 'tournament'>('wins');
   const [lbData, setLbData] = useState<{ top10: any[]; hiddenPlayers: any[]; totalVisible: number } | null>(null);
   const [coinAmountByPlayer, setCoinAmountByPlayer] = useState<Record<string, string>>({});
   const [transactions, setTransactions] = useState<any[]>([]);
@@ -2142,7 +2144,7 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
                       Classic centered corks & all game modes stay preserved — your image becomes the live arena theme!
                     </span>
                   </div>
-                  <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                  <div className="grid sm:grid-cols-2 lg:grid-cols-5 gap-3">
                     <input
                       type="text"
                       value={newThemeName}
@@ -2151,13 +2153,21 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
                       className="px-3 py-2 rounded-xl bg-[#06070f] border border-purple-500/35 text-xs text-white"
                     />
                     <select
-                      value={newThemeCategory}
-                      onChange={(e) => setNewThemeCategory(e.target.value as any)}
+                      value={newThemeGameType}
+                      onChange={(e) => setNewThemeGameType(e.target.value as 'ludo' | 'snakes')}
                       className="px-3 py-2 rounded-xl bg-[#06070f] border border-purple-500/35 text-xs text-white"
                     >
-                      <option value="premium">Premium</option>
-                      <option value="royal">Royal</option>
-                      <option value="classic">Classic</option>
+                      <option value="ludo">👑 Ludo Theme</option>
+                      <option value="snakes">🐍 Snakes &amp; Ladders Theme</option>
+                    </select>
+                    <select
+                      value={newThemeCategory}
+                      onChange={(e) => setNewThemeCategory(e.target.value as 'rare' | 'epic' | 'legendary')}
+                      className="px-3 py-2 rounded-xl bg-[#06070f] border border-purple-500/35 text-xs text-white"
+                    >
+                      <option value="rare">Rare</option>
+                      <option value="epic">Epic</option>
+                      <option value="legendary">Legendary</option>
                     </select>
                     <input
                       type="number"
@@ -2220,6 +2230,7 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
                           method: 'POST',
                           body: JSON.stringify({
                             name: newThemeName,
+                            gameType: newThemeGameType,
                             category: newThemeCategory,
                             price: newThemePrice,
                             frameColor: newThemeFrame,
@@ -2260,15 +2271,45 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
 
               {/* Theme Catalog + Super Admin Price & Status Controls */}
               <div className="space-y-3">
-                <div className="flex items-center justify-between">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <h3 className="font-display text-base font-extrabold text-amber-300">
-                    Arena Themes Catalog {isOwner ? '(Super Admin Can Edit Prices & Availability)' : '(View Only)'}
+                    Arena Themes Catalog {isOwner ? '(Super Admin Can Edit Ludo & Snakes Prices)' : '(Admin View)'}
                   </h3>
+                  <div className="flex gap-1.5">
+                    {(
+                      [
+                        ['all', 'All Themes'],
+                        ['ludo', '👑 Ludo'],
+                        ['snakes', '🐍 Snakes & Ladders'],
+                      ] as const
+                    ).map(([gk, glabel]) => (
+                      <button
+                        key={gk}
+                        type="button"
+                        onClick={() => setThemeGameFilter(gk)}
+                        className={`px-2.5 py-1 rounded-xl text-[11px] font-extrabold border ${
+                          themeGameFilter === gk
+                            ? 'bg-amber-400 text-slate-950 border-yellow-100'
+                            : 'bg-[#06070f] text-slate-300 border-purple-500/30'
+                        }`}
+                      >
+                        {glabel}
+                      </button>
+                    ))}
+                  </div>
                 </div>
 
                 <div className="grid md:grid-cols-2 gap-3">
-                  {themeAdminData.themes.map((t) => {
-                    const isDefault = t.id === 'classic';
+                  {themeAdminData.themes
+                    .filter((t) => {
+                      const isSnk = t.gameType === 'snakes' || String(t.id || '').startsWith('snakes_');
+                      if (themeGameFilter === 'snakes') return isSnk;
+                      if (themeGameFilter === 'ludo') return !isSnk;
+                      return true;
+                    })
+                    .map((t) => {
+                    const isDefault = t.id === 'classic' || t.id === 'snakes_classic';
+                    const isSnkTheme = t.gameType === 'snakes' || String(t.id || '').startsWith('snakes_');
                     const draftPrice = themePriceDrafts[t.id] ?? t.price;
                     return (
                       <div
@@ -2293,6 +2334,9 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
                             <div>
                               <div className="flex flex-wrap items-center gap-1.5">
                                 <span className="font-extrabold text-sm text-white">{t.name}</span>
+                                <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase bg-sky-500/20 text-sky-200">
+                                  {isSnkTheme ? '🐍 Snakes' : '👑 Ludo'}
+                                </span>
                                 <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase bg-purple-500/20 text-purple-200">
                                   {t.category || 'theme'}
                                 </span>
@@ -3425,6 +3469,8 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
                               canSelectToken={false}
                               onSelectToken={() => {}}
                               stepAnim={spectateStepAnim}
+                              themeId={spectateRoom.themeId || 'snakes_classic'}
+                              themeConfig={spectateRoom.themeConfig || null}
                             />
                           ) : (
                             <LudoBoard
@@ -3592,6 +3638,7 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
                             canSelectToken={false}
                             onSelectToken={() => {}}
                             stepAnim={null}
+                            themeId={completedDetailMatch.themeId || 'snakes_classic'}
                           />
                         ) : (
                           <LudoBoard
@@ -4133,7 +4180,7 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
                     [
                       ['wins', '🏆 Most Wins'],
                       ['coins', '🪙 Top Coins'],
-                      ['streak', '🔥 Best Streak'],
+                      ['tournament', '👑 Tournament'],
                     ] as const
                   ).map(([k, label]) => (
                     <button
@@ -4183,7 +4230,7 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
                             <div className="text-[11px] text-slate-400 mt-0.5 flex flex-wrap gap-x-3">
                               <span>🏆 Wins: {p.wins}/{p.matchesPlayed} ({p.winRate}%)</span>
                               <span>🪙 Coins: {Number(p.coins || 0).toLocaleString()}</span>
-                              <span>🔥 Best Streak: {p.bestStreak}</span>
+                              <span>🏅 Trophies: {p.trophies || 0}</span>
                             </div>
                           </div>
                         </div>
@@ -4235,7 +4282,7 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
                             <span className="text-[11px] font-mono text-sky-300">{p.playerId}</span>
                           </div>
                           <div className="text-[11px] text-slate-400">
-                            Wins: {p.wins} • Coins: {Number(p.coins || 0).toLocaleString()} • Best Streak: {p.bestStreak}
+                            Wins: {p.wins} • Coins: {Number(p.coins || 0).toLocaleString()} • Trophies: {p.trophies || 0}
                           </div>
                         </div>
                       </div>

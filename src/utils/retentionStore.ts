@@ -1,4 +1,8 @@
-import { createDefaultThemeCatalog, DEFAULT_THEME_ID } from '../../shared/themeCatalog.js';
+import {
+  createDefaultThemeCatalog,
+  DEFAULT_SNAKES_THEME_ID,
+  DEFAULT_THEME_ID,
+} from '../../shared/themeCatalog.js';
 
 export interface PlayerProfile {
   playerId: string;
@@ -29,6 +33,7 @@ export interface PlayerProfile {
   lastSpinDate: string | null;
   lastSpinAt: number | null;
   boardTheme: string;
+  snakesTheme?: string;
   unlockedThemes: string[];
   soundEnabled: boolean;
   musicEnabled: boolean;
@@ -38,6 +43,7 @@ export interface PlayerProfile {
 
 export interface ThemeCatalogItem {
   id: string;
+  gameType?: 'ludo' | 'snakes';
   name: string;
   category: 'classic' | 'rare' | 'epic' | 'legendary';
   price: number;
@@ -182,6 +188,7 @@ export function loadProfile(): PlayerProfile {
         lastSpinDate: parsed.lastSpinDate || null,
         lastSpinAt: typeof parsed.lastSpinAt === 'number' && Number.isFinite(parsed.lastSpinAt) ? parsed.lastSpinAt : null,
         boardTheme: parsed.boardTheme || DEFAULT_THEME_ID,
+        snakesTheme: parsed.snakesTheme || DEFAULT_SNAKES_THEME_ID,
         unlockedThemes: Array.from(
           new Set([
             DEFAULT_THEME_ID,
@@ -227,6 +234,7 @@ export function loadProfile(): PlayerProfile {
     lastSpinDate: null,
     lastSpinAt: null,
     boardTheme: 'classic',
+    snakesTheme: DEFAULT_SNAKES_THEME_ID,
     unlockedThemes: ['classic'],
     soundEnabled: true,
     musicEnabled: true,

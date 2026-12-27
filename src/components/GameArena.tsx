@@ -337,7 +337,9 @@ export const GameArena: React.FC<GameArenaProps> = ({
     );
   };
 
-  const activeThemeId = room.themeId || profile.boardTheme || 'classic';
+  const activeThemeId =
+    room.themeId ||
+    (isSnakes ? profile.snakesTheme || 'snakes_classic' : profile.boardTheme || 'classic');
   const activeThemeConfig =
     room.themeConfig || themeCatalog?.find((t) => t.id === activeThemeId) || null;
   const visuals = getArenaThemeVisuals(activeThemeId, activeThemeConfig);
@@ -479,6 +481,8 @@ export const GameArena: React.FC<GameArenaProps> = ({
             canSelectToken={isMyTurnToAct && room.phase === 'MOVE'}
             onSelectToken={onSelectToken}
             stepAnim={stepAnim}
+            themeId={activeThemeId}
+            themeConfig={activeThemeConfig}
             boardMaxWidth={isMultiSeat ? 'min(88vw, 405px, calc(100dvh - 235px))' : undefined}
           />
         ) : (

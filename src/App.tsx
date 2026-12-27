@@ -38,13 +38,17 @@ import {
   type ThemeCatalogItem,
 } from './utils/retentionStore';
 import { createDefaultAvatarCatalog } from '../shared/avatarCatalog.js';
-import { createDefaultThemeCatalog, DEFAULT_THEME_ID } from '../shared/themeCatalog.js';
+import {
+  createDefaultThemeCatalog,
+  DEFAULT_SNAKES_THEME_ID,
+  DEFAULT_THEME_ID,
+  isDefaultFreeTheme,
+} from '../shared/themeCatalog.js';
 import { soundEngine } from './utils/soundEngine';
 import { useVoiceChat } from './hooks/useVoiceChat';
 import { LobbyScreen } from './components/LobbyScreen';
-import { LoadingSplashScreen } from './components/LoadingSplashScreen';
 import { PlayerIdentityScreen } from './components/PlayerIdentityScreen';
-import { AvatarStoreModal } from './components/AvatarStoreModal';
+import { StoreModal, type StoreSectionTab } from './components/StoreModal';
 import { WaitingRoomModal } from './components/WaitingRoomModal';
 import { GameArena } from './components/GameArena';
 import { TournamentsModal } from './components/TournamentsModal';
@@ -53,7 +57,6 @@ import {
   FeedbackModal,
   SettingsModal,
   StatsModal,
-  ThemeShopModal,
 } from './components/RetentionModals';
 
 const STEP_MS = 145;
@@ -119,20 +122,10 @@ export function App() {
   const [connectionError, setConnectionError] = useState<string | null>(null);
   const [pendingMatchLabel, setPendingMatchLabel] = useState<string | null>(null);
 
-  const [showSplash, setShowSplash] = useState<boolean>(() => {
-    if (typeof window === 'undefined') return false;
-    const p = window.location.pathname.toLowerCase();
-    const h = window.location.hash.toLowerCase();
-    const q = new URLSearchParams(window.location.search);
-    const isAdmin = p === '/admin' || p.endsWith('/admin') || h.startsWith('#/admin') || q.get('admin') === '1';
-    return !isAdmin;
-  });
-  const [splashStatus, setSplashStatus] = useState('Connecting to Royal Arena...');
-  const [splashServerReady, setSplashServerReady] = useState(false);
-
   const [modal, setModal] = useState<
-    'none' | 'daily' | 'shop' | 'avatars' | 'stats' | 'settings' | 'feedback' | 'tournaments'
+    'none' | 'daily' | 'store' | 'stats' | 'settings' | 'feedback' | 'tournaments'
   >('none');
+  const [storeTab, setStoreTab] = useState<StoreSectionTab>('avatars');
   const [verifiedVideoPasskey, setVerifiedVideoPasskey] = useState<string | null>(null);
   const [passkeyPrompt, setPasskeyPrompt] = useState<{ code: string; error?: string } | null>(null);
   const [passkeyModalInput, setPasskeyModalInput] = useState('');
@@ -200,23 +193,17 @@ export function App() {
     };
   }, []);
 
-  // Sync player profile, identity, avatars & live config with backend server when configured
+  // Sync player profile, identity, avatars & live config with backend server in background (no startup wait)
   useEffect(() => {
-    if (isAdminRoute) return;
-    if (!hasBackendServer()) {
-      setSplashStatus('Preparing offline & peer mode...');
-      setSplashServerReady(true);
-      return;
-    }
+    if (isAdminRoute || !hasBackendServer()) return;
     const base = getConfiguredBackendUrl();
-    setSplashStatus('Waking multiplayer server...');
-    const p1 = fetch(`${base}/api/public-config`)
+    fetch(`${base}/api/public-config`)
       .then((r) => r.json())
       .then((pub) => {
         if (pub?.ok && pub.config) setServerConfig(pub.config);
       })
       .catch(() => {});
-    const p2 = fetch(`${base}/api/player/sync`, {
+    fetch(`${base}/api/player/sync`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -226,7 +213,6 @@ export function App() {
     })
       .then((r) => r.json())
       .then((res) => {
-        setSplashStatus('Syncing player profile & rewards...');
         if (typeof res?.serverNow === 'number') {
           setServerOffsetMs(res.serverNow - Date.now());
         }
@@ -256,6 +242,7 @@ export function App() {
               equippedAvatarId: res.player.equippedAvatarId ?? null,
               ownedAvatars: Array.isArray(res.player.ownedAvatars) ? res.player.ownedAvatars : prev.ownedAvatars,
               boardTheme: res.player.boardTheme || prev.boardTheme || DEFAULT_THEME_ID,
+              snakesTheme: res.player.snakesTheme || prev.snakesTheme || DEFAULT_SNAKES_THEME_ID,
               unlockedThemes: Array.isArray(res.player.unlockedThemes) ? res.player.unlockedThemes : prev.unlockedThemes,
               coins: Number.isFinite(res.player.coins) ? res.player.coins : prev.coins,
               xp: Number.isFinite(res.player.xp) ? res.player.xp : prev.xp,
@@ -278,11 +265,6 @@ export function App() {
         }
       })
       .catch(() => {});
-
-    Promise.allSettled([p1, p2]).then(() => {
-      setSplashStatus('Arena ready!');
-      setSplashServerReady(true);
-    });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isAdminRoute]);
 
@@ -647,9 +629,9 @@ export function App() {
     return socket;
   }, [runStepAnimation, showToast, triggerCaptureFlash, triggerGiftPop, triggerSpeechBubble, updateProfile]);
 
-  // Auto-join room from ?room=CODE invite URL once identity is set and startup splash completes
+  // Auto-join room from ?room=CODE invite URL once identity is set
   useEffect(() => {
-    if (hasAutoJoinedRef.current || showSplash || !profile.identitySet) return;
+    if (hasAutoJoinedRef.current || !profile.identitySet) return;
     const params = new URLSearchParams(window.location.search);
     const inviteCode = params.get('room');
     if (inviteCode) {
@@ -678,7 +660,7 @@ export function App() {
         }
       );
     }
-  }, [ensureSocket, profile.avatar, profile.coins, profile.country, profile.identitySet, profile.name, profile.playerId, showSplash]);
+  }, [ensureSocket, profile.avatar, profile.coins, profile.country, profile.identitySet, profile.name, profile.playerId]);
 
   const isOnlineRoom = Boolean(room && (room.mode === 'online' || room.mode === 'friends'));
   const isVideoRoom = Boolean(room && room.roomType === 'video');
@@ -992,11 +974,15 @@ export function App() {
   ) => {
     clearLocalTimers();
     localYardDryRollsRef.current = {};
-    const candidateTheme = requestedThemeId || profile.boardTheme || DEFAULT_THEME_ID;
+    const defaultForGame = gameType === 'snakes' ? DEFAULT_SNAKES_THEME_ID : DEFAULT_THEME_ID;
+    const candidateTheme =
+      requestedThemeId ||
+      (gameType === 'snakes' ? profile.snakesTheme : profile.boardTheme) ||
+      defaultForGame;
     const activeTheme =
-      candidateTheme === DEFAULT_THEME_ID || profile.unlockedThemes.includes(candidateTheme)
+      isDefaultFreeTheme(candidateTheme) || profile.unlockedThemes.includes(candidateTheme)
         ? candidateTheme
-        : DEFAULT_THEME_ID;
+        : defaultForGame;
     const activeColors = getActiveColorsForCount(count) as PlayerColor[];
     const botNames = ['Arjun Bot', 'Priya Bot', 'Kabir Bot', 'Maya Bot', 'Rohan Bot', 'Zoya Bot', 'Vikram Bot'];
     const botAvatars = ['🦁', '🦊', '🐼', '🐯', '🦅', '🐺', '🐲'];
@@ -1445,15 +1431,16 @@ export function App() {
     if (!hasBackendServer()) {
       const item = themeCatalog.find((t) => t.id === themeId);
       if (!item || !item.enabled) return { ok: false, error: 'Theme not found.' };
-      if (themeId === DEFAULT_THEME_ID || profile.unlockedThemes.includes(themeId)) {
+      if (isDefaultFreeTheme(themeId) || profile.unlockedThemes.includes(themeId)) {
         return { ok: false, error: 'Already owned.' };
       }
       if (profile.coins < item.price) return { ok: false, error: 'Insufficient coins!' };
+      const isSnakesT = item.gameType === 'snakes' || themeId.startsWith('snakes_');
       updateProfile((prev) => ({
         ...prev,
         coins: prev.coins - item.price,
         unlockedThemes: [...prev.unlockedThemes, themeId],
-        boardTheme: themeId,
+        ...(isSnakesT ? { snakesTheme: themeId } : { boardTheme: themeId }),
       }));
       return { ok: true };
     }
@@ -1470,7 +1457,8 @@ export function App() {
         ...prev,
         coins: res.player.coins,
         unlockedThemes: Array.isArray(res.player.unlockedThemes) ? res.player.unlockedThemes : prev.unlockedThemes,
-        boardTheme: res.player.boardTheme || themeId,
+        boardTheme: res.player.boardTheme || prev.boardTheme,
+        snakesTheme: res.player.snakesTheme || prev.snakesTheme,
       }));
       return { ok: true };
     } catch {
@@ -1479,11 +1467,13 @@ export function App() {
   };
 
   const handleEquipTheme = async (themeId: string): Promise<{ ok: boolean; error?: string }> => {
+    const isSnakesT =
+      themeCatalog.find((t) => t.id === themeId)?.gameType === 'snakes' || themeId.startsWith('snakes_');
     if (!hasBackendServer()) {
-      if (themeId !== DEFAULT_THEME_ID && !profile.unlockedThemes.includes(themeId)) {
+      if (!isDefaultFreeTheme(themeId) && !profile.unlockedThemes.includes(themeId)) {
         return { ok: false, error: 'Purchase this theme first!' };
       }
-      updateProfile({ boardTheme: themeId });
+      updateProfile(isSnakesT ? { snakesTheme: themeId } : { boardTheme: themeId });
       return { ok: true };
     }
     try {
@@ -1498,7 +1488,8 @@ export function App() {
       updateProfile((prev) => ({
         ...prev,
         unlockedThemes: Array.isArray(res.player.unlockedThemes) ? res.player.unlockedThemes : prev.unlockedThemes,
-        boardTheme: res.player.boardTheme || themeId,
+        boardTheme: res.player.boardTheme || prev.boardTheme,
+        snakesTheme: res.player.snakesTheme || prev.snakesTheme,
       }));
       return { ok: true };
     } catch {
@@ -1548,16 +1539,6 @@ export function App() {
           }
           setIsAdminRoute(false);
         }}
-      />
-    );
-  }
-
-  if (showSplash) {
-    return (
-      <LoadingSplashScreen
-        statusLabel={splashStatus}
-        serverReady={splashServerReady}
-        onFinish={() => setShowSplash(false)}
       />
     );
   }
@@ -1757,7 +1738,8 @@ export function App() {
         onChangeUsername={handleChangeUsername}
         onEquipStarterAvatar={(emoji) => handleEquipAvatar({ starterEmoji: emoji })}
         onSelectTheme={handleEquipTheme}
-        onOpenAvatarStore={() => {
+        onOpenStoreModal={(tab = 'avatars') => {
+          setStoreTab(tab);
           if (hasBackendServer()) {
             fetch(`${getConfiguredBackendUrl()}/api/avatars`)
               .then((r) => r.json())
@@ -1765,8 +1747,14 @@ export function App() {
                 if (res?.ok && Array.isArray(res.avatars)) setAvatarCatalog(res.avatars);
               })
               .catch(() => {});
+            fetch(`${getConfiguredBackendUrl()}/api/themes`)
+              .then((r) => r.json())
+              .then((res) => {
+                if (res?.ok && Array.isArray(res.themes)) setThemeCatalog(res.themes);
+              })
+              .catch(() => {});
           }
-          setModal('avatars');
+          setModal('store');
         }}
         onPlayOnline={handlePlayOnline}
         onCreateFriendRoom={handleCreateFriendRoom}
@@ -1775,17 +1763,6 @@ export function App() {
         onStartPassPlay={(cnt, tId, gType) => startLocalMode('passplay', cnt, tId, gType)}
         onOpenDailyModal={() => setModal('daily')}
         onOpenTournamentsModal={() => setModal('tournaments')}
-        onOpenShopModal={() => {
-          if (hasBackendServer()) {
-            fetch(`${getConfiguredBackendUrl()}/api/themes`)
-              .then((r) => r.json())
-              .then((res) => {
-                if (res?.ok && Array.isArray(res.themes)) setThemeCatalog(res.themes);
-              })
-              .catch(() => {});
-          }
-          setModal('shop');
-        }}
         onOpenStatsModal={() => setModal('stats')}
         onOpenSettingsModal={() => setModal('settings')}
         onOpenFeedbackModal={() => setModal('feedback')}
@@ -1870,22 +1847,16 @@ export function App() {
         />
       )}
 
-      {modal === 'shop' && (
-        <ThemeShopModal
-          profile={profile}
-          themes={themeCatalog}
-          onBuyTheme={handleBuyTheme}
-          onEquipTheme={handleEquipTheme}
-          onClose={() => setModal('none')}
-        />
-      )}
-
-      {modal === 'avatars' && (
-        <AvatarStoreModal
+      {modal === 'store' && (
+        <StoreModal
+          initialTab={storeTab}
           profile={profile}
           avatars={avatarCatalog}
+          themes={themeCatalog}
           onBuyAvatar={handleBuyAvatar}
           onEquipAvatar={handleEquipAvatar}
+          onBuyTheme={handleBuyTheme}
+          onEquipTheme={handleEquipTheme}
           onClose={() => setModal('none')}
         />
       )}

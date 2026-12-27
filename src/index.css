@@ -363,3 +363,60 @@
   border: 2.5px solid #93c5fd;
   box-shadow: inset 0 0 16px rgba(56, 189, 248, 0.22), 0 6px 12px rgba(0, 0, 0, 0.5);
 }
+
+/* Realistic Live Snake Animations */
+@keyframes snakeSlither {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) skewX(0deg);
+  }
+  25% {
+    transform: translate3d(0.4px, -0.35px, 0) skewX(0.9deg);
+  }
+  50% {
+    transform: translate3d(-0.45px, 0.35px, 0) skewX(-0.9deg);
+  }
+  75% {
+    transform: translate3d(0.35px, 0.25px, 0) skewX(0.6deg);
+  }
+}
+
+@keyframes snakeSurge {
+  0%, 100% {
+    transform: scale(1) translate3d(0, 0, 0);
+  }
+  30% {
+    transform: scale(1.035) translate3d(0.8px, -0.7px, 0);
+  }
+  65% {
+    transform: scale(1.02) translate3d(-0.7px, 0.6px, 0);
+  }
+}
+
+@keyframes snakeTongue {
+  0%, 60%, 100% {
+    transform: scaleY(0.2);
+    opacity: 0;
+  }
+  70%, 88% {
+    transform: scaleY(1);
+    opacity: 1;
+  }
+}
+
+.animate-snake-slither {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: snakeSlither 4.4s ease-in-out infinite;
+}
+
+.animate-snake-surge {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: snakeSurge 1.1s ease-in-out infinite;
+}
+
+.animate-snake-tongue {
+  transform-box: fill-box;
+  transform-origin: top center;
+  animation: snakeTongue 2.6s ease-in-out infinite;
+}

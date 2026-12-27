@@ -9,6 +9,7 @@ import {
   Palette,
   Settings,
   Share,
+  ShoppingBag,
   Sparkles,
   Trophy,
   Users,
@@ -40,7 +41,9 @@ interface LobbyScreenProps {
   onChangeUsername: (newUsername: string) => Promise<{ ok: boolean; error?: string }>;
   onEquipStarterAvatar: (emoji: string) => Promise<{ ok: boolean; error?: string }>;
   onSelectTheme?: (themeId: string) => Promise<{ ok: boolean; error?: string }>;
-  onOpenAvatarStore: () => void;
+  onOpenStoreModal?: (tab?: 'avatars' | 'ludo_themes' | 'snakes_themes') => void;
+  onOpenShopModal?: () => void;
+  onOpenAvatarStore?: () => void;
   onPlayOnline: (playerCount: 2 | 4 | 6 | 8, themeId?: string, gameType?: 'ludo' | 'snakes') => void;
   onCreateFriendRoom: (
     playerCount: 2 | 3 | 4 | 6 | 8,
@@ -56,7 +59,6 @@ interface LobbyScreenProps {
   onStartPassPlay: (playerCount: 2 | 3 | 4 | 6 | 8, themeId?: string, gameType?: 'ludo' | 'snakes') => void;
   onOpenDailyModal: () => void;
   onOpenTournamentsModal?: () => void;
-  onOpenShopModal: () => void;
   onOpenStatsModal: () => void;
   onOpenSettingsModal: () => void;
   onOpenFeedbackModal?: () => void;
@@ -79,6 +81,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
   onChangeUsername,
   onEquipStarterAvatar,
   onSelectTheme,
+  onOpenStoreModal,
   onOpenAvatarStore,
   onPlayOnline,
   onCreateFriendRoom,
@@ -304,7 +307,8 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                 type="button"
                 onClick={() => {
                   setEditingProfile(false);
-                  onOpenAvatarStore();
+                  if (onOpenStoreModal) onOpenStoreModal('avatars');
+                  else onOpenAvatarStore?.();
                 }}
                 className="text-[11px] font-extrabold text-amber-300 hover:text-amber-200 underline"
               >
@@ -477,12 +481,12 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
           <button
             type="button"
             onClick={onOpenTournamentsModal}
-            className="ludo-gold-btn px-3 h-12 sm:h-14 rounded-2xl flex items-center justify-center gap-1.5 relative border-amber-300"
-            title="Tournaments & Cups"
+            className="ludo-gold-btn px-3.5 h-12 sm:h-14 rounded-2xl flex items-center justify-center gap-1.5 relative border-amber-300"
+            title="Royal Tournaments"
           >
             <Crown className="w-5 h-5 sm:w-6 sm:h-6 text-yellow-300" />
             <span className="font-display text-[11px] sm:text-xs font-extrabold text-white">
-              Cups
+              Tournaments
             </span>
           </button>
         )}
@@ -490,7 +494,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
           type="button"
           onClick={onOpenStatsModal}
           className="ludo-gold-btn px-3 h-12 sm:h-14 rounded-2xl flex items-center justify-center gap-1.5 relative"
-          title="Global Leaderboard & My Stats"
+          title="Top 10 Leaderboard & My Stats"
         >
           <Trophy className="w-5 h-5 sm:w-6 sm:h-6 text-amber-300" />
           <span className="font-display text-[11px] sm:text-xs font-extrabold text-white hidden sm:inline">
@@ -499,19 +503,14 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
         </button>
         <button
           type="button"
-          onClick={onOpenAvatarStore}
-          className="ludo-gold-btn w-12 h-12 sm:w-14 sm:h-14 rounded-2xl flex items-center justify-center"
-          title="Premium Avatar Store"
+          onClick={() => (onOpenStoreModal ? onOpenStoreModal('avatars') : onOpenAvatarStore?.())}
+          className="ludo-gold-btn px-3.5 h-12 sm:h-14 rounded-2xl flex items-center justify-center gap-1.5"
+          title="Store (Avatars, Ludo Themes & Snakes Themes)"
         >
-          <Crown className="w-6 h-6 sm:w-7 sm:h-7 text-amber-300" />
-        </button>
-        <button
-          type="button"
-          onClick={onOpenShopModal}
-          className="ludo-gold-btn w-12 h-12 sm:w-14 sm:h-14 rounded-2xl flex items-center justify-center"
-          title="Board Themes & Skins"
-        >
-          <Palette className="w-6 h-6 sm:w-7 sm:h-7 text-emerald-300" />
+          <ShoppingBag className="w-5 h-5 sm:w-6 sm:h-6 text-emerald-300" />
+          <span className="font-display text-[11px] sm:text-xs font-extrabold text-white">
+            Store
+          </span>
         </button>
         {onOpenFeedbackModal && (
           <button
@@ -611,62 +610,85 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
               </div>
             </div>
 
-            {/* Arena Theme Selector (Classic Ludo; hidden on Snakes & Ladders) */}
-            {gameType === 'ludo' && (
-              <div className="mb-4">
-              <div className="flex items-center justify-between mb-1.5">
-                <label className="block text-xs font-bold uppercase tracking-wider text-blue-200">
-                  Arena Theme
-                </label>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setActiveSheet('none');
-                    onOpenShopModal();
-                  }}
-                  className="text-[11px] font-extrabold text-amber-300 hover:text-amber-200 underline"
-                >
-                  Theme Store →
-                </button>
-              </div>
-              <div className="grid grid-cols-3 gap-1.5 max-h-[120px] overflow-y-auto pr-0.5">
-                {(themes && themes.length > 0 ? themes : BOARD_THEMES).map((t) => {
-                  const unlocked = t.id === 'classic' || profile.unlockedThemes.includes(t.id);
-                  const selected = (profile.boardTheme || 'classic') === t.id;
-                  return (
+            {/* Arena Theme Selector (Ludo or Snakes & Ladders themes separately!) */}
+            {(() => {
+              const allCatalog = themes && themes.length > 0 ? themes : BOARD_THEMES;
+              const isSnakesMode = gameType === 'snakes';
+              const filteredThemes = allCatalog.filter((t) =>
+                isSnakesMode
+                  ? t.gameType === 'snakes' || t.id.startsWith('snakes_')
+                  : t.gameType !== 'snakes' && !t.id.startsWith('snakes_')
+              );
+              const activeThemeForGame = isSnakesMode
+                ? profile.snakesTheme || 'snakes_classic'
+                : profile.boardTheme || 'classic';
+              return (
+                <div className="mb-4">
+                  <div className="flex items-center justify-between mb-1.5">
+                    <label className="block text-xs font-bold uppercase tracking-wider text-blue-200">
+                      {isSnakesMode ? 'Snakes Theme' : 'Arena Theme'}
+                    </label>
                     <button
-                      key={t.id}
                       type="button"
                       onClick={() => {
-                        if (unlocked) {
-                          onSelectTheme?.(t.id);
+                        setActiveSheet('none');
+                        if (onOpenStoreModal) {
+                          onOpenStoreModal(isSnakesMode ? 'snakes_themes' : 'ludo_themes');
                         } else {
-                          setActiveSheet('none');
-                          onOpenShopModal();
+                          onOpenShopModal?.();
                         }
                       }}
-                      className={`px-2 py-1.5 rounded-xl border text-left transition flex flex-col gap-0.5 ${
-                        selected
-                          ? 'bg-amber-400/20 border-amber-300 text-white shadow'
-                          : unlocked
-                            ? 'bg-blue-950/75 border-blue-400/30 text-blue-100 hover:border-amber-300/60'
-                            : 'bg-slate-900/70 border-slate-600/40 text-slate-300 hover:border-amber-400/60'
-                      }`}
+                      className="text-[11px] font-extrabold text-amber-300 hover:text-amber-200 underline"
                     >
-                      <div className="flex items-center justify-between gap-1 text-xs font-extrabold truncate">
-                        <span>{t.emblem || '👑'}</span>
-                        {!unlocked && <Lock className="w-3 h-3 text-amber-300 shrink-0" />}
-                      </div>
-                      <span className="text-[10px] font-bold truncate">{t.name}</span>
-                      {!unlocked && (
-                        <span className="text-[9px] text-amber-300 font-extrabold">🪙 {t.price.toLocaleString()}</span>
-                      )}
+                      Open Store &rarr;
                     </button>
-                  );
-                })}
-              </div>
-            </div>
-            )}
+                  </div>
+                  <div className="grid grid-cols-3 gap-1.5 max-h-[120px] overflow-y-auto pr-0.5">
+                    {filteredThemes.map((t) => {
+                      const unlocked =
+                        t.id === 'classic' ||
+                        t.id === 'snakes_classic' ||
+                        profile.unlockedThemes.includes(t.id);
+                      const selected = activeThemeForGame === t.id;
+                      return (
+                        <button
+                          key={t.id}
+                          type="button"
+                          onClick={() => {
+                            if (unlocked) {
+                              onSelectTheme?.(t.id);
+                            } else {
+                              setActiveSheet('none');
+                              if (onOpenStoreModal) {
+                                onOpenStoreModal(isSnakesMode ? 'snakes_themes' : 'ludo_themes');
+                              } else {
+                                onOpenShopModal?.();
+                              }
+                            }
+                          }}
+                          className={`px-2 py-1.5 rounded-xl border text-left transition flex flex-col gap-0.5 ${
+                            selected
+                              ? 'bg-amber-400/20 border-amber-300 text-white shadow'
+                              : unlocked
+                                ? 'bg-blue-950/75 border-blue-400/30 text-blue-100 hover:border-amber-300/60'
+                                : 'bg-slate-900/70 border-slate-600/40 text-slate-300 hover:border-amber-400/60'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-1 text-xs font-extrabold truncate">
+                            <span>{t.emblem || (isSnakesMode ? '🐍' : '👑')}</span>
+                            {!unlocked && <Lock className="w-3 h-3 text-amber-300 shrink-0" />}
+                          </div>
+                          <span className="text-[10px] font-bold truncate">{t.name}</span>
+                          {!unlocked && (
+                            <span className="text-[9px] text-amber-300 font-extrabold">🪙 {t.price.toLocaleString()}</span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })()}
 
             {activeSheet === 'friends' ? (
               <div className="space-y-4">
@@ -759,7 +781,9 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                       playerCount,
                       roomType,
                       videoPasskey.trim(),
-                      profile.boardTheme || 'classic',
+                      gameType === 'snakes'
+                        ? profile.snakesTheme || 'snakes_classic'
+                        : profile.boardTheme || 'classic',
                       gameType,
                       challengeMode,
                       challengeMode ? Math.max(0, Math.min(profile.coins, Number(stakeCoins) || 0)) : 0
@@ -814,7 +838,10 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                   type="button"
                   disabled={Boolean(pendingMatchLabel)}
                   onClick={() => {
-                    const chosenTheme = profile.boardTheme || 'classic';
+                    const chosenTheme =
+                      gameType === 'snakes'
+                        ? profile.snakesTheme || 'snakes_classic'
+                        : profile.boardTheme || 'classic';
                     if (activeSheet === 'online') {
                       const onlineCnt = (playerCount === 3 ? 4 : playerCount) as 2 | 4 | 6 | 8;
                       onPlayOnline(onlineCnt, chosenTheme, gameType);

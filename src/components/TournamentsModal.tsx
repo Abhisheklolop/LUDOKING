@@ -68,19 +68,8 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
   onJoinMatch,
   onClose,
 }) => {
-  const [tab, setTab] = useState<'live' | 'upcoming' | 'mine' | 'history' | 'leaderboard' | 'trophies'>('live');
+  const [tab, setTab] = useState<'live' | 'upcoming' | 'mine' | 'history' | 'trophies'>('live');
   const [tournaments, setTournaments] = useState<TournamentItem[]>([]);
-  const [leaderboard, setLeaderboard] = useState<
-    Array<{
-      rank: number;
-      playerId: string;
-      name: string;
-      avatar: string;
-      wins: number;
-      trophies?: number;
-      badges?: string[];
-    }>
-  >([]);
   const [loading, setLoading] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
   const [inviteInputs, setInviteInputs] = useState<Record<string, string>>({});
@@ -89,15 +78,11 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
     if (!backendUrl) return;
     setLoading(true);
     try {
-      const [tRes, lRes] = await Promise.all([
-        fetch(`${backendUrl}/api/tournaments?playerId=${encodeURIComponent(profile.playerId)}`).then((r) => r.json()),
-        fetch(`${backendUrl}/api/leaderboard`).then((r) => r.json()),
-      ]);
+      const tRes = await fetch(`${backendUrl}/api/tournaments?playerId=${encodeURIComponent(profile.playerId)}`).then(
+        (r) => r.json()
+      );
       if (tRes?.ok && Array.isArray(tRes.tournaments)) {
         setTournaments(tRes.tournaments);
-      }
-      if (lRes?.ok && Array.isArray(lRes.leaderboard)) {
-        setLeaderboard(lRes.leaderboard);
       }
     } catch {
       setMsg('Unable to load tournaments right now.');
@@ -191,7 +176,6 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
               ['upcoming', 'Upcoming'],
               ['mine', 'My Cups'],
               ['history', 'History'],
-              ['leaderboard', 'Leaderboard'],
               ['trophies', 'My Trophies'],
             ] as const
           ).map(([id, label]) => (
@@ -265,43 +249,6 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
                   </div>
                 )}
               </div>
-            </div>
-          ) : tab === 'leaderboard' ? (
-            <div className="space-y-2">
-              {leaderboard.length === 0 ? (
-                <div className="rounded-2xl bg-blue-950/60 border border-blue-400/30 p-6 text-center text-xs text-blue-200">
-                  No champions ranked yet. Be the first!
-                </div>
-              ) : (
-                leaderboard.map((row) => (
-                  <div
-                    key={row.playerId}
-                    className={`rounded-2xl px-3.5 py-2.5 border flex items-center justify-between ${
-                      row.playerId === profile.playerId
-                        ? 'bg-amber-400/15 border-amber-300'
-                        : 'bg-blue-950/65 border-blue-400/25'
-                    }`}
-                  >
-                    <div className="flex items-center gap-3 min-w-0">
-                      <span className="w-7 h-7 rounded-full bg-slate-900 border border-amber-300/60 text-xs font-extrabold text-amber-300 flex items-center justify-center shrink-0">
-                        #{row.rank}
-                      </span>
-                      <span className="text-xl">{row.avatar}</span>
-                      <div className="min-w-0">
-                        <div className="text-sm font-extrabold text-white truncate">{row.name}</div>
-                        <div className="text-[10px] text-blue-200 font-bold">
-                          🏆 {row.wins} Wins • 🏅 {row.trophies || 0} Trophies
-                        </div>
-                      </div>
-                    </div>
-                    {row.badges && row.badges.length > 0 && (
-                      <span className="px-2 py-0.5 rounded-full bg-amber-400 text-slate-950 text-[10px] font-extrabold shrink-0">
-                        {row.badges[0]}
-                      </span>
-                    )}
-                  </div>
-                ))
-              )}
             </div>
           ) : filtered.length === 0 ? (
             <div className="rounded-2xl bg-blue-950/60 border border-blue-400/30 p-6 text-center text-xs text-blue-100/80">

@@ -3,7 +3,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import pg from 'pg';
 import { createDefaultAvatarCatalog } from '../shared/avatarCatalog.js';
-import { createDefaultThemeCatalog, DEFAULT_THEME_ID, sanitizeThemeId } from '../shared/themeCatalog.js';
+import {
+  createDefaultThemeCatalog,
+  DEFAULT_SNAKES_THEME_ID,
+  DEFAULT_THEME_ID,
+  sanitizeThemeId,
+} from '../shared/themeCatalog.js';
 
 export const USERNAME_CHANGE_COOLDOWN_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -174,6 +179,7 @@ export class DataStore {
         );
       }
       pl.boardTheme = sanitizeThemeId(pl.boardTheme || DEFAULT_THEME_ID);
+      pl.snakesTheme = sanitizeThemeId(pl.snakesTheme || DEFAULT_SNAKES_THEME_ID, 'snakes');
       if (pl.identitySet === undefined) {
         pl.identitySet = Boolean(pl.name && pl.name !== 'Royal Player');
       }

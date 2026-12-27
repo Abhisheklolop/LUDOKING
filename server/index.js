@@ -40,8 +40,10 @@ import {
   validateUsername,
 } from './security.js';
 import {
+  DEFAULT_SNAKES_THEME_ID,
   DEFAULT_THEME_ID,
   getThemeCatalogItem,
+  isDefaultFreeTheme,
   playerOwnsTheme,
   sanitizeThemeId,
 } from '../shared/themeCatalog.js';
@@ -303,15 +305,21 @@ function getCurrentTurnDurationMs() {
   return Math.max(5000, Math.min(60000, sec * 1000)) || TURN_DURATION_MS;
 }
 
-function validateRoomThemeForHost(storedPlayer, requestedRaw) {
+function validateRoomThemeForHost(storedPlayer, requestedRaw, gameType = 'ludo') {
+  const fallbackDefault = gameType === 'snakes' ? DEFAULT_SNAKES_THEME_ID : DEFAULT_THEME_ID;
+  const preferred = gameType === 'snakes' ? storedPlayer?.snakesTheme : storedPlayer?.boardTheme;
   const hasExplicit = requestedRaw !== undefined && requestedRaw !== null && String(requestedRaw).trim() !== '';
   const themeId = hasExplicit
-    ? sanitizeThemeId(requestedRaw)
-    : playerOwnsTheme(storedPlayer?.unlockedThemes, storedPlayer?.boardTheme)
-      ? sanitizeThemeId(storedPlayer?.boardTheme)
-      : DEFAULT_THEME_ID;
-  if (themeId === DEFAULT_THEME_ID) {
-    return { ok: true, themeId: DEFAULT_THEME_ID, themeName: 'Classic Royal' };
+    ? sanitizeThemeId(requestedRaw, gameType)
+    : playerOwnsTheme(storedPlayer?.unlockedThemes, preferred)
+      ? sanitizeThemeId(preferred, gameType)
+      : fallbackDefault;
+  if (isDefaultFreeTheme(themeId)) {
+    return {
+      ok: true,
+      themeId: gameType === 'snakes' ? DEFAULT_SNAKES_THEME_ID : DEFAULT_THEME_ID,
+      themeName: gameType === 'snakes' ? 'Classic Temple' : 'Classic Royal',
+    };
   }
   const themeItem = getThemeCatalogItem(db.state.themes, themeId);
   if (!themeItem || themeItem.id !== themeId || themeItem.enabled === false) {
@@ -320,7 +328,7 @@ function validateRoomThemeForHost(storedPlayer, requestedRaw) {
   if (!playerOwnsTheme(storedPlayer?.unlockedThemes, themeId)) {
     return {
       ok: false,
-      error: `Purchase "${themeItem.name}" in the Theme Store before creating a match with it!`,
+      error: `Purchase "${themeItem.name}" in the Store before creating a match with it!`,
     };
   }
   return { ok: true, themeId, themeName: themeItem.name, themeConfig: themeItem };
@@ -995,14 +1003,14 @@ io.on('connection', (socket) => {
     }
     const { playerId, storedPlayer } = resolved;
 
-    const themeCheck = validateRoomThemeForHost(storedPlayer, payload?.themeId);
+    const gameType = payload?.gameType === 'snakes' ? 'snakes' : 'ludo';
+    const themeCheck = validateRoomThemeForHost(storedPlayer, payload?.themeId, gameType);
     if (!themeCheck.ok) {
       if (ack) ack({ ok: false, error: themeCheck.error });
       return;
     }
 
     const code = generateRoomCode();
-    const gameType = payload?.gameType === 'snakes' ? 'snakes' : 'ludo';
     const clampedPlayers = [2, 3, 4, 6, 8].includes(Number(payload?.maxPlayers)) ? Number(payload.maxPlayers) : 4;
     const challengeMode = mode === 'friends' && Boolean(payload?.challengeMode);
     const hostStake = challengeMode ? Math.max(0, Math.min(1000000, Math.trunc(Number(payload?.stakeCoins || 0)))) : 0;
@@ -1255,22 +1263,21 @@ io.on('connection', (socket) => {
     }
     const { playerId: cleanPlayerId, storedPlayer } = resolved;
 
-    const themeCheck = validateRoomThemeForHost(storedPlayer, payload?.themeId);
+    const rawCount = Number(payload?.maxPlayers);
+    const playerCount = [2, 3, 4, 6, 8].includes(rawCount) ? rawCount : 4;
+    const gameType = payload?.gameType === 'snakes' ? 'snakes' : 'ludo';
+    const themeCheck = validateRoomThemeForHost(storedPlayer, payload?.themeId, gameType);
     if (!themeCheck.ok) {
       if (ack) ack({ ok: false, error: themeCheck.error });
       return;
     }
-
-    const rawCount = Number(payload?.maxPlayers);
-    const playerCount = [2, 3, 4, 6, 8].includes(rawCount) ? rawCount : 4;
-    const gameType = payload?.gameType === 'snakes' ? 'snakes' : 'ludo';
     const queue = getOnlineQueue(gameType, playerCount);
 
     let targetRoom = null;
     for (const code of queue) {
       const candidate = rooms.get(code);
       const matchesRequestedTheme =
-        themeCheck.themeId === DEFAULT_THEME_ID || candidate?.themeId === themeCheck.themeId;
+        isDefaultFreeTheme(themeCheck.themeId) || candidate?.themeId === themeCheck.themeId;
       if (
         candidate &&
         candidate.status === 'waiting' &&

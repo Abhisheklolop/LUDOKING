@@ -425,6 +425,20 @@ export function getArenaThemeVisuals(
   const builtIn = THEME_MAP[clean];
   if (builtIn) return builtIn;
 
+  // Snakes & Ladders theme presets inspired by the 5 Ludo arenas (use backdrop without 4P Ludo board image)
+  if (clean.startsWith('snakes_')) {
+    const baseKey = clean.replace('snakes_', '');
+    const source = THEME_MAP[baseKey] || THEME_MAP.classic;
+    return {
+      ...source,
+      id: clean,
+      boardArtUrl: undefined,
+      isClassic: baseKey === 'classic',
+      backdropUrl: customTheme?.customBackdrop || source.backdropUrl,
+      boardBorderColor: customTheme?.frameColor || customTheme?.borderColor || source.boardBorderColor,
+    };
+  }
+
   if (customTheme?.customBackdrop) {
     const border = customTheme.frameColor || customTheme.borderColor || '#f7c331';
     return {

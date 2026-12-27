@@ -475,8 +475,9 @@ interface LeaderboardEntry {
   matchesPlayed: number;
   winRate: number;
   coins: number;
-  winStreak: number;
-  bestStreak: number;
+  trophies?: number;
+  badges?: string[];
+  tournamentWins?: number;
   xp: number;
 }
 
@@ -489,7 +490,7 @@ export const StatsModal: React.FC<{
   const winRate = profile.matchesPlayed > 0 ? Math.round((profile.wins / profile.matchesPlayed) * 100) : 0;
 
   const [tab, setTab] = useState<'leaderboard' | 'stats'>('leaderboard');
-  const [sortBy, setSortBy] = useState<'wins' | 'coins' | 'streak'>('wins');
+  const [sortBy, setSortBy] = useState<'wins' | 'coins' | 'tournament'>('wins');
   const [entries, setEntries] = useState<LeaderboardEntry[]>([]);
   const [myRank, setMyRank] = useState<number | null>(null);
   const [loading, setLoading] = useState(false);
@@ -562,7 +563,7 @@ export const StatsModal: React.FC<{
                   [
                     ['wins', '🏆 Most Wins'],
                     ['coins', '🪙 Top Coins'],
-                    ['streak', '🔥 Best Streak'],
+                    ['tournament', '👑 Tournament'],
                   ] as const
                 ).map(([k, label]) => (
                   <button
@@ -641,12 +642,16 @@ export const StatsModal: React.FC<{
                         <div className="text-xs font-extrabold text-amber-300">
                           {sortBy === 'coins'
                             ? `🪙 ${e.coins.toLocaleString()}`
-                            : sortBy === 'streak'
-                              ? `🔥 ${e.bestStreak} best`
+                            : sortBy === 'tournament'
+                              ? `🏅 ${e.trophies || 0} trophies`
                               : `🏆 ${e.wins} wins`}
                         </div>
                         <div className="text-[10px] text-blue-200/70">
-                          {sortBy === 'coins' ? `${e.wins} wins` : `🪙 ${e.coins.toLocaleString()}`}
+                          {sortBy === 'coins'
+                            ? `${e.wins} wins`
+                            : sortBy === 'tournament'
+                              ? (e.badges && e.badges[0]) || `${e.wins} wins`
+                              : `🪙 ${e.coins.toLocaleString()}`}
                         </div>
                       </div>
                     </div>
