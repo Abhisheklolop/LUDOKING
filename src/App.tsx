@@ -1500,6 +1500,7 @@ export function App() {
   const handleSubmitFeedback = async (payload: {
     category: string;
     message: string;
+    image?: string;
   }): Promise<{ ok: boolean; error?: string }> => {
     if (!hasBackendServer()) {
       return { ok: false, error: 'Feedback requires the online server connection.' };
@@ -1513,6 +1514,7 @@ export function App() {
           playerName: profile.name,
           category: payload.category,
           message: payload.message,
+          image: payload.image || undefined,
         }),
       }).then((r) => r.json());
       if (!res?.ok) {

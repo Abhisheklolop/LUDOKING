@@ -594,13 +594,14 @@ export class DataStore {
     return count;
   }
 
-  async addFeedback({ playerId, playerName, category, message }) {
+  async addFeedback({ playerId, playerName, category, message, image = null }) {
     const entry = {
       id: `fb_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
       playerId: String(playerId || 'guest').slice(0, 24),
       playerName: String(playerName || 'Player').slice(0, 24),
       category: String(category || 'General').slice(0, 40),
       message: String(message || '').slice(0, 600),
+      image: typeof image === 'string' && image ? image : null,
       status: 'open',
       resolvedBy: null,
       resolutionNote: '',

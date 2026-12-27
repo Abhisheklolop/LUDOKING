@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Award, Check, Crown, Flame, Lock, MessageSquare, Music, RotateCcw, Send, Sparkles, Trophy, Video, Volume2, VolumeX, X } from 'lucide-react';
+import { Award, Check, Crown, Flame, ImagePlus, Lock, MessageSquare, Music, RotateCcw, Send, Sparkles, Trophy, Video, Volume2, VolumeX, X } from 'lucide-react';
 import { COLOR_META } from '../../shared/ludoCore.js';
 import { THEME_RARITY_META } from '../../shared/themeCatalog.js';
 import type { PlayerColor, PlayerInfo } from '../types/game';
@@ -1006,14 +1006,41 @@ export const PodiumModal: React.FC<{
   );
 };
 
+async function fileToResizedFeedbackDataUrl(file: File): Promise<string> {
+  const reader = new FileReader();
+  const rawUrl: string = await new Promise((resolve, reject) => {
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(new Error('Failed to read image file.'));
+    reader.readAsDataURL(file);
+  });
+  const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+    const el = new Image();
+    el.onload = () => resolve(el);
+    el.onerror = () => reject(new Error('Invalid image file.'));
+    el.src = rawUrl;
+  });
+  const maxDim = 900;
+  const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
+  const w = Math.max(64, Math.round((img.width || maxDim) * scale));
+  const h = Math.max(64, Math.round((img.height || maxDim) * scale));
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('Canvas not supported.');
+  ctx.drawImage(img, 0, 0, w, h);
+  return canvas.toDataURL('image/jpeg', 0.78);
+}
+
 /* ---------- PLAYER FEEDBACK MODAL ---------- */
 export const FeedbackModal: React.FC<{
   profile: PlayerProfile;
-  onSubmitFeedback: (payload: { category: string; message: string }) => Promise<{ ok: boolean; error?: string }>;
+  onSubmitFeedback: (payload: { category: string; message: string; image?: string }) => Promise<{ ok: boolean; error?: string }>;
   onClose: () => void;
 }> = ({ profile, onSubmitFeedback, onClose }) => {
   const [category, setCategory] = useState('Bug / Problem');
   const [message, setMessage] = useState('');
+  const [imageDataUrl, setImageDataUrl] = useState<string>('');
   const [sending, setSending] = useState(false);
   const [status, setStatus] = useState<{ ok: boolean; text: string } | null>(null);
 
@@ -1026,10 +1053,11 @@ export const FeedbackModal: React.FC<{
     }
     setSending(true);
     setStatus(null);
-    const res = await onSubmitFeedback({ category, message: clean });
+    const res = await onSubmitFeedback({ category, message: clean, image: imageDataUrl || undefined });
     setSending(false);
     if (res.ok) {
       setMessage('');
+      setImageDataUrl('');
       setStatus({ ok: true, text: 'Thank you! Your feedback has been sent to our Admin team.' });
     } else {
       setStatus({ ok: false, text: res.error || 'Could not send feedback. Please try again.' });
@@ -1080,6 +1108,51 @@ export const FeedbackModal: React.FC<{
               placeholder="Write what happened or what feature you want..."
               className="w-full px-3 py-2.5 rounded-xl bg-blue-950 border border-blue-400/40 text-sm text-white placeholder:text-blue-200/40 focus:outline-none focus:border-amber-300 resize-none"
             />
+          </div>
+
+          <div>
+            <label className="block text-xs font-bold text-blue-200 mb-1">
+              Attach Screenshot (Optional)
+            </label>
+            {imageDataUrl ? (
+              <div className="relative inline-block rounded-xl overflow-hidden border-2 border-amber-300/60 bg-slate-950">
+                <img
+                  src={imageDataUrl}
+                  alt="Feedback screenshot preview"
+                  className="max-h-32 w-auto object-contain block"
+                />
+                <button
+                  type="button"
+                  onClick={() => setImageDataUrl('')}
+                  title="Remove image"
+                  className="absolute top-1 right-1 w-6 h-6 rounded-full bg-slate-950/90 text-white hover:bg-red-500 flex items-center justify-center"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            ) : (
+              <label className="flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl bg-blue-950/75 hover:bg-blue-900 border border-dashed border-sky-400/50 text-xs font-bold text-sky-200 cursor-pointer transition">
+                <ImagePlus className="w-4 h-4 text-amber-300" />
+                <span>Upload Screenshot / Photo</span>
+                <input
+                  type="file"
+                  accept="image/*"
+                  className="hidden"
+                  onChange={async (e) => {
+                    const file = e.target.files?.[0];
+                    if (!file) return;
+                    try {
+                      const resized = await fileToResizedFeedbackDataUrl(file);
+                      setImageDataUrl(resized);
+                      setStatus(null);
+                    } catch {
+                      setStatus({ ok: false, text: 'Could not read that image. Try a PNG/JPG screenshot.' });
+                    }
+                    e.target.value = '';
+                  }}
+                />
+              </label>
+            )}
           </div>
 
           {status && (

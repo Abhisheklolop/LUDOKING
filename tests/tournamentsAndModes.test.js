@@ -444,6 +444,25 @@ test('Friends Coin Challenge Escrow/Refund, Admin Match History Delete, & Full T
     assert.equal(tourLb.sort, 'tournament');
     assert.equal(tourLb.entries[0].playerId, curT.winners.firstId);
     assert.ok(tourLb.entries[0].trophies >= 3);
+
+    // Feedback image upload & admin visibility
+    const sampleImg =
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+    const fbImgRes = await (
+      await fetch(`${SERVER_URL}/api/feedback`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          playerId: playerIds[0],
+          playerName: 'ChampPlayer1',
+          category: 'Bug / Problem',
+          message: 'Attaching screenshot of UI issue',
+          image: sampleImg,
+        }),
+      })
+    ).json();
+    assert.equal(fbImgRes.ok, true);
+    assert.equal(fbImgRes.feedback.image, sampleImg);
   } finally {
     sockA?.disconnect();
     sockB?.disconnect();

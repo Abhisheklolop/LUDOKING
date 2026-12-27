@@ -263,6 +263,7 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
   const [feedbacks, setFeedbacks] = useState<any[]>([]);
   const [feedbackFilter, setFeedbackFilter] = useState<'all' | 'open' | 'resolved'>('all');
   const [feedbackNotes, setFeedbackNotes] = useState<Record<string, string>>({});
+  const [feedbackPreviewImg, setFeedbackPreviewImg] = useState<string | null>(null);
   const [musicState, setMusicState] = useState<{ home: any | null; game: any | null }>({ home: null, game: null });
   const [musicUploading, setMusicUploading] = useState<{ home?: boolean; game?: boolean }>({});
   const [musicUrlDraft, setMusicUrlDraft] = useState<{ home: string; game: string }>({ home: '', game: '' });
@@ -2641,6 +2642,25 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
                         <p className="text-xs sm:text-sm text-slate-200 mt-2 whitespace-pre-wrap">
                           {fb.message}
                         </p>
+                        {fb.image && (
+                          <div className="mt-2.5">
+                            <button
+                              type="button"
+                              onClick={() => setFeedbackPreviewImg(fb.image)}
+                              className="group relative inline-block rounded-xl overflow-hidden border border-sky-400/40 bg-black/50 hover:border-amber-300 transition"
+                              title="Click to inspect full screenshot"
+                            >
+                              <img
+                                src={fb.image}
+                                alt={`Feedback from ${fb.playerName}`}
+                                className="max-h-40 w-auto object-contain block"
+                              />
+                              <span className="block px-2 py-1 text-[10px] font-bold text-sky-300 bg-slate-950/90 text-left">
+                                🔍 Click to zoom screenshot
+                              </span>
+                            </button>
+                          </div>
+                        )}
                         <div className="text-[10px] text-slate-500 mt-1.5">
                           Submitted {new Date(fb.createdAt).toLocaleString()}
                           {fb.roomCode ? ` • Room ${fb.roomCode}` : ''}
@@ -2708,6 +2728,30 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
                   </div>
                 ));
               })()}
+              {feedbackPreviewImg && (
+                <div
+                  className="fixed inset-0 z-50 bg-slate-950/90 backdrop-blur-sm flex items-center justify-center p-4"
+                  onClick={() => setFeedbackPreviewImg(null)}
+                >
+                  <div
+                    className="relative max-w-3xl max-h-[90vh] rounded-2xl overflow-hidden border-2 border-amber-300/60 bg-slate-900 shadow-2xl"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => setFeedbackPreviewImg(null)}
+                      className="absolute top-3 right-3 w-8 h-8 rounded-full bg-slate-950/85 text-white hover:bg-red-500 flex items-center justify-center"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                    <img
+                      src={feedbackPreviewImg}
+                      alt="Feedback screenshot full view"
+                      className="max-h-[86vh] w-auto object-contain block"
+                    />
+                  </div>
+                </div>
+              )}
             </div>
           )}
 

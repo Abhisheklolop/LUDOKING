@@ -1229,7 +1229,22 @@ export function createApiRouter({
     if (message.length < 5) {
       return res.status(400).json({ ok: false, error: 'Feedback message must be at least 5 characters.' });
     }
-    const entry = await db.addFeedback({ playerId, playerName, category, message });
+    const rawImage = typeof req.body?.image === 'string' ? req.body.image.trim() : '';
+    let image = null;
+    if (rawImage) {
+      if (
+        rawImage.length <= 450000 &&
+        /^data:image\/(png|jpeg|jpg|webp);base64,[a-zA-Z0-9+/=]+$/i.test(rawImage)
+      ) {
+        image = rawImage;
+      } else {
+        return res.status(400).json({
+          ok: false,
+          error: 'Screenshot must be a PNG, JPEG, or WebP image under ~400KB.',
+        });
+      }
+    }
+    const entry = await db.addFeedback({ playerId, playerName, category, message, image });
     res.json({ ok: true, feedback: entry });
   });
 

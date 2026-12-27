@@ -481,11 +481,11 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
           <button
             type="button"
             onClick={onOpenTournamentsModal}
-            className="ludo-gold-btn px-3.5 h-12 sm:h-14 rounded-2xl flex items-center justify-center gap-1.5 relative border-amber-300"
+            className="ludo-gold-btn px-2.5 h-10 sm:h-11 rounded-xl flex items-center justify-center gap-1 relative border-amber-300"
             title="Royal Tournaments"
           >
-            <Crown className="w-5 h-5 sm:w-6 sm:h-6 text-yellow-300" />
-            <span className="font-display text-[11px] sm:text-xs font-extrabold text-white">
+            <Crown className="w-4 h-4 text-yellow-300" />
+            <span className="font-display text-[10px] sm:text-[11px] font-extrabold text-white">
               Tournaments
             </span>
           </button>
@@ -545,16 +545,13 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
               ✕
             </button>
 
-            <h2 className="font-display text-2xl font-extrabold text-amber-300 mb-1 flex items-center gap-2">
+            <h2 className="font-display text-2xl font-extrabold text-amber-300 mb-3 flex items-center gap-2">
               <Sparkles className="w-5 h-5" />
               {activeSheet === 'online' && 'Play Online'}
               {activeSheet === 'friends' && 'Play With Friends'}
               {activeSheet === 'computer' && 'VS Computer'}
               {activeSheet === 'passplay' && 'Pass N Play'}
             </h2>
-            <p className="text-xs text-blue-100/80 mb-3">
-              Choose your game &amp; table size
-            </p>
 
             {/* Game Selector: Ludo vs Snakes & Ladders */}
             <div className="mb-4">
@@ -589,9 +586,6 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
 
             {/* Player Count Selector (2 / 3 / 4 / 6 / 8 Players) */}
             <div className="mb-4">
-              <label className="block text-[11px] font-bold uppercase tracking-wider text-blue-200 mb-1.5">
-                Select Players
-              </label>
               <div className="grid grid-cols-4 sm:grid-cols-5 gap-2">
                 {(activeSheet === 'online' ? ([2, 4, 6, 8] as const) : ([2, 3, 4, 6, 8] as const)).map((cnt) => (
                   <button
@@ -714,7 +708,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                         : 'bg-blue-950/70 text-white border-blue-400/30'
                     }`}
                   >
-                    <Video className="w-3.5 h-3.5" /> Video Call 🔒
+                    <Video className="w-3.5 h-3.5" /> Video Call
                   </button>
                 </div>
 
@@ -800,13 +794,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                         : 'Create Private Room'}
                 </button>
 
-                <div className="relative flex items-center justify-center my-1">
-                  <span className="h-px bg-blue-400/30 flex-1" />
-                  <span className="px-3 text-[11px] font-bold text-blue-200 uppercase">Or Join Room</span>
-                  <span className="h-px bg-blue-400/30 flex-1" />
-                </div>
-
-                <div className="flex gap-2">
+                <div className="flex gap-2 pt-1">
                   <input
                     type="text"
                     maxLength={8}
