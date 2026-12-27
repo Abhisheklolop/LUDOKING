@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Award, Check, Crown, Flame, ImagePlus, Lock, MessageSquare, Music, RotateCcw, Send, Sparkles, Trophy, Video, Volume2, VolumeX, X } from 'lucide-react';
+import { Award, Check, Crown, Flame, ImagePlus, Lock, MessageSquare, Moon, Music, RotateCcw, Send, Sparkles, Sun, Trophy, Video, Volume2, VolumeX, X } from 'lucide-react';
 import { COLOR_META } from '../../shared/ludoCore.js';
 import { THEME_RARITY_META } from '../../shared/themeCatalog.js';
 import type { PlayerColor, PlayerInfo } from '../types/game';
@@ -760,6 +760,33 @@ export const SettingsModal: React.FC<{
         <h3 className="font-display text-2xl font-extrabold text-amber-300 mb-4">Game Settings</h3>
 
         <div className="space-y-3">
+          <button
+            type="button"
+            onClick={() => onUpdateProfile({ nightMode: !profile.nightMode })}
+            className="w-full p-3.5 rounded-2xl bg-blue-950/70 border border-amber-400/35 flex items-center justify-between"
+          >
+            <span className="font-bold text-sm flex items-center gap-2 text-left">
+              {profile.nightMode ? (
+                <Moon className="w-4 h-4 text-amber-300 shrink-0" />
+              ) : (
+                <Sun className="w-4 h-4 text-amber-300 shrink-0" />
+              )}
+              <span>
+                <span className="block">Eye-Comfort Display Mode</span>
+                <span className="block text-[11px] font-normal text-blue-200/80">
+                  Reduces bright glare &amp; eye strain during night games
+                </span>
+              </span>
+            </span>
+            <span
+              className={`px-2.5 py-1 rounded-full text-xs font-extrabold shrink-0 ${
+                profile.nightMode ? 'bg-amber-400 text-slate-950' : 'bg-sky-400 text-slate-950'
+              }`}
+            >
+              {profile.nightMode ? '🌙 NIGHT' : '☀️ LIGHT'}
+            </span>
+          </button>
+
           <button
             type="button"
             onClick={() => onUpdateProfile({ soundEnabled: !profile.soundEnabled })}

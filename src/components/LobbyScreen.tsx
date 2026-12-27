@@ -17,6 +17,8 @@ import {
   Smartphone,
   Flame,
   Lock,
+  Moon,
+  Sun,
   Video,
   X,
 } from 'lucide-react';
@@ -246,6 +248,27 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
               <span className="hidden sm:inline">Install App</span>
             </button>
           )}
+          <button
+            type="button"
+            onClick={() => onUpdateProfile({ nightMode: !profile.nightMode })}
+            title={profile.nightMode ? 'Switch to Light Mode' : 'Switch to Night Mode (Eye Comfort)'}
+            aria-label={profile.nightMode ? 'Switch to Light Mode' : 'Switch to Night Mode'}
+            className={`px-2.5 h-10 rounded-2xl ludo-pod-frame flex items-center gap-1.5 text-xs font-extrabold hover:brightness-110 transition ${
+              profile.nightMode ? 'border-amber-300 text-amber-200' : 'text-sky-200'
+            }`}
+          >
+            {profile.nightMode ? (
+              <>
+                <Sun className="w-4 h-4 text-amber-300" />
+                <span className="hidden sm:inline">Light</span>
+              </>
+            ) : (
+              <>
+                <Moon className="w-4 h-4 text-sky-300" />
+                <span className="hidden sm:inline">Night</span>
+              </>
+            )}
+          </button>
           <button
             type="button"
             onClick={() => onUpdateProfile({ musicEnabled: !profile.musicEnabled })}

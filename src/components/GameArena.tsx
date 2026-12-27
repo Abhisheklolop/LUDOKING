@@ -8,8 +8,10 @@ import {
   MessageSquare,
   Mic,
   MicOff,
+  Moon,
   Music,
   Settings,
+  Sun,
   Video,
   VideoOff,
   Volume2,
@@ -75,6 +77,8 @@ interface GameArenaProps {
   onToggleSound: () => void;
   musicEnabled?: boolean;
   onToggleMusic?: () => void;
+  nightMode?: boolean;
+  onToggleNightMode?: () => void;
   themeCatalog?: ThemeCatalogItem[];
   onOpenSettings: () => void;
   onReportPlayer?: (targetPlayerId: string, targetName: string, reason: string) => void;
@@ -111,6 +115,8 @@ export const GameArena: React.FC<GameArenaProps> = ({
   onToggleSound,
   musicEnabled = true,
   onToggleMusic,
+  nightMode = false,
+  onToggleNightMode,
   themeCatalog,
   onOpenSettings,
   onReportPlayer,
@@ -360,7 +366,7 @@ export const GameArena: React.FC<GameArenaProps> = ({
             alt=""
             aria-hidden="true"
             decoding="async"
-            className="absolute inset-0 w-full h-full object-cover object-center pointer-events-none select-none z-0"
+            className="arena-backdrop-img absolute inset-0 w-full h-full object-cover object-center pointer-events-none select-none z-0"
           />
           <div className="absolute inset-0 bg-slate-950/15 pointer-events-none z-0" />
         </>
@@ -395,8 +401,19 @@ export const GameArena: React.FC<GameArenaProps> = ({
           )}
         </div>
 
-        {/* Top Header Controls: Song + SFX + Camera (Video Rooms) + Settings */}
+        {/* Top Header Controls: Night/Light + Song + SFX + Camera (Video Rooms) + Settings */}
         <div className="flex items-center gap-1 sm:gap-1.5">
+          {onToggleNightMode && (
+            <button
+              type="button"
+              onClick={onToggleNightMode}
+              title={nightMode ? 'Switch to Light Mode' : 'Switch to Night Eye-Comfort Mode'}
+              aria-label={nightMode ? 'Switch to Light Mode' : 'Switch to Night Mode'}
+              className={`w-9 h-9 rounded-xl border-2 flex items-center justify-center transition ${visuals.hudBtnClass}`}
+            >
+              {nightMode ? <Sun className="w-4 h-4 text-amber-300" /> : <Moon className="w-4 h-4 text-sky-200" />}
+            </button>
+          )}
           {onToggleMusic && (
             <button
               type="button"

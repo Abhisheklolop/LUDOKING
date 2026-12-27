@@ -189,6 +189,19 @@ export function App() {
   }, [isAdminRoute, room?.code, room?.status, profile.musicEnabled]);
 
   useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const root = document.documentElement;
+    if (!isAdminRoute && profile.nightMode) {
+      root.classList.add('night-mode');
+    } else {
+      root.classList.remove('night-mode');
+    }
+    return () => {
+      root.classList.remove('night-mode');
+    };
+  }, [isAdminRoute, profile.nightMode]);
+
+  useEffect(() => {
     const syncRoute = () => {
       const p = window.location.pathname.toLowerCase();
       const h = window.location.hash.toLowerCase();
@@ -1698,6 +1711,8 @@ export function App() {
           onToggleSound={() => updateProfile({ soundEnabled: !profile.soundEnabled })}
           musicEnabled={profile.musicEnabled}
           onToggleMusic={() => updateProfile({ musicEnabled: !profile.musicEnabled })}
+          nightMode={Boolean(profile.nightMode)}
+          onToggleNightMode={() => updateProfile({ nightMode: !profile.nightMode })}
           themeCatalog={themeCatalog}
           onOpenSettings={() => setModal('settings')}
           onReportPlayer={

@@ -39,6 +39,7 @@ export interface PlayerProfile {
   musicEnabled: boolean;
   autoMoveSingle: boolean;
   cameraPreferredOn: boolean;
+  nightMode?: boolean;
 }
 
 export interface ThemeCatalogItem {
@@ -199,6 +200,7 @@ export function loadProfile(): PlayerProfile {
         musicEnabled: parsed.musicEnabled !== false,
         autoMoveSingle: parsed.autoMoveSingle !== false,
         cameraPreferredOn: parsed.cameraPreferredOn !== false,
+        nightMode: Boolean(parsed.nightMode),
       };
     }
   } catch {
@@ -240,6 +242,7 @@ export function loadProfile(): PlayerProfile {
     musicEnabled: true,
     autoMoveSingle: true,
     cameraPreferredOn: true,
+    nightMode: false,
   };
   saveProfile(fresh);
   return fresh;

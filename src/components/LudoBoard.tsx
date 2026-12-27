@@ -540,7 +540,7 @@ const LudoBoardComponent: React.FC<LudoBoardProps> = ({
 
     return (
       <div
-        className={`relative w-full aspect-square shrink-0 rounded-2xl p-1.5 sm:p-2 ${visuals.boardBgClass} shadow-[0_18px_42px_rgba(0,0,0,0.68)] select-none`}
+        className={`arena-board-surface relative w-full aspect-square shrink-0 rounded-2xl p-1.5 sm:p-2 ${visuals.boardBgClass} shadow-[0_18px_42px_rgba(0,0,0,0.68)] select-none`}
         style={{ maxWidth: resolvedMaxWidth }}
       >
         <div
@@ -701,7 +701,7 @@ const LudoBoardComponent: React.FC<LudoBoardProps> = ({
   if (visuals.boardArtUrl) {
     return (
       <div
-        className={`relative w-full aspect-square shrink-0 rounded-2xl overflow-hidden select-none shadow-[0_18px_42px_rgba(0,0,0,0.72)] ${visuals.boardBgClass}`}
+        className={`arena-board-surface relative w-full aspect-square shrink-0 rounded-2xl overflow-hidden select-none shadow-[0_18px_42px_rgba(0,0,0,0.72)] ${visuals.boardBgClass}`}
         style={{
           maxWidth: resolvedMaxWidth,
         }}
@@ -830,7 +830,7 @@ const LudoBoardComponent: React.FC<LudoBoardProps> = ({
 
   return (
     <div
-      className={`relative w-full aspect-square shrink-0 rounded-2xl p-1 sm:p-2 select-none ${visuals.boardFrameClass} ${visuals.boardBgClass}`}
+      className={`arena-board-surface relative w-full aspect-square shrink-0 rounded-2xl p-1 sm:p-2 select-none ${visuals.boardFrameClass} ${visuals.boardBgClass}`}
       style={{
         borderColor: visuals.boardBorderColor,
         maxWidth: resolvedMaxWidth,

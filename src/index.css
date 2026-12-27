@@ -420,3 +420,102 @@
   transform-origin: top center;
   animation: snakeTongue 2.6s ease-in-out infinite;
 }
+
+/* ============================================================
+   GLOBAL NIGHT EYE-COMFORT MODE (Anti-Glare for Long Sessions)
+   ============================================================ */
+html,
+body,
+.ludo-royal-bg,
+.ludo-pod-frame,
+.ludo-gold-btn,
+.arena-board-surface,
+.arena-backdrop-img {
+  transition: background 240ms ease, filter 240ms ease, border-color 240ms ease, color 200ms ease;
+}
+
+html.night-mode {
+  color-scheme: dark;
+  background-color: #050811;
+}
+
+html.night-mode body {
+  background-color: #050811;
+  color: #e9e4d8;
+}
+
+html.night-mode .ludo-royal-bg {
+  background:
+    radial-gradient(circle at 22% 16%, rgba(30, 58, 138, 0.22) 0%, transparent 48%),
+    radial-gradient(circle at 80% 82%, rgba(88, 28, 135, 0.16) 0%, transparent 52%),
+    linear-gradient(165deg, #090d18 0%, #060911 52%, #03050a 100%);
+}
+
+html.night-mode .ludo-royal-pattern::before {
+  opacity: 0.035;
+}
+
+html.night-mode .ludo-gold-btn {
+  background: linear-gradient(180deg, #161f33 0%, #0d1424 62%, #090e1a 100%);
+  border: 2.5px solid #b48324;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 240, 200, 0.14),
+    inset 0 -3px 6px rgba(0, 0, 0, 0.65),
+    0 5px 0 #593905,
+    0 10px 22px rgba(0, 0, 0, 0.72);
+}
+
+html.night-mode .ludo-gold-frame {
+  border-color: #a67721;
+  box-shadow:
+    0 0 0 2px #472e04,
+    0 14px 36px rgba(0, 0, 0, 0.75),
+    inset 0 1px 0 rgba(255, 240, 200, 0.15);
+}
+
+html.night-mode .ludo-pod-frame {
+  background: linear-gradient(180deg, #131a2b 0%, #0a0f1c 100%);
+  border-color: #a17420;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 240, 200, 0.12),
+    0 8px 18px rgba(0, 0, 0, 0.72);
+}
+
+html.night-mode .ludo-pod-active {
+  border-color: #eab308;
+  box-shadow:
+    0 0 0 2px rgba(234, 179, 8, 0.35),
+    0 0 20px rgba(234, 179, 8, 0.35),
+    0 8px 18px rgba(0, 0, 0, 0.75);
+}
+
+/* Soften bright blue & white inner cards / modals / inputs at night */
+html.night-mode .bg-blue-950,
+html.night-mode .bg-blue-950\/95,
+html.night-mode .bg-blue-950\/90,
+html.night-mode .bg-blue-950\/85,
+html.night-mode .bg-blue-950\/80,
+html.night-mode .bg-blue-950\/75,
+html.night-mode .bg-blue-950\/70,
+html.night-mode .bg-blue-950\/60,
+html.night-mode .bg-blue-900,
+html.night-mode .bg-blue-900\/80 {
+  background-color: rgba(13, 18, 32, 0.92);
+}
+
+/* Warm low-glare eye-care dimming on boards & bright arena backdrops (keeps video crisp) */
+html.night-mode .arena-backdrop-img {
+  filter: brightness(0.42) sepia(0.14) saturate(0.75);
+}
+
+html.night-mode .arena-board-surface {
+  filter: brightness(0.8) sepia(0.13) saturate(0.88) contrast(1.03);
+}
+
+html.night-mode .bg-white:not(video) {
+  background-color: #dcd5c5;
+}
+
+html.night-mode video {
+  filter: none !important;
+}

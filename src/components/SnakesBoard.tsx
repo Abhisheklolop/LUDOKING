@@ -354,7 +354,7 @@ const SnakesBoardComponent: React.FC<SnakesBoardProps> = ({
 
   return (
     <div
-      className={`relative w-full aspect-square shrink-0 rounded-2xl p-1.5 sm:p-2 shadow-[0_18px_42px_rgba(0,0,0,0.7)] select-none ${
+      className={`arena-board-surface relative w-full aspect-square shrink-0 rounded-2xl p-1.5 sm:p-2 shadow-[0_18px_42px_rgba(0,0,0,0.7)] select-none ${
         visuals.isClassic ? 'bg-gradient-to-br from-amber-500 via-yellow-300 to-amber-600' : visuals.boardFrameClass
       }`}
       style={{
