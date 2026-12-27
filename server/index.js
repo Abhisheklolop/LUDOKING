@@ -790,7 +790,8 @@ function handleMove(room, player, tokenIndex) {
 async function startRoomMatch(room, fillWithBots = true) {
   if (room.status === 'playing') return { ok: false, error: 'Already started.' };
 
-  const targetCount = [2, 3, 4, 6, 8].includes(Number(room.maxPlayers)) ? Number(room.maxPlayers) : 4;
+  const allowedCounts = room.gameType === 'snakes' ? [2, 3, 4] : [2, 3, 4, 6, 8];
+  const targetCount = allowedCounts.includes(Number(room.maxPlayers)) ? Number(room.maxPlayers) : 4;
 
   // Escrow Friend Challenge coin stakes atomically before match starts
   if (room.challengeMode && !room.stakesEscrowed) {
@@ -1004,6 +1005,10 @@ io.on('connection', (socket) => {
     const { playerId, storedPlayer } = resolved;
 
     const gameType = payload?.gameType === 'snakes' ? 'snakes' : 'ludo';
+    if (gameType === 'snakes' && cfg.features?.snakesMode === false) {
+      if (ack) ack({ ok: false, error: 'Snakes & Ladders is temporarily disabled by Admin.' });
+      return;
+    }
     const themeCheck = validateRoomThemeForHost(storedPlayer, payload?.themeId, gameType);
     if (!themeCheck.ok) {
       if (ack) ack({ ok: false, error: themeCheck.error });
@@ -1011,7 +1016,8 @@ io.on('connection', (socket) => {
     }
 
     const code = generateRoomCode();
-    const clampedPlayers = [2, 3, 4, 6, 8].includes(Number(payload?.maxPlayers)) ? Number(payload.maxPlayers) : 4;
+    const validRoomCounts = gameType === 'snakes' ? [2, 3, 4] : [2, 3, 4, 6, 8];
+    const clampedPlayers = validRoomCounts.includes(Number(payload?.maxPlayers)) ? Number(payload.maxPlayers) : 4;
     const challengeMode = mode === 'friends' && Boolean(payload?.challengeMode);
     const hostStake = challengeMode ? Math.max(0, Math.min(1000000, Math.trunc(Number(payload?.stakeCoins || 0)))) : 0;
     if (challengeMode && (storedPlayer.coins || 0) < hostStake) {
@@ -1264,8 +1270,13 @@ io.on('connection', (socket) => {
     const { playerId: cleanPlayerId, storedPlayer } = resolved;
 
     const rawCount = Number(payload?.maxPlayers);
-    const playerCount = [2, 3, 4, 6, 8].includes(rawCount) ? rawCount : 4;
     const gameType = payload?.gameType === 'snakes' ? 'snakes' : 'ludo';
+    if (gameType === 'snakes' && cfg.features?.snakesMode === false) {
+      if (ack) ack({ ok: false, error: 'Snakes & Ladders is temporarily disabled by Admin.' });
+      return;
+    }
+    const validOnlineCounts = gameType === 'snakes' ? [2, 4] : [2, 4, 6, 8];
+    const playerCount = validOnlineCounts.includes(rawCount) ? rawCount : 4;
     const themeCheck = validateRoomThemeForHost(storedPlayer, payload?.themeId, gameType);
     if (!themeCheck.ok) {
       if (ack) ack({ ok: false, error: themeCheck.error });

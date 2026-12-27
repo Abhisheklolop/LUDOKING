@@ -69,6 +69,16 @@ interface LobbyScreenProps {
   pendingMatchLabel?: string | null;
   announcement?: string;
   maintenanceMode?: boolean;
+  features?: {
+    onlineMode?: boolean;
+    friendsMode?: boolean;
+    snakesMode?: boolean;
+    tournamentsMode?: boolean;
+    videoRooms?: boolean;
+    voiceChat?: boolean;
+    gifts?: boolean;
+    chat?: boolean;
+  } | null;
 }
 
 const AVATARS = ['👑', '😎', '🦁', '🦊', '🐼', '🐯', '🚀', '💎', '🦋', '🔥'];
@@ -101,10 +111,12 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
   pendingMatchLabel,
   announcement,
   maintenanceMode,
+  features,
 }) => {
   const [activeSheet, setActiveSheet] = useState<'none' | 'online' | 'friends' | 'computer' | 'passplay'>('none');
   const [playerCount, setPlayerCount] = useState<2 | 3 | 4 | 6 | 8>(4);
   const [gameType, setGameType] = useState<'ludo' | 'snakes'>('ludo');
+  const [disabledToast, setDisabledToast] = useState<string | null>(null);
   const [challengeMode, setChallengeMode] = useState(false);
   const [stakeCoins, setStakeCoins] = useState<string>('1000');
   const [joinCode, setJoinCode] = useState('');
@@ -151,6 +163,29 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
     } else {
       setRenameFeedback({ ok: false, text: res.error || 'Could not change username.' });
     }
+  };
+
+  const onlineDisabled = features?.onlineMode === false;
+  const friendsDisabled = features?.friendsMode === false;
+  const snakesDisabled = features?.snakesMode === false;
+  const tournamentsDisabled = features?.tournamentsMode === false;
+  const videoRoomsDisabled = features?.videoRooms === false;
+
+  useEffect(() => {
+    if (snakesDisabled && gameType === 'snakes') {
+      setGameType('ludo');
+    }
+  }, [snakesDisabled, gameType]);
+
+  useEffect(() => {
+    if (videoRoomsDisabled && roomType === 'video') {
+      setRoomType('standard');
+    }
+  }, [videoRoomsDisabled, roomType]);
+
+  const notifyDisabled = (msg: string) => {
+    setDisabledToast(msg);
+    window.setTimeout(() => setDisabledToast((cur) => (cur === msg ? null : cur)), 2800);
   };
 
   const spinRemainingMs = getSpinRemainingMs(profile.lastSpinAt, nowMs);
@@ -335,9 +370,9 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
         </div>
       )}
 
-      {connectionError && (
+      {(connectionError || disabledToast) && (
         <div className="relative z-20 max-w-lg mx-auto mt-3 px-4 py-2 rounded-xl bg-red-600/90 border border-red-300 text-xs sm:text-sm font-bold text-center shadow-lg">
-          {connectionError}
+          {disabledToast || connectionError}
         </div>
       )}
 
@@ -416,11 +451,22 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
             <button
               type="button"
               onClick={() => {
+                if (onlineDisabled) {
+                  notifyDisabled('Play Online is temporarily disabled by Admin.');
+                  return;
+                }
                 onClearConnectionError?.();
                 setActiveSheet('online');
               }}
-              className="ludo-gold-btn rounded-3xl p-4 sm:p-5 flex flex-col items-center justify-center gap-2.5 min-h-[132px]"
+              className={`ludo-gold-btn rounded-3xl p-4 sm:p-5 flex flex-col items-center justify-center gap-2.5 min-h-[132px] relative ${
+                onlineDisabled ? 'opacity-60' : ''
+              }`}
             >
+              {onlineDisabled && (
+                <span className="absolute top-2.5 right-2.5 px-2 py-0.5 rounded-full bg-red-600 text-[9px] font-black text-white uppercase">
+                  Disabled
+                </span>
+              )}
               <div className="w-14 h-14 rounded-2xl bg-blue-950/60 border border-amber-300/40 flex items-center justify-center">
                 <Globe className="w-8 h-8 text-amber-300" />
               </div>
@@ -432,12 +478,23 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
             <button
               type="button"
               onClick={() => {
+                if (friendsDisabled) {
+                  notifyDisabled('Play With Friends is temporarily disabled by Admin.');
+                  return;
+                }
                 onClearConnectionError?.();
                 setPlayerCount(2);
                 setActiveSheet('friends');
               }}
-              className="ludo-gold-btn rounded-3xl p-4 sm:p-5 flex flex-col items-center justify-center gap-2.5 min-h-[132px]"
+              className={`ludo-gold-btn rounded-3xl p-4 sm:p-5 flex flex-col items-center justify-center gap-2.5 min-h-[132px] relative ${
+                friendsDisabled ? 'opacity-60' : ''
+              }`}
             >
+              {friendsDisabled && (
+                <span className="absolute top-2.5 right-2.5 px-2 py-0.5 rounded-full bg-red-600 text-[9px] font-black text-white uppercase">
+                  Disabled
+                </span>
+              )}
               <div className="w-14 h-14 rounded-2xl bg-blue-950/60 border border-amber-300/40 flex items-center justify-center">
                 <Users className="w-8 h-8 text-rose-400" />
               </div>
@@ -477,7 +534,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
 
       {/* Bottom Utility Buttons */}
       <footer className="relative z-10 pb-6 pt-2 flex flex-wrap items-center justify-center gap-2.5 sm:gap-4">
-        {onOpenTournamentsModal && (
+        {onOpenTournamentsModal && !tournamentsDisabled && (
           <button
             type="button"
             onClick={onOpenTournamentsModal}
@@ -572,37 +629,63 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                 </button>
                 <button
                   type="button"
-                  onClick={() => setGameType('snakes')}
-                  className={`py-2 rounded-xl text-xs font-extrabold border-2 transition ${
+                  disabled={snakesDisabled}
+                  onClick={() => {
+                    if (snakesDisabled) {
+                      notifyDisabled('Snakes & Ladders is temporarily disabled by Admin.');
+                      return;
+                    }
+                    setGameType('snakes');
+                    setPlayerCount((prev) => (prev > 4 ? 4 : prev));
+                  }}
+                  className={`py-2 rounded-xl text-xs font-extrabold border-2 transition disabled:opacity-45 ${
                     gameType === 'snakes'
                       ? 'bg-emerald-400 text-slate-950 border-emerald-100 shadow'
                       : 'bg-blue-950/70 text-white border-blue-400/30'
                   }`}
                 >
-                  🐍 Snakes &amp; Ladders
+                  {snakesDisabled ? '🐍 Disabled' : '🐍 Snakes & Ladders'}
                 </button>
               </div>
             </div>
 
-            {/* Player Count Selector (2 / 3 / 4 / 6 / 8 Players) */}
-            <div className="mb-4">
-              <div className="grid grid-cols-4 sm:grid-cols-5 gap-2">
-                {(activeSheet === 'online' ? ([2, 4, 6, 8] as const) : ([2, 3, 4, 6, 8] as const)).map((cnt) => (
-                  <button
-                    key={cnt}
-                    type="button"
-                    onClick={() => setPlayerCount(cnt)}
-                    className={`py-2 rounded-xl font-extrabold text-xs sm:text-sm border-2 transition ${
-                      playerCount === cnt
-                        ? 'bg-amber-400 text-slate-950 border-yellow-200 shadow-lg'
-                        : 'bg-blue-950/70 text-white border-blue-400/30 hover:border-amber-300/60'
-                    }`}
-                  >
-                    {cnt}P
-                  </button>
-                ))}
-              </div>
-            </div>
+            {/* Player Count Selector (Snakes: 2/3/4 Players only; Classic Ludo: 2/3/4/6/8 Players) */}
+            {(() => {
+              const countChoices =
+                gameType === 'snakes'
+                  ? activeSheet === 'online'
+                    ? ([2, 4] as const)
+                    : ([2, 3, 4] as const)
+                  : activeSheet === 'online'
+                    ? ([2, 4, 6, 8] as const)
+                    : ([2, 3, 4, 6, 8] as const);
+              const colsCls =
+                countChoices.length === 2
+                  ? 'grid-cols-2'
+                  : countChoices.length === 3
+                    ? 'grid-cols-3'
+                    : 'grid-cols-4 sm:grid-cols-5';
+              return (
+                <div className="mb-4">
+                  <div className={`grid ${colsCls} gap-2`}>
+                    {countChoices.map((cnt) => (
+                      <button
+                        key={cnt}
+                        type="button"
+                        onClick={() => setPlayerCount(cnt)}
+                        className={`py-2 rounded-xl font-extrabold text-xs sm:text-sm border-2 transition ${
+                          playerCount === cnt
+                            ? 'bg-amber-400 text-slate-950 border-yellow-200 shadow-lg'
+                            : 'bg-blue-950/70 text-white border-blue-400/30 hover:border-amber-300/60'
+                        }`}
+                      >
+                        {cnt}P
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              );
+            })()}
 
             {/* Arena Theme Selector (Ludo or Snakes & Ladders themes separately!) */}
             {(() => {
@@ -701,14 +784,15 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                   </button>
                   <button
                     type="button"
+                    disabled={videoRoomsDisabled}
                     onClick={() => setRoomType('video')}
-                    className={`py-2 px-3 rounded-xl text-xs font-extrabold border-2 flex items-center justify-center gap-1.5 ${
+                    className={`py-2 px-3 rounded-xl text-xs font-extrabold border-2 flex items-center justify-center gap-1.5 disabled:opacity-45 ${
                       roomType === 'video'
                         ? 'bg-sky-400 text-slate-950 border-sky-100'
                         : 'bg-blue-950/70 text-white border-blue-400/30'
                     }`}
                   >
-                    <Video className="w-3.5 h-3.5" /> Video Call
+                    <Video className="w-3.5 h-3.5" /> {videoRoomsDisabled ? 'Video Off' : 'Video Call'}
                   </button>
                 </div>
 

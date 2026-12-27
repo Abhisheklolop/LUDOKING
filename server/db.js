@@ -42,6 +42,8 @@ export function defaultServerConfig(initialPasskey = '2007') {
     features: {
       onlineMode: true,
       friendsMode: true,
+      snakesMode: true,
+      tournamentsMode: true,
       videoRooms: true,
       voiceChat: true,
       gifts: true,

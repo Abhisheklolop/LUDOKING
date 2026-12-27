@@ -396,7 +396,7 @@ export class P2PRoomClient {
         return;
       }
       const fillWithBots = payload?.fillWithBots === true;
-      const validMax = [2, 3, 4, 6, 8];
+      const validMax = room.gameType === 'snakes' ? [2, 3, 4] : [2, 3, 4, 6, 8];
       const targetCount = validMax.includes(Number(room.maxPlayers)) ? Number(room.maxPlayers) : 4;
       let activeColors = getActiveColorsForCount(targetCount) as PlayerColor[];
 
@@ -563,8 +563,9 @@ export class P2PRoomClient {
 
     peer.on('open', (assignedId) => {
       this.id = assignedId;
-      const maxPlayers = [2, 3, 4, 6, 8].includes(Number(payload?.maxPlayers)) ? Number(payload.maxPlayers) : 4;
       const gameType: GameType = payload?.gameType === 'snakes' ? 'snakes' : 'ludo';
+      const validCounts = gameType === 'snakes' ? [2, 3, 4] : [2, 3, 4, 6, 8];
+      const maxPlayers = validCounts.includes(Number(payload?.maxPlayers)) ? Number(payload.maxPlayers) : 4;
       const activeColors = getActiveColorsForCount(maxPlayers) as PlayerColor[];
       const seatToken = genToken();
 

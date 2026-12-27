@@ -95,6 +95,7 @@ interface AdminUser {
     manageAvatars?: boolean;
     manageEconomy?: boolean;
     manageAnnouncement?: boolean;
+    manageFeatures?: boolean;
   };
 }
 
@@ -1073,6 +1074,9 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
   const canManageAvatars = isOwner || isNormalAdmin || Boolean(admin.permissions?.manageAvatars);
   const canManageEconomy = isOwner || isNormalAdmin || Boolean(admin.permissions?.manageEconomy);
   const canManageAnnouncement = isOwner || isNormalAdmin || Boolean(admin.permissions?.manageAnnouncement);
+  const canManageFeatures =
+    isOwner ||
+    (isNormalAdmin ? admin.permissions?.manageFeatures !== false : Boolean(admin.permissions?.manageFeatures));
 
   const navItems: Array<{
     id: AdminTab;
@@ -1094,7 +1098,7 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
     { id: 'tournaments', label: 'Tournaments', icon: <Crown className="w-4 h-4" />, visible: isOwner || isNormalAdmin },
     { id: 'video', label: 'Video & Voice', icon: <Video className="w-4 h-4" />, ownerOnly: true },
     { id: 'economy', label: 'Game Economy', icon: <Coins className="w-4 h-4" />, visible: canManageEconomy },
-    { id: 'settings', label: 'Game Settings', icon: <Settings className="w-4 h-4" />, visible: isOwner || canManageAnnouncement },
+    { id: 'settings', label: 'Game Settings', icon: <Settings className="w-4 h-4" />, visible: isOwner || canManageAnnouncement || canManageFeatures },
     { id: 'security', label: 'Security & Logs', icon: <ShieldAlert className="w-4 h-4" />, ownerOnly: true },
   ];
 
@@ -4699,9 +4703,9 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
             </div>
           )}
 
-          {/* ---------------- GAME SETTINGS (ANNOUNCEMENT FOR ADMIN + FULL SETTINGS FOR OWNER) ---------------- */}
-          {activeTab === 'settings' && (isOwner || canManageAnnouncement) && config && (
-            <div className={isOwner ? 'grid md:grid-cols-2 gap-5' : 'max-w-xl'}>
+          {/* ---------------- GAME SETTINGS (ANNOUNCEMENT & FEATURES FOR ADMIN + ALL SETTINGS FOR OWNER) ---------------- */}
+          {activeTab === 'settings' && (isOwner || canManageAnnouncement || canManageFeatures) && config && (
+            <div className={isOwner || canManageFeatures ? 'grid md:grid-cols-2 gap-5' : 'max-w-xl'}>
               <div className="rounded-2xl bg-[#0c0e1a] border border-purple-500/30 p-5 space-y-4">
                 <h3 className="font-display text-base font-extrabold text-sky-300">
                   {isOwner ? 'Timer, Announcement & Maintenance' : 'Live Server Announcement Banner'}
@@ -4780,22 +4784,28 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
                 </button>
               </div>
 
-              {isOwner && (
+              {(isOwner || canManageFeatures) && (
                 <div className="rounded-2xl bg-[#0c0e1a] border border-purple-500/30 p-5 space-y-2.5">
                   <h3 className="font-display text-base font-extrabold text-purple-300 mb-2">
-                    Feature & Rule Toggles
+                    {isOwner ? 'Feature & Rule Toggles' : 'Feature Toggles (Admin Control)'}
                   </h3>
                   {[
                     { key: 'onlineMode', label: 'Play Online Mode', group: 'features' },
                     { key: 'friendsMode', label: 'Play With Friends Mode', group: 'features' },
+                    { key: 'snakesMode', label: 'Snakes & Ladders Mode', group: 'features' },
+                    { key: 'tournamentsMode', label: 'Royal Tournaments', group: 'features' },
                     { key: 'videoRooms', label: 'Video Call Rooms', group: 'features' },
                     { key: 'voiceChat', label: 'Voice Chat', group: 'features' },
                     { key: 'gifts', label: 'Popping Emoji Gifts', group: 'features' },
                     { key: 'chat', label: 'Friends Chat', group: 'features' },
-                    { key: 'tripleSixForfeit', label: 'Triple-6 Forfeits Turn', group: 'rules' },
-                    { key: 'autoMoveSingle', label: 'Auto-Step Single Legal Cork', group: 'rules' },
+                    ...(isOwner
+                      ? [
+                          { key: 'tripleSixForfeit', label: 'Triple-6 Forfeits Turn', group: 'rules' },
+                          { key: 'autoMoveSingle', label: 'Auto-Step Single Legal Cork', group: 'rules' },
+                        ]
+                      : []),
                   ].map((item) => {
-                    const val = Boolean(config[item.group]?.[item.key]);
+                    const val = config[item.group]?.[item.key] !== false;
                     return (
                       <button
                         key={item.key}
@@ -4805,7 +4815,12 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
                             method: 'POST',
                             body: JSON.stringify({ [item.group]: { [item.key]: !val } }),
                           });
-                          if (r.ok) setConfig(r.config);
+                          if (r.ok) {
+                            setConfig(r.config);
+                            showNotice(`${item.label} ${!val ? 'ENABLED' : 'DISABLED'}`);
+                          } else {
+                            showNotice(r.error || 'Could not toggle feature');
+                          }
                         }}
                         className="w-full p-2.5 rounded-xl bg-white/5 hover:bg-white/10 flex items-center justify-between text-xs font-bold"
                       >
@@ -4957,7 +4972,7 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
                         />
                       </div>
                       <div className="rounded-xl bg-sky-950/35 border border-sky-500/30 p-2.5 text-[11px] text-sky-200 leading-relaxed">
-                        <strong>Normal Admin fixed permissions:</strong> Rename player • Transfer coins (within budget set above) &amp; Remove -500 coins • Suspend 1 hr • Reset Daily Login &amp; 12h Spin progress • View &amp; Resolve feedback • Upload Home &amp; In-Game music • Upload Avatars (Basic/Rare/Epic/Legendary — only Super Admin sets Avatar/Theme prices) • Game Economy &amp; Transactions • Live Announcements only. Timer, Maintenance, Bans, Rooms, Security &amp; Staff stay locked to Super Admin.
+                        <strong>Normal Admin fixed permissions:</strong> Rename player • Transfer coins (within budget set above) &amp; Remove -500 coins • Suspend 1 hr • Reset Daily Login &amp; 12h Spin progress • View &amp; Resolve feedback • Upload Home &amp; In-Game music • Upload Avatars (Basic/Rare/Epic/Legendary — only Super Admin sets Avatar/Theme prices) • Game Economy &amp; Transactions • Live Announcements &amp; Feature Toggles (toggleable per Admin below). Timer, Maintenance, Bans, Rooms, Security &amp; Staff stay locked to Super Admin.
                       </div>
                     </div>
                   ) : (
@@ -5034,6 +5049,28 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
                       </div>
                       {a.role !== 'super_admin' && (
                         <div className="flex flex-wrap gap-2">
+                          {a.role === 'admin' && (
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                const currentOn = a.permissions?.manageFeatures !== false;
+                                await apiFetch(`/api/admin/security/moderators/${a.id}`, {
+                                  method: 'PATCH',
+                                  body: JSON.stringify({
+                                    permissions: { ...a.permissions, manageFeatures: !currentOn },
+                                  }),
+                                });
+                                loadTabData();
+                              }}
+                              className={`px-2.5 py-1 rounded-lg text-xs font-bold border ${
+                                a.permissions?.manageFeatures !== false
+                                  ? 'bg-emerald-500/20 border-emerald-400/40 text-emerald-300'
+                                  : 'bg-white/5 border-white/15 text-slate-400'
+                              }`}
+                            >
+                              {a.permissions?.manageFeatures !== false ? 'Features: ON' : 'Features: OFF'}
+                            </button>
+                          )}
                           {a.role === 'moderator' && (
                             <button
                               type="button"

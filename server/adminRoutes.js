@@ -35,6 +35,21 @@ function decoratePlayerForClient(db, player) {
   };
 }
 
+function formatAdminProfile(admin) {
+  const perms = { ...(admin.permissions || {}) };
+  if (admin.role === 'admin') {
+    perms.manageFeatures = perms.manageFeatures !== false;
+  }
+  return {
+    id: admin.id,
+    username: admin.username,
+    role: admin.role,
+    permissions: perms,
+    coinBudget: admin.role === 'admin' ? Number(admin.coinBudget ?? 10000) : null,
+    coinSpent: admin.role === 'admin' ? Number(admin.coinSpent || 0) : 0,
+  };
+}
+
 export function getPublicConfig(config) {
   return {
     videoEnabled: Boolean(config.videoEnabled),
@@ -797,14 +812,7 @@ export function createApiRouter({
       ok: true,
       token: session.token,
       expiresAt: session.expiresAt,
-      admin: {
-        id: admin.id,
-        username: admin.username,
-        role: admin.role,
-        permissions: admin.permissions,
-        coinBudget: admin.role === 'admin' ? Number(admin.coinBudget ?? 10000) : null,
-        coinSpent: admin.role === 'admin' ? Number(admin.coinSpent || 0) : 0,
-      },
+      admin: formatAdminProfile(admin),
     });
   });
 
@@ -817,14 +825,7 @@ export function createApiRouter({
     res.json({
       ok: true,
       expiresAt: req.adminSession.expiresAt,
-      admin: {
-        id: req.admin.id,
-        username: req.admin.username,
-        role: req.admin.role,
-        permissions: req.admin.permissions,
-        coinBudget: req.admin.role === 'admin' ? Number(req.admin.coinBudget ?? 10000) : null,
-        coinSpent: req.admin.role === 'admin' ? Number(req.admin.coinSpent || 0) : 0,
-      },
+      admin: formatAdminProfile(req.admin),
     });
   });
 
@@ -1554,25 +1555,42 @@ export function createApiRouter({
     });
   });
 
-  /* ---------------- GAME SETTINGS (ANNOUNCEMENT FOR ADMIN + ALL SETTINGS FOR SUPER ADMIN) ---------------- */
+  /* ---------------- GAME SETTINGS (ANNOUNCEMENT + FEATURES FOR ADMIN; ALL FOR SUPER ADMIN) ---------------- */
   router.post('/admin/settings', requireAdminAuth, requirePerm('manageAnnouncement'), async (req, res) => {
     const isOwner = req.admin.role === 'super_admin';
+    const canManageFeatures =
+      isOwner ||
+      (req.admin.role === 'admin'
+        ? req.admin.permissions?.manageFeatures !== false
+        : Boolean(req.admin.permissions?.manageFeatures));
+
     if (!isOwner) {
-      const triesRestricted =
+      const triesOwnerOnly =
         req.body?.turnDurationSec !== undefined ||
         req.body?.maintenanceMode !== undefined ||
-        req.body?.features !== undefined ||
         req.body?.rules !== undefined;
-      if (triesRestricted) {
+      if (triesOwnerOnly) {
         return res.status(403).json({
           ok: false,
-          error: 'Forbidden: Normal Admin can only update Server Announcement in Game Settings.',
+          error: 'Forbidden: Timer, Maintenance & Game Rules can only be changed by Super Admin.',
         });
       }
-      const announcement = typeof req.body?.announcement === 'string' ? req.body.announcement.trim().slice(0, 220) : '';
-      const updated = await db.updateConfig({ announcement });
+      if (req.body?.features !== undefined && !canManageFeatures) {
+        return res.status(403).json({
+          ok: false,
+          error: 'Forbidden: Super Admin has disabled feature-toggle access for your account.',
+        });
+      }
+      const patch = {};
+      if (typeof req.body?.announcement === 'string') {
+        patch.announcement = req.body.announcement.trim().slice(0, 220);
+      }
+      if (canManageFeatures && req.body?.features && typeof req.body.features === 'object') {
+        patch.features = req.body.features;
+      }
+      const updated = await db.updateConfig(patch);
       onConfigUpdated?.(updated);
-      await audit(req, 'UPDATE_ANNOUNCEMENT', 'server_config', JSON.stringify({ announcement }).slice(0, 200));
+      await audit(req, 'UPDATE_ADMIN_SETTINGS', 'server_config', JSON.stringify(patch).slice(0, 200));
       return res.json({ ok: true, config: getPublicConfig(updated) });
     }
 
@@ -1673,6 +1691,7 @@ export function createApiRouter({
           manageAvatars: true,
           manageEconomy: true,
           manageAnnouncement: true,
+          manageFeatures: req.body?.permissions?.manageFeatures !== false,
         }
       : {
           viewRooms: req.body?.permissions?.viewRooms !== false,
@@ -1686,6 +1705,7 @@ export function createApiRouter({
           manageAvatars: false,
           manageEconomy: false,
           manageAnnouncement: false,
+          manageFeatures: false,
         };
     const initialBudget = isNormalAdmin
       ? Math.max(0, Math.min(100000000, Math.trunc(Number(req.body?.coinBudget ?? 10000) || 0)))
@@ -1733,6 +1753,12 @@ export function createApiRouter({
         await db.saveKey('sessions');
       }
     }
+    if (account.role === 'admin' && req.body?.permissions && typeof req.body.permissions === 'object') {
+      account.permissions = {
+        ...account.permissions,
+        manageFeatures: req.body.permissions.manageFeatures !== false,
+      };
+    }
     if (account.role === 'moderator' && req.body?.permissions && typeof req.body.permissions === 'object') {
       account.permissions = {
         viewRooms: Boolean(req.body.permissions.viewRooms),
@@ -1746,6 +1772,7 @@ export function createApiRouter({
         manageAvatars: false,
         manageEconomy: false,
         manageAnnouncement: false,
+        manageFeatures: false,
       };
     }
     await db.saveKey('admins');

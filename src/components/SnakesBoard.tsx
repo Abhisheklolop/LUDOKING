@@ -8,6 +8,19 @@ import {
 } from '../../shared/snakesLaddersCore.js';
 import type { PlayerColor, StepAnimationState } from '../types/game';
 import { getArenaThemeVisuals } from '../utils/themeStyles';
+import snakeViperImg from '../assets/snakes/snake-viper.png';
+import snakePythonImg from '../assets/snakes/snake-python.png';
+import snakeCobraImg from '../assets/snakes/snake-cobra.png';
+import snakeSapphireImg from '../assets/snakes/snake-sapphire.png';
+import snakeGoldImg from '../assets/snakes/snake-gold.png';
+
+const REAL_SNAKE_SPRITES = [
+  { src: snakePythonImg, aspect: 157 / 340, headX: 0.495 },
+  { src: snakeViperImg, aspect: 153 / 340, headX: 0.516 },
+  { src: snakeSapphireImg, aspect: 115 / 340, headX: 0.517 },
+  { src: snakeGoldImg, aspect: 157 / 340, headX: 0.495 },
+  { src: snakeCobraImg, aspect: 208 / 340, headX: 0.506 },
+] as const;
 
 interface SnakesBoardProps {
   activeColors: PlayerColor[];
@@ -254,6 +267,17 @@ const SnakesBoardComponent: React.FC<SnakesBoardProps> = ({
   }, []);
 
   const snakeCurves = useMemo(() => {
+    const themeOrder =
+      themeId === 'snakes_frost'
+        ? [2, 3, 1, 0, 2, 4, 3, 1]
+        : themeId === 'snakes_crypt'
+          ? [1, 4, 2, 3, 1, 0, 4, 2]
+          : themeId === 'snakes_space'
+            ? [2, 1, 3, 0, 2, 4, 1, 3]
+            : themeId === 'snakes_alpine'
+              ? [0, 3, 2, 4, 1, 0, 3, 2]
+              : [0, 1, 4, 2, 3, 0, 1, 2];
+
     return Object.entries(SNAKES_LADDERS_SNAKES).map(([headStr, tailNum], idx) => {
       const headSq = Number(headStr);
       const h = cellToPct(getSnakeCellCoords(headSq).row, getSnakeCellCoords(headSq).col);
@@ -261,30 +285,27 @@ const SnakesBoardComponent: React.FC<SnakesBoardProps> = ({
       const dx = t.x - h.x;
       const dy = t.y - h.y;
       const len = Math.hypot(dx, dy) || 1;
-      const nx = -dy / len;
-      const ny = dx / len;
-      const amp = Math.min(10.5, Math.max(5.2, len * 0.2)) * (idx % 2 === 0 ? 1 : -1);
-      const c1x = h.x + dx * 0.31 + nx * amp;
-      const c1y = h.y + dy * 0.31 + ny * amp;
-      const c2x = h.x + dx * 0.69 - nx * amp;
-      const c2y = h.y + dy * 0.69 - ny * amp;
-      const d = `M ${h.x} ${h.y} C ${c1x} ${c1y}, ${c2x} ${c2y}, ${t.x} ${t.y}`;
-      // Head orientation pointing slightly opposite to outgoing curve tangent
-      const headAngleDeg = (Math.atan2(h.y - c1y, h.x - c1x) * 180) / Math.PI + 90;
-      const palette = skin.snakePalettes[idx % skin.snakePalettes.length];
+      // Rotate top (head) -> (h.x, h.y) and bottom (tail) -> (t.x, t.y)
+      const angleDeg = (Math.atan2(dy, dx) * 180) / Math.PI - 90;
+      const spriteIdx = themeOrder[idx % themeOrder.length] % REAL_SNAKE_SPRITES.length;
+      const sprite = REAL_SNAKE_SPRITES[spriteIdx];
+      const spriteWidth = Math.max(9.2, Math.min(16.2, len * 0.35 * (sprite.aspect / 0.45)));
+      const flipX = idx % 2 === 1 ? -1 : 1;
       return {
         headSq,
         tailNum,
         h,
         t,
-        d,
-        headAngleDeg,
-        palette,
+        len,
+        angleDeg,
+        sprite,
+        spriteWidth,
+        flipX,
         animDelaySec: -((idx * 0.85) % 4.4),
         animDurSec: 3.7 + (idx % 3) * 0.65,
       };
     });
-  }, [skin.snakePalettes]);
+  }, [themeId]);
 
   const positionedPawns = useMemo(() => {
     const raw = activeColors.map((color, idx) => {
@@ -480,91 +501,33 @@ const SnakesBoardComponent: React.FC<SnakesBoardProps> = ({
             </g>
           ))}
 
-          {/* Realistic Multi-Layered Animated Snakes */}
+          {/* Realistic Animated Real Snake Images */}
           {snakeCurves.map((s) => {
             const isSurging = bittenSnakeHead === s.headSq || roamingSnakeHead === s.headSq;
             return (
               <g
                 key={`snk-${s.headSq}`}
-                className={isSurging ? 'animate-snake-surge' : 'animate-snake-slither'}
-                style={{
-                  animationDelay: isSurging ? '0s' : `${s.animDelaySec}s`,
-                  animationDuration: isSurging ? '1.1s' : `${s.animDurSec}s`,
-                }}
+                transform={`translate(${s.h.x}, ${s.h.y}) rotate(${s.angleDeg}) scale(${s.flipX}, 1)`}
               >
-                {/* Ground Shadow */}
-                <path
-                  d={s.d}
-                  fill="none"
-                  stroke="rgba(0,0,0,0.38)"
-                  strokeWidth="3.5"
-                  strokeLinecap="round"
-                  transform="translate(0.55, 0.7)"
-                />
-                {/* Outer Dark Outline */}
-                <path
-                  d={s.d}
-                  fill="none"
-                  stroke="#0f172a"
-                  strokeWidth="3.1"
-                  strokeLinecap="round"
-                />
-                {/* Main Muscular Serpent Body */}
-                <path
-                  d={s.d}
-                  fill="none"
-                  stroke={s.palette.body}
-                  strokeWidth="2.45"
-                  strokeLinecap="round"
-                />
-                {/* Dorsal Scale Diamonds / Rings */}
-                <path
-                  d={s.d}
-                  fill="none"
-                  stroke={s.palette.scale}
-                  strokeWidth="1.45"
-                  strokeDasharray="1.4 2.1"
-                  strokeLinecap="round"
-                />
-                {/* Belly Sheen Highlight */}
-                <path
-                  d={s.d}
-                  fill="none"
-                  stroke={s.palette.belly}
-                  strokeWidth="0.55"
-                  strokeDasharray="2.5 1.8"
-                  strokeLinecap="round"
-                  opacity="0.72"
-                />
-
-                {/* Tapered Tail Tip */}
-                <circle cx={s.t.x} cy={s.t.y} r="0.9" fill={s.palette.belly} stroke="#0f172a" strokeWidth="0.35" />
-
-                {/* Sculpted Teardrop Snake Head + Glowing Eyes + Flicking Forked Tongue */}
-                <g transform={`translate(${s.h.x}, ${s.h.y}) rotate(${s.headAngleDeg})`}>
-                  {/* Flicking Forked Red Tongue */}
-                  <path
-                    d="M 0 -2.4 L 0 -4.1 M 0 -3.8 L -0.75 -4.8 M 0 -3.8 L 0.75 -4.8"
-                    stroke="#ef4444"
-                    strokeWidth="0.48"
-                    strokeLinecap="round"
-                    fill="none"
-                    className="animate-snake-tongue"
+                <g
+                  className={isSurging ? 'animate-snake-surge' : 'animate-snake-slither'}
+                  style={{
+                    transformBox: 'fill-box',
+                    transformOrigin: 'center',
+                    animationDelay: isSurging ? '0s' : `${s.animDelaySec}s`,
+                    animationDuration: isSurging ? '1.1s' : `${s.animDurSec}s`,
+                    filter: 'drop-shadow(0.5px 1.1px 1.4px rgba(0,0,0,0.68))',
+                  }}
+                >
+                  <image
+                    href={s.sprite.src}
+                    x={-s.spriteWidth * s.sprite.headX}
+                    y={0}
+                    width={s.spriteWidth}
+                    height={s.len}
+                    preserveAspectRatio="none"
+                    opacity={0.96}
                   />
-                  {/* Viper/Cobra Head Shape */}
-                  <path
-                    d="M 0 -2.9 C 1.8 -2.5 2.5 -0.8 2.1 1.1 C 1.7 2.2 -1.7 2.2 -2.1 1.1 C -2.5 -0.8 -1.8 -2.5 0 -2.9 Z"
-                    fill={s.palette.body}
-                    stroke="#0f172a"
-                    strokeWidth="0.5"
-                  />
-                  {/* Snout Crest */}
-                  <ellipse cx="0" cy="-0.4" rx="1.15" ry="1.35" fill={s.palette.scale} opacity="0.55" />
-                  {/* Glossy Eyes with Slit Pupils */}
-                  <circle cx="-0.95" cy="-1.0" r="0.62" fill={s.palette.eyeGlow} stroke="#0f172a" strokeWidth="0.2" />
-                  <circle cx="0.95" cy="-1.0" r="0.62" fill={s.palette.eyeGlow} stroke="#0f172a" strokeWidth="0.2" />
-                  <ellipse cx="-0.95" cy="-1.0" rx="0.18" ry="0.45" fill="#0f172a" />
-                  <ellipse cx="0.95" cy="-1.0" rx="0.18" ry="0.45" fill="#0f172a" />
                 </g>
               </g>
             );

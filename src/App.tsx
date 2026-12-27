@@ -99,6 +99,16 @@ export function App() {
     announcement?: string;
     maintenanceMode?: boolean;
     turnDurationSec?: number;
+    features?: {
+      onlineMode?: boolean;
+      friendsMode?: boolean;
+      snakesMode?: boolean;
+      tournamentsMode?: boolean;
+      videoRooms?: boolean;
+      voiceChat?: boolean;
+      gifts?: boolean;
+      chat?: boolean;
+    };
     music?: {
       home?: { url?: string; fileName?: string; updatedAt?: number } | null;
       game?: { url?: string; fileName?: string; updatedAt?: number } | null;
@@ -968,10 +978,11 @@ export function App() {
   /* ---------------- MODE LAUNCHERS ---------------- */
   const startLocalMode = (
     mode: 'computer' | 'passplay',
-    count: 2 | 3 | 4 | 6 | 8,
+    rawCount: 2 | 3 | 4 | 6 | 8,
     requestedThemeId?: string,
     gameType: GameType = 'ludo'
   ) => {
+    const count = (gameType === 'snakes' && rawCount > 4 ? 4 : rawCount) as 2 | 3 | 4 | 6 | 8;
     clearLocalTimers();
     localYardDryRollsRef.current = {};
     const defaultForGame = gameType === 'snakes' ? DEFAULT_SNAKES_THEME_ID : DEFAULT_THEME_ID;
@@ -1085,7 +1096,8 @@ export function App() {
     ensureSocket();
   }, [ensureSocket, isAdminRoute, profile.identitySet]);
 
-  const handlePlayOnline = (playerCount: 2 | 4 | 6 | 8, themeId?: string, gameType: GameType = 'ludo') => {
+  const handlePlayOnline = (rawPlayerCount: 2 | 4 | 6 | 8, themeId?: string, gameType: GameType = 'ludo') => {
+    const playerCount = (gameType === 'snakes' && rawPlayerCount > 4 ? 4 : rawPlayerCount) as 2 | 4 | 6 | 8;
     const s = ensureSocket();
     setConnectionError(null);
     beginPendingMatch(`Joining ${playerCount}P ${gameType === 'snakes' ? 'Snakes & Ladders' : 'Ludo'} match...`);
@@ -1112,7 +1124,7 @@ export function App() {
   };
 
   const handleCreateFriendRoom = (
-    playerCount: 2 | 3 | 4 | 6 | 8,
+    rawPlayerCount: 2 | 3 | 4 | 6 | 8,
     roomType: 'standard' | 'video' = 'standard',
     passkey?: string,
     themeId?: string,
@@ -1120,6 +1132,7 @@ export function App() {
     challengeMode = false,
     stakeCoins = 0
   ) => {
+    const playerCount = (gameType === 'snakes' && rawPlayerCount > 4 ? 4 : rawPlayerCount) as 2 | 3 | 4 | 6 | 8;
     const s = ensureSocket();
     setConnectionError(null);
     beginPendingMatch(roomType === 'video' ? 'Creating video room...' : 'Creating private room...');
@@ -1775,6 +1788,7 @@ export function App() {
         pendingMatchLabel={pendingMatchLabel}
         announcement={serverConfig?.announcement}
         maintenanceMode={serverConfig?.maintenanceMode}
+        features={serverConfig?.features}
       />
 
       {modal === 'daily' && (
