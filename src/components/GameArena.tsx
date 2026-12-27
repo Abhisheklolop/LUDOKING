@@ -19,9 +19,10 @@ import {
 import {
   COLOR_META,
   TURN_DURATION_MS,
+  getBoardMetrics,
   getMovableTokenIds,
-  getTokenGridPos,
 } from '../../shared/ludoCore.js';
+import { canSnakePlayerMove } from '../../shared/snakesLaddersCore.js';
 import {
   GIFT_OPTIONS,
   QUICK_CHATS,
@@ -35,6 +36,7 @@ import { soundEngine } from '../utils/soundEngine';
 import type { PlayerProfile, ThemeCatalogItem } from '../utils/retentionStore';
 import { getArenaThemeVisuals } from '../utils/themeStyles';
 import { LudoBoard } from './LudoBoard';
+import { SnakesBoard } from './SnakesBoard';
 import { PlayerPod } from './PlayerPod';
 import { ChatDrawer } from './ChatDrawer';
 import { PodiumModal } from './RetentionModals';
@@ -48,8 +50,8 @@ interface GameArenaProps {
   profile: PlayerProfile;
   isRolling: boolean;
   stepAnim: StepAnimationState | null;
-  activeGifts: Record<PlayerColor, GiftEvent | null>;
-  speechBubbles: Record<PlayerColor, string | null>;
+  activeGifts: Partial<Record<PlayerColor, GiftEvent | null>>;
+  speechBubbles: Partial<Record<PlayerColor, string | null>>;
   bannerToast: string | null;
   captureFlashCell: { row: number; col: number; key: number } | null;
   onRollDice: () => void;
@@ -181,8 +183,14 @@ export const GameArena: React.FC<GameArenaProps> = ({
 
   const movableTokenIds = useMemo(() => {
     if (!isMyTurnToAct || room.phase !== 'MOVE' || !room.diceValue) return EMPTY_TOKEN_IDS;
+    if (room.gameType === 'snakes') {
+      return canSnakePlayerMove(room.tokens[room.turnColor], room.diceValue) ? [0] : EMPTY_TOKEN_IDS;
+    }
     return getMovableTokenIds(room.tokens[room.turnColor], room.diceValue);
-  }, [isMyTurnToAct, room.diceValue, room.phase, room.tokens, room.turnColor]);
+  }, [isMyTurnToAct, room.diceValue, room.gameType, room.phase, room.tokens, room.turnColor]);
+
+  const isMultiSeat = room.activeColors.length > 4;
+  const isSnakes = room.gameType === 'snakes';
 
   const rankForColor = (color: PlayerColor) => {
     const idx = room.rankings.indexOf(color);
@@ -200,13 +208,40 @@ export const GameArena: React.FC<GameArenaProps> = ({
     (room.mode === 'online' || room.mode === 'friends') && Boolean(myPlayer);
 
   const perspective = useMemo<{
-    rotationDeg: 0 | 90 | 180 | 270;
+    rotationDeg: number;
     topLeft: PlayerColor;
     topRight: PlayerColor;
     bottomLeft: PlayerColor;
     bottomRight: PlayerColor;
+    topRowColors: PlayerColor[];
+    bottomRowColors: PlayerColor[];
   }>(() => {
     const myColor = isOnlinePerspective ? myPlayer!.color : 'blue';
+    const metrics = getBoardMetrics(room.activeColors);
+
+    if (metrics.armCount > 4) {
+      const order = metrics.armOrder as PlayerColor[];
+      const myIdx = Math.max(0, order.indexOf(myColor));
+      const rot = 180 - (myIdx * 360) / metrics.armCount;
+      // Arrange seats cleanly into top half and bottom half relative to local viewer
+      const half = Math.ceil(order.length / 2);
+      const shifted: PlayerColor[] = [];
+      for (let i = 0; i < order.length; i += 1) {
+        shifted.push(order[(myIdx + i) % order.length]);
+      }
+      const bottomRowColors = shifted.slice(0, half);
+      const topRowColors = shifted.slice(half).reverse();
+      return {
+        rotationDeg: rot,
+        topLeft: topRowColors[0] || 'red',
+        topRight: topRowColors[1] || 'green',
+        bottomLeft: bottomRowColors[0] || 'blue',
+        bottomRight: bottomRowColors[1] || 'yellow',
+        topRowColors,
+        bottomRowColors,
+      };
+    }
+
     switch (myColor) {
       case 'red':
         return {
@@ -215,6 +250,8 @@ export const GameArena: React.FC<GameArenaProps> = ({
           topRight: 'yellow',
           bottomLeft: 'red',
           bottomRight: 'blue',
+          topRowColors: ['green', 'yellow'],
+          bottomRowColors: ['red', 'blue'],
         };
       case 'green':
         return {
@@ -223,6 +260,8 @@ export const GameArena: React.FC<GameArenaProps> = ({
           topRight: 'blue',
           bottomLeft: 'green',
           bottomRight: 'red',
+          topRowColors: ['yellow', 'blue'],
+          bottomRowColors: ['green', 'red'],
         };
       case 'yellow':
         return {
@@ -231,6 +270,8 @@ export const GameArena: React.FC<GameArenaProps> = ({
           topRight: 'red',
           bottomLeft: 'yellow',
           bottomRight: 'green',
+          topRowColors: ['blue', 'red'],
+          bottomRowColors: ['yellow', 'green'],
         };
       case 'blue':
       default:
@@ -240,9 +281,11 @@ export const GameArena: React.FC<GameArenaProps> = ({
           topRight: 'green',
           bottomLeft: 'blue',
           bottomRight: 'yellow',
+          topRowColors: ['red', 'green'],
+          bottomRowColors: ['blue', 'yellow'],
         };
     }
-  }, [isOnlinePerspective, myPlayer]);
+  }, [isOnlinePerspective, myPlayer, room.activeColors]);
 
   // Default gift target to first opponent when opening side gift panel
   const effectiveGiftTarget: PlayerColor = useMemo(() => {
@@ -251,7 +294,7 @@ export const GameArena: React.FC<GameArenaProps> = ({
     return opp?.color || room.activeColors[0];
   }, [giftTargetColor, myPlayer?.color, room.activeColors, room.players, room.turnColor]);
 
-  const renderPod = (color: PlayerColor, side: 'left' | 'right') => {
+  const renderPod = (color: PlayerColor, side: 'left' | 'right', compact = false) => {
     const p = playerByColor[color];
     const isTurn = room.status === 'playing' && room.turnColor === color;
     const isSelf = Boolean(p && p.playerId === myPlayerId);
@@ -268,6 +311,7 @@ export const GameArena: React.FC<GameArenaProps> = ({
 
     return (
       <PlayerPod
+        key={`pod-${color}`}
         player={p}
         color={color}
         side={side}
@@ -287,6 +331,8 @@ export const GameArena: React.FC<GameArenaProps> = ({
         isSelf={isSelf}
         themeId={activeThemeId}
         themeConfig={activeThemeConfig}
+        compact={compact}
+        challengeMode={Boolean(room.challengeMode)}
       />
     );
   };
@@ -339,10 +385,40 @@ export const GameArena: React.FC<GameArenaProps> = ({
               {copiedCode ? <Check className="w-3.5 h-3.5 text-emerald-300" /> : <Copy className="w-3.5 h-3.5" />}
             </button>
           )}
+
+          {room.challengeMode && (room.totalPot || 0) > 0 && (
+            <span className="px-2 py-1 rounded-xl bg-amber-400 text-slate-950 text-[11px] font-extrabold shadow flex items-center gap-1">
+              ⚔️ 🪙 {(room.totalPot || 0).toLocaleString()}
+            </span>
+          )}
         </div>
 
-        {/* Camera (Video Rooms) + Settings */}
-        <div className="flex items-center gap-1.5 sm:gap-2">
+        {/* Top Header Controls: Song + SFX + Camera (Video Rooms) + Settings */}
+        <div className="flex items-center gap-1 sm:gap-1.5">
+          {onToggleMusic && (
+            <button
+              type="button"
+              onClick={onToggleMusic}
+              title={musicEnabled ? 'Mute Background Song' : 'Play Background Song'}
+              className={`w-9 h-9 rounded-xl border-2 flex items-center justify-center transition ${visuals.hudBtnClass} ${
+                !musicEnabled ? 'opacity-60' : ''
+              }`}
+            >
+              <Music className={`w-4 h-4 ${musicEnabled ? 'text-emerald-300' : 'text-slate-400 line-through'}`} />
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={onToggleSound}
+            title={soundEnabled ? 'Mute Game SFX' : 'Enable Game SFX'}
+            className={`w-9 h-9 rounded-xl border-2 flex items-center justify-center transition ${visuals.hudBtnClass} ${
+              !soundEnabled ? 'opacity-60' : ''
+            }`}
+          >
+            {soundEnabled ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4 text-slate-400" />}
+          </button>
+
           {room.roomType === 'video' && onToggleCamera && (
             <button
               type="button"
@@ -370,8 +446,8 @@ export const GameArena: React.FC<GameArenaProps> = ({
         </div>
       </header>
 
-      {/* Main Arena Column (fitted to 100dvh so complete match is visible on phone screens) */}
-      <main className="relative z-10 w-full max-w-[490px] flex-1 min-h-0 flex flex-col items-center justify-center gap-1.5 sm:gap-2 my-0.5">
+      {/* Main Arena Column (fitted cleanly with fixed board body) */}
+      <main className="relative z-10 w-full max-w-[540px] flex-1 min-h-0 flex flex-col items-center justify-center gap-1.5 sm:gap-2 my-0.5">
         {/* Toast Banner (Captures, Home, Timeouts, Triple 6, Mic/Cam warnings) */}
         {(bannerToast || cameraError || micError) && (
           <div className="absolute top-12 z-40 px-4 py-1.5 rounded-full bg-slate-950/90 border-2 border-amber-300 text-amber-300 font-extrabold text-xs sm:text-sm shadow-2xl animate-bounce pointer-events-none">
@@ -379,32 +455,62 @@ export const GameArena: React.FC<GameArenaProps> = ({
           </div>
         )}
 
-        {/* Top Player Pods (rotated automatically in online mode so local player is at bottom) */}
-        <div className="w-full flex items-center justify-between gap-2 px-0.5">
-          {renderPod(perspective.topLeft, 'left')}
-          {renderPod(perspective.topRight, 'right')}
-        </div>
+        {/* Top Player Pods */}
+        {isMultiSeat ? (
+          <div className="w-full flex items-center justify-center gap-1 px-0.5">
+            {perspective.topRowColors.map((c, idx) =>
+              renderPod(c, idx >= perspective.topRowColors.length / 2 ? 'right' : 'left', true)
+            )}
+          </div>
+        ) : (
+          <div className="w-full max-w-[490px] flex items-center justify-between gap-2 px-0.5">
+            {renderPod(perspective.topLeft, 'left')}
+            {renderPod(perspective.topRight, 'right')}
+          </div>
+        )}
 
-        {/* Center 15x15 Ludo Board */}
-        <LudoBoard
-          activeColors={room.activeColors}
-          tokens={room.tokens}
-          turnColor={room.turnColor}
-          movableTokenIds={movableTokenIds}
-          canSelectToken={isMyTurnToAct && room.phase === 'MOVE'}
-          onSelectToken={onSelectToken}
-          stepAnim={stepAnim}
-          captureFlashCell={captureFlashCell}
-          themeId={activeThemeId}
-          themeConfig={activeThemeConfig}
-          rotationDeg={perspective.rotationDeg}
-        />
+        {/* Center Board (Snakes & Ladders OR Ludo 4P/6P/8P) */}
+        {isSnakes ? (
+          <SnakesBoard
+            activeColors={room.activeColors}
+            tokens={room.tokens}
+            turnColor={room.turnColor}
+            movableTokenIds={movableTokenIds}
+            canSelectToken={isMyTurnToAct && room.phase === 'MOVE'}
+            onSelectToken={onSelectToken}
+            stepAnim={stepAnim}
+            boardMaxWidth={isMultiSeat ? 'min(88vw, 405px, calc(100dvh - 235px))' : undefined}
+          />
+        ) : (
+          <LudoBoard
+            activeColors={room.activeColors}
+            tokens={room.tokens}
+            turnColor={room.turnColor}
+            movableTokenIds={movableTokenIds}
+            canSelectToken={isMyTurnToAct && room.phase === 'MOVE'}
+            onSelectToken={onSelectToken}
+            stepAnim={stepAnim}
+            captureFlashCell={captureFlashCell}
+            themeId={activeThemeId}
+            themeConfig={activeThemeConfig}
+            rotationDeg={perspective.rotationDeg}
+            boardMaxWidth={isMultiSeat ? 'min(88vw, 405px, calc(100dvh - 235px))' : undefined}
+          />
+        )}
 
-        {/* Bottom Player Pods (local player in online mode sits at Bottom-Left!) */}
-        <div className="w-full flex items-center justify-between gap-2 px-0.5">
-          {renderPod(perspective.bottomLeft, 'left')}
-          {renderPod(perspective.bottomRight, 'right')}
-        </div>
+        {/* Bottom Player Pods */}
+        {isMultiSeat ? (
+          <div className="w-full flex items-center justify-center gap-1 px-0.5">
+            {perspective.bottomRowColors.map((c, idx) =>
+              renderPod(c, idx >= perspective.bottomRowColors.length / 2 ? 'right' : 'left', true)
+            )}
+          </div>
+        ) : (
+          <div className="w-full max-w-[490px] flex items-center justify-between gap-2 px-0.5">
+            {renderPod(perspective.bottomLeft, 'left')}
+            {renderPod(perspective.bottomRight, 'right')}
+          </div>
+        )}
       </main>
 
       {/* Bottom Action Bar: Chat + Quick Chat + Mic (moved down as requested) + Turn Status */}
@@ -497,34 +603,8 @@ export const GameArena: React.FC<GameArenaProps> = ({
         </div>
       </footer>
 
-      {/* Side Gift + Song/Sound Dock (tucked cleanly on right screen edge away from board & pods) */}
+      {/* Side Gift Dock ONLY (Music/SFX moved to top header; tucked away from board corks) */}
       <aside className="fixed right-0 top-1/2 -translate-y-1/2 z-30 flex flex-col items-end gap-2">
-        {onToggleMusic && (
-          <button
-            type="button"
-            onClick={onToggleMusic}
-            title={musicEnabled ? 'Mute Background Song' : 'Play Background Song'}
-            className={`pl-2 pr-1.5 py-2 rounded-l-2xl border-2 border-r-0 flex flex-col items-center justify-center gap-0.5 shadow-xl transition-transform hover:scale-105 ${visuals.hudBtnClass} ${
-              !musicEnabled ? 'opacity-65' : ''
-            }`}
-          >
-            <Music className={`w-4 h-4 ${musicEnabled ? 'text-emerald-300' : 'text-slate-400 line-through'}`} />
-            <span className="text-[8px] font-extrabold uppercase tracking-tight">Song</span>
-          </button>
-        )}
-
-        <button
-          type="button"
-          onClick={onToggleSound}
-          title={soundEnabled ? 'Mute Game SFX' : 'Enable Game SFX'}
-          className={`pl-2 pr-1.5 py-2 rounded-l-2xl border-2 border-r-0 flex flex-col items-center justify-center gap-0.5 shadow-xl transition-transform hover:scale-105 ${visuals.hudBtnClass} ${
-            !soundEnabled ? 'opacity-65' : ''
-          }`}
-        >
-          {soundEnabled ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4 text-slate-400" />}
-          <span className="text-[8px] font-extrabold uppercase tracking-tight">SFX</span>
-        </button>
-
         <button
           type="button"
           onClick={() => setGiftPanelOpen((v) => !v)}

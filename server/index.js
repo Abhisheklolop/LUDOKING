@@ -16,6 +16,12 @@ import {
   rollDiceWithYardAssist,
 } from '../shared/ludoCore.js';
 import {
+  canSnakePlayerMove,
+  createInitialSnakeTokens,
+  resolveSnakeMove,
+} from '../shared/snakesLaddersCore.js';
+import { advanceRoundIfReady, evaluateTournamentWinner } from './tournaments.js';
+import {
   SlidingRateLimiter,
   generateSeatToken,
   getClientIp,
@@ -124,10 +130,16 @@ const io = new Server(server, {
 
 // In-memory active rooms & matchmaking store
 const rooms = new Map();
-const onlineQueues = {
-  2: [],
-  4: [],
-};
+const onlineQueues = new Map();
+function getOnlineQueue(gameType, count) {
+  const key = `${gameType}:${count}`;
+  let q = onlineQueues.get(key);
+  if (!q) {
+    q = [];
+    onlineQueues.set(key, q);
+  }
+  return q;
+}
 const playerSockets = new Map();
 
 function bindSocketIdentity(socket, playerId) {
@@ -252,6 +264,7 @@ app.use(
     syncPlayerIdentityAcrossRooms,
     serializeRoom: (room) => serializeRoom(room),
     emitToRoom: (roomCode, event, payload) => emitToRoom(roomCode, event, payload),
+    refundChallengeStakes,
   })
 );
 
@@ -280,6 +293,8 @@ function sanitizePlayer(p) {
     isSpeaking: Boolean(p.isSpeaking),
     isCameraOn: Boolean(p.isCameraOn),
     missedTurns: p.missedTurns || 0,
+    stakeCoins: Number(p.stakeCoins || 0),
+    cuts: Number(p.cuts || 0),
   };
 }
 
@@ -315,7 +330,14 @@ function serializeRoom(room) {
   return {
     code: room.code,
     mode: room.mode,
+    gameType: room.gameType || 'ludo',
     roomType: room.roomType || 'standard',
+    challengeMode: Boolean(room.challengeMode),
+    totalPot: Number(room.totalPot || 0),
+    stakes: room.stakes || {},
+    tournamentId: room.tournamentId || null,
+    tournamentMatchId: room.tournamentMatchId || null,
+    winRule: room.winRule || null,
     themeId: room.themeId || DEFAULT_THEME_ID,
     themeConfig: room.themeConfig || null,
     maxPlayers: room.maxPlayers,
@@ -426,14 +448,18 @@ function scheduleTurnLifecycle(room) {
       if (room.phase === 'ROLL') {
         handleRoll(room, activePlayer);
       } else if (room.phase === 'MOVE') {
-        const bestIdx = chooseBestBotMove({
-          activeColors: room.activeColors,
-          tokens: room.tokens,
-          color: activePlayer.color,
-          diceValue: room.diceValue,
-        });
-        if (bestIdx !== null) {
-          handleMove(room, activePlayer, bestIdx);
+        if (room.gameType === 'snakes') {
+          handleMove(room, activePlayer, 0);
+        } else {
+          const bestIdx = chooseBestBotMove({
+            activeColors: room.activeColors,
+            tokens: room.tokens,
+            color: activePlayer.color,
+            diceValue: room.diceValue,
+          });
+          if (bestIdx !== null) {
+            handleMove(room, activePlayer, bestIdx);
+          }
         }
       }
     }, 850);
@@ -486,7 +512,12 @@ function handleRoll(room, player) {
     return;
   }
 
-  const movable = getMovableTokenIds(room.tokens[player.color], roll);
+  const movable =
+    room.gameType === 'snakes'
+      ? canSnakePlayerMove(room.tokens[player.color], roll)
+        ? [0]
+        : []
+      : getMovableTokenIds(room.tokens[player.color], roll, room.activeColors);
 
   if (movable.length === 0) {
     room.lastEvent = {
@@ -516,17 +547,44 @@ function handleRoll(room, player) {
     at: Date.now(),
   };
 
-  if (movable.length === 1 && db.getConfig().rules?.autoMoveSingle !== false) {
+  if (
+    room.gameType === 'snakes' ||
+    (movable.length === 1 && db.getConfig().rules?.autoMoveSingle !== false)
+  ) {
     broadcastRoom(room);
     room.animTimer = setTimeout(() => {
       if (room.status === 'playing' && room.turnColor === player.color && room.phase === 'MOVE') {
         handleMove(room, player, movable[0]);
       }
-    }, 520);
+    }, 460);
     return;
   }
 
   scheduleTurnLifecycle(room);
+}
+
+async function refundChallengeStakes(room, reason = 'Match cancelled before completion') {
+  if (!room?.challengeMode || !room.stakesEscrowed || room.stakesSettled) return;
+  room.stakesSettled = true;
+  for (const p of room.players) {
+    if (p.isBot) continue;
+    const stake = Number(room.stakes?.[p.playerId] || 0);
+    if (stake <= 0) continue;
+    const rec = db.getPlayer(p.playerId);
+    if (rec) {
+      const nextCoins = (rec.coins || 0) + stake;
+      await db.upsertPlayer(p.playerId, { coins: nextCoins });
+      await db.addTransaction({
+        playerId: p.playerId,
+        amount: stake,
+        reason: `Challenge Stake Refund (${room.code}): ${reason}`,
+        actor: 'system',
+      });
+      if (p.socketId) {
+        io.to(p.socketId).emit('player_economy_sync', { coins: nextCoins });
+      }
+    }
+  }
 }
 
 async function recordMatchCompletion(room) {
@@ -534,10 +592,20 @@ async function recordMatchCompletion(room) {
     const cfg = db.getConfig();
     await db.updateConfig({ totalGamesPlayed: (cfg.totalGamesPlayed || 0) + 1 });
     const matchPlayers = [];
+    let challengeWinnerId = null;
+    if (room.challengeMode && room.stakesEscrowed && !room.stakesSettled && room.totalPot > 0) {
+      const firstColor = room.rankings?.[0];
+      const winnerSeat = room.players.find((p) => p.color === firstColor && !p.isBot);
+      challengeWinnerId = winnerSeat?.playerId || null;
+      room.stakesSettled = true;
+    }
+
     for (const p of room.players) {
       const rank = room.rankings.indexOf(p.color);
       const won = rank === 0;
-      const coinGain = p.isBot ? 0 : won ? 500 : rank === 1 ? 150 : 50;
+      const baseGain = p.isBot ? 0 : won ? 500 : rank === 1 ? 150 : 50;
+      const potBonus = p.playerId === challengeWinnerId ? Number(room.totalPot || 0) : 0;
+      const coinGain = baseGain + potBonus;
       matchPlayers.push({
         playerId: p.playerId,
         name: p.name,
@@ -546,6 +614,8 @@ async function recordMatchCompletion(room) {
         isBot: Boolean(p.isBot),
         rank: rank === -1 ? null : rank + 1,
         coinGain,
+        stakeCoins: Number(p.stakeCoins || 0),
+        cuts: Number(p.cuts || 0),
       });
       if (p.isBot) continue;
       const rec = db.getPlayer(p.playerId);
@@ -563,7 +633,12 @@ async function recordMatchCompletion(room) {
       await db.addTransaction({
         playerId: p.playerId,
         amount: coinGain,
-        reason: won ? `Match Victory (#1 in ${room.code})` : `Match Reward (#${rank + 1} in ${room.code})`,
+        reason:
+          potBonus > 0
+            ? `Challenge Pot Win! (+${potBonus} pot + ${baseGain} reward in ${room.code})`
+            : won
+              ? `Match Victory (#1 in ${room.code})`
+              : `Match Reward (#${rank + 1} in ${room.code})`,
         actor: 'system',
       });
       p.coins = nextCoins;
@@ -571,9 +646,27 @@ async function recordMatchCompletion(room) {
         io.to(p.socketId).emit('player_economy_sync', { coins: nextCoins });
       }
     }
+
+    if (room.tournamentId && room.tournamentMatchId) {
+      const tour = (db.state.tournaments || []).find((t) => t.id === room.tournamentId);
+      const tMatch = tour?.matches?.find((m) => m.id === room.tournamentMatchId);
+      if (tour && tMatch && tMatch.status !== 'completed') {
+        const winnerId = evaluateTournamentWinner({ tournament: tour, match: tMatch, room });
+        if (winnerId) {
+          tMatch.status = 'completed';
+          tMatch.winnerId = winnerId;
+          tMatch.verifiedBy = `auto:${tour.winRule || 'winner'}`;
+          tMatch.finishedAt = Date.now();
+          await db.saveKey('tournaments');
+          await advanceRoundIfReady(db, tour);
+        }
+      }
+    }
+
     await db.addCompletedMatch({
       roomCode: room.code,
       mode: room.mode,
+      gameType: room.gameType || 'ludo',
       roomType: room.roomType || 'standard',
       themeId: room.themeId || DEFAULT_THEME_ID,
       maxPlayers: room.maxPlayers,
@@ -584,6 +677,8 @@ async function recordMatchCompletion(room) {
       players: matchPlayers,
       finalTokens: JSON.parse(JSON.stringify(room.tokens || {})),
       chatHistory: room.chatHistory,
+      totalPot: Number(room.totalPot || 0),
+      tournamentId: room.tournamentId || null,
     });
   } catch {
     // non-fatal stats persistence error
@@ -593,27 +688,44 @@ async function recordMatchCompletion(room) {
 function handleMove(room, player, tokenIndex) {
   if (room.status !== 'playing' || room.phase !== 'MOVE') return;
   if (room.turnColor !== player.color) return;
-  if (!Number.isInteger(tokenIndex) || tokenIndex < 0 || tokenIndex > 3) return;
 
-  const movable = getMovableTokenIds(room.tokens[player.color], room.diceValue);
-  if (!movable.includes(tokenIndex)) return;
+  let transition;
+  if (room.gameType === 'snakes') {
+    if (!canSnakePlayerMove(room.tokens[player.color], room.diceValue)) return;
+    clearRoomTimers(room);
+    transition = resolveSnakeMove({
+      activeColors: room.activeColors,
+      tokens: room.tokens,
+      color: player.color,
+      diceValue: room.diceValue,
+      consecutiveSixes: room.consecutiveSixes,
+      rankings: room.rankings,
+    });
+    tokenIndex = 0;
+  } else {
+    if (!Number.isInteger(tokenIndex) || tokenIndex < 0 || tokenIndex > 3) return;
+    const movable = getMovableTokenIds(room.tokens[player.color], room.diceValue, room.activeColors);
+    if (!movable.includes(tokenIndex)) return;
+    clearRoomTimers(room);
+    transition = resolveMove({
+      activeColors: room.activeColors,
+      tokens: room.tokens,
+      color: player.color,
+      tokenIndex,
+      diceValue: room.diceValue,
+      consecutiveSixes: room.consecutiveSixes,
+      rankings: room.rankings,
+    });
+  }
 
-  clearRoomTimers(room);
-
-  const transition = resolveMove({
-    activeColors: room.activeColors,
-    tokens: room.tokens,
-    color: player.color,
-    tokenIndex,
-    diceValue: room.diceValue,
-    consecutiveSixes: room.consecutiveSixes,
-    rankings: room.rankings,
-  });
-
-  if (transition.captures.length > 0 && !player.isBot) {
-    const rec = db.getPlayer(player.playerId);
-    if (rec) {
-      db.upsertPlayer(player.playerId, { captures: (rec.captures || 0) + transition.captures.length }).catch(() => {});
+  const capCount = Array.isArray(transition.captures) ? transition.captures.length : 0;
+  if (capCount > 0) {
+    player.cuts = (player.cuts || 0) + capCount;
+    if (!player.isBot) {
+      const rec = db.getPlayer(player.playerId);
+      if (rec) {
+        db.upsertPlayer(player.playerId, { captures: (rec.captures || 0) + capCount }).catch(() => {});
+      }
     }
   }
 
@@ -629,19 +741,22 @@ function handleMove(room, player, tokenIndex) {
     fromProgress: transition.fromProgress,
     toProgress: transition.toProgress,
     stepPath: transition.stepPath,
-    captures: transition.captures,
+    captures: transition.captures || [],
+    jumpType: transition.jumpType || null,
+    jumpFrom: transition.jumpFrom || null,
+    jumpTo: transition.jumpTo || null,
     reachedHome: transition.reachedHome,
     grantsBonusTurn: transition.grantsBonusTurn,
     diceValue: room.diceValue,
     at: Date.now(),
   };
 
+  // Emit ONLY token_moved at t=0 so clients never overwrite destination backwards during animation
   emitToRoom(room.code, 'token_moved', room.lastEvent);
-  broadcastRoom(room);
 
   const animDuration =
     Math.max(1, transition.stepPath.length) * STEP_MS +
-    (transition.captures.length > 0 ? 450 : 180) +
+    (capCount > 0 || transition.jumpType ? 450 : 180) +
     (transition.reachedHome ? 320 : 0);
 
   room.animTimer = setTimeout(async () => {
@@ -664,10 +779,56 @@ function handleMove(room, player, tokenIndex) {
   }, animDuration);
 }
 
-function startRoomMatch(room, fillWithBots = true) {
-  if (room.status === 'playing') return;
+async function startRoomMatch(room, fillWithBots = true) {
+  if (room.status === 'playing') return { ok: false, error: 'Already started.' };
 
-  const targetCount = Math.max(2, Math.min(4, room.maxPlayers));
+  const targetCount = [2, 3, 4, 6, 8].includes(Number(room.maxPlayers)) ? Number(room.maxPlayers) : 4;
+
+  // Escrow Friend Challenge coin stakes atomically before match starts
+  if (room.challengeMode && !room.stakesEscrowed) {
+    const stakes = {};
+    let totalPot = 0;
+    for (const p of room.players) {
+      if (p.isBot) continue;
+      const stake = Math.max(0, Math.trunc(Number(p.stakeCoins || 0)));
+      const rec = db.getPlayer(p.playerId);
+      if (!rec || (rec.coins || 0) < stake) {
+        return {
+          ok: false,
+          error: `${p.name} does not have ${stake.toLocaleString()} coins for this challenge!`,
+        };
+      }
+      stakes[p.playerId] = stake;
+      totalPot += stake;
+    }
+    if (totalPot <= 0) {
+      return { ok: false, error: 'At least one player must submit a coin stake (> 0) for Coin Challenge.' };
+    }
+    for (const p of room.players) {
+      if (p.isBot) continue;
+      const stake = stakes[p.playerId] || 0;
+      if (stake > 0) {
+        const rec = db.getPlayer(p.playerId);
+        const nextCoins = (rec.coins || 0) - stake;
+        await db.upsertPlayer(p.playerId, { coins: nextCoins });
+        await db.addTransaction({
+          playerId: p.playerId,
+          amount: -stake,
+          reason: `Coin Challenge Stake (${room.code})`,
+          actor: 'system',
+        });
+        p.coins = nextCoins;
+        if (p.socketId) {
+          io.to(p.socketId).emit('player_economy_sync', { coins: nextCoins });
+        }
+      }
+    }
+    room.stakes = stakes;
+    room.totalPot = totalPot;
+    room.stakesEscrowed = true;
+    room.stakesSettled = false;
+  }
+
   const activeColors = getActiveColorsForCount(targetCount);
   room.activeColors = activeColors;
 
@@ -676,8 +837,8 @@ function startRoomMatch(room, fillWithBots = true) {
   });
 
   if (fillWithBots) {
-    const botNames = ['Aarav Bot', 'Maya Bot', 'Kabir Bot', 'Zoya Bot'];
-    const botAvatars = ['🦁', '🦊', '🐼', '🐯'];
+    const botNames = ['Aarav Bot', 'Maya Bot', 'Kabir Bot', 'Zoya Bot', 'Rohan Bot', 'Ananya Bot', 'Vikram Bot', 'Neha Bot'];
+    const botAvatars = ['🦁', '🦊', '🐼', '🐯', '🦅', '🦄', '🐺', '🐲'];
     let bIdx = 0;
     while (room.players.length < targetCount) {
       const seatIdx = room.players.length;
@@ -697,11 +858,13 @@ function startRoomMatch(room, fillWithBots = true) {
         isSpeaking: false,
         isCameraOn: false,
         missedTurns: 0,
+        stakeCoins: 0,
+        cuts: 0,
       });
       bIdx += 1;
     }
   } else if (room.players.length < 2) {
-    return;
+    return { ok: false, error: 'Need at least 2 players to start.' };
   } else {
     const humanColors = getActiveColorsForCount(room.players.length);
     room.activeColors = humanColors;
@@ -710,7 +873,10 @@ function startRoomMatch(room, fillWithBots = true) {
     });
   }
 
-  room.tokens = createInitialTokens(room.activeColors);
+  room.tokens =
+    room.gameType === 'snakes'
+      ? createInitialSnakeTokens(room.activeColors)
+      : createInitialTokens(room.activeColors);
   room.status = 'playing';
   room.startedAt = Date.now();
   room.turnColor = room.activeColors[0];
@@ -721,6 +887,7 @@ function startRoomMatch(room, fillWithBots = true) {
   room.lastEvent = { type: 'MATCH_STARTED', at: Date.now() };
 
   scheduleTurnLifecycle(room);
+  return { ok: true };
 }
 
 function findRoomBySocket(socketId) {
@@ -835,14 +1002,27 @@ io.on('connection', (socket) => {
     }
 
     const code = generateRoomCode();
-    const clampedPlayers = [2, 3, 4].includes(Number(payload?.maxPlayers)) ? Number(payload.maxPlayers) : 4;
+    const gameType = payload?.gameType === 'snakes' ? 'snakes' : 'ludo';
+    const clampedPlayers = [2, 3, 4, 6, 8].includes(Number(payload?.maxPlayers)) ? Number(payload.maxPlayers) : 4;
+    const challengeMode = mode === 'friends' && Boolean(payload?.challengeMode);
+    const hostStake = challengeMode ? Math.max(0, Math.min(1000000, Math.trunc(Number(payload?.stakeCoins || 0)))) : 0;
+    if (challengeMode && (storedPlayer.coins || 0) < hostStake) {
+      if (ack) ack({ ok: false, error: `Insufficient coins for ${hostStake.toLocaleString()} coin stake.` });
+      return;
+    }
     const activeColors = getActiveColorsForCount(clampedPlayers);
     const seatToken = generateSeatToken();
 
     const room = {
       code,
       mode,
+      gameType,
       roomType,
+      challengeMode,
+      stakes: challengeMode ? { [playerId]: hostStake } : {},
+      totalPot: hostStake,
+      stakesEscrowed: false,
+      stakesSettled: false,
       themeId: themeCheck.themeId,
       themeConfig: themeCheck.themeConfig || null,
       maxPlayers: clampedPlayers,
@@ -866,9 +1046,11 @@ io.on('connection', (socket) => {
           isSpeaking: false,
           isCameraOn: false,
           missedTurns: 0,
+          stakeCoins: hostStake,
+          cuts: 0,
         },
       ],
-      tokens: createInitialTokens(activeColors),
+      tokens: gameType === 'snakes' ? createInitialSnakeTokens(activeColors) : createInitialTokens(activeColors),
       turnColor: activeColors[0],
       phase: 'ROLL',
       diceValue: null,
@@ -990,6 +1172,13 @@ io.on('connection', (socket) => {
 
     const seatColor = room.activeColors[room.players.length];
     const newSeatToken = generateSeatToken();
+    const joinStake = room.challengeMode
+      ? Math.max(0, Math.min(1000000, Math.trunc(Number(payload?.stakeCoins || 0))))
+      : 0;
+    if (room.challengeMode && (storedPlayer.coins || 0) < joinStake) {
+      if (ack) ack({ ok: false, error: `Insufficient coins for ${joinStake.toLocaleString()} coin stake.` });
+      return;
+    }
 
     room.players.push({
       playerId: finalPlayerId,
@@ -1007,7 +1196,13 @@ io.on('connection', (socket) => {
       isSpeaking: false,
       isCameraOn: false,
       missedTurns: 0,
+      stakeCoins: joinStake,
+      cuts: 0,
     });
+    if (room.challengeMode) {
+      room.stakes[finalPlayerId] = joinStake;
+      room.totalPot = Object.values(room.stakes).reduce((acc, v) => acc + Number(v || 0), 0);
+    }
 
     room.chatHistory.push({
       id: `sys_${Date.now()}_${secureRandomInt(1000, 9999)}`,
@@ -1066,8 +1261,10 @@ io.on('connection', (socket) => {
       return;
     }
 
-    const playerCount = Number(payload?.maxPlayers) === 2 ? 2 : 4;
-    const queue = onlineQueues[playerCount];
+    const rawCount = Number(payload?.maxPlayers);
+    const playerCount = [2, 3, 4, 6, 8].includes(rawCount) ? rawCount : 4;
+    const gameType = payload?.gameType === 'snakes' ? 'snakes' : 'ludo';
+    const queue = getOnlineQueue(gameType, playerCount);
 
     let targetRoom = null;
     for (const code of queue) {
@@ -1077,6 +1274,7 @@ io.on('connection', (socket) => {
       if (
         candidate &&
         candidate.status === 'waiting' &&
+        candidate.gameType === gameType &&
         candidate.players.length < candidate.maxPlayers &&
         matchesRequestedTheme
       ) {
@@ -1093,6 +1291,7 @@ io.on('connection', (socket) => {
       targetRoom = {
         code,
         mode: 'online',
+        gameType,
         roomType: 'standard',
         themeId: themeCheck.themeId,
         themeConfig: themeCheck.themeConfig || null,
@@ -1117,9 +1316,11 @@ io.on('connection', (socket) => {
             isSpeaking: false,
             isCameraOn: false,
             missedTurns: 0,
+            stakeCoins: 0,
+            cuts: 0,
           },
         ],
-        tokens: createInitialTokens(activeColors),
+        tokens: gameType === 'snakes' ? createInitialSnakeTokens(activeColors) : createInitialTokens(activeColors),
         turnColor: activeColors[0],
         phase: 'ROLL',
         diceValue: null,
@@ -1181,7 +1382,7 @@ io.on('connection', (socket) => {
     socket.join(targetRoom.code);
 
     if (targetRoom.players.length >= targetRoom.maxPlayers) {
-      startRoomMatch(targetRoom, false);
+      await startRoomMatch(targetRoom, false);
     } else {
       broadcastRoom(targetRoom);
     }
@@ -1189,7 +1390,160 @@ io.on('connection', (socket) => {
     if (ack) ack({ ok: true, room: serializeRoom(targetRoom), seatToken });
   });
 
-  socket.on('start_match', ({ code, fillWithBots = true } = {}, ack) => {
+  socket.on('update_stake', async ({ code, stakeCoins } = {}, ack) => {
+    const room = rooms.get(sanitizeRoomCode(code));
+    if (!room || room.status !== 'waiting' || !room.challengeMode) {
+      if (ack) ack({ ok: false, error: 'Cannot change stake right now.' });
+      return;
+    }
+    const player = room.players.find((p) => p.socketId === socket.id);
+    if (!player) {
+      if (ack) ack({ ok: false, error: 'Not in room.' });
+      return;
+    }
+    const cleanStake = Math.max(0, Math.min(1000000, Math.trunc(Number(stakeCoins || 0))));
+    const rec = db.getPlayer(player.playerId);
+    if (!rec || (rec.coins || 0) < cleanStake) {
+      if (ack) ack({ ok: false, error: `Insufficient coins! Balance: ${(rec?.coins || 0).toLocaleString()}` });
+      return;
+    }
+    player.stakeCoins = cleanStake;
+    room.stakes[player.playerId] = cleanStake;
+    room.totalPot = Object.values(room.stakes).reduce((acc, v) => acc + Number(v || 0), 0);
+    broadcastRoom(room);
+    if (ack) ack({ ok: true, totalPot: room.totalPot });
+  });
+
+  socket.on('join_tournament_match', async ({ tournamentId, matchId, playerId } = {}, ack) => {
+    const tour = (db.state.tournaments || []).find((t) => t.id === tournamentId);
+    if (!tour || tour.status !== 'live') {
+      if (ack) ack({ ok: false, error: 'Tournament is not live right now.' });
+      return;
+    }
+    const tMatch = (tour.matches || []).find((m) => m.id === matchId);
+    if (!tMatch || tMatch.status === 'completed') {
+      if (ack) ack({ ok: false, error: 'Tournament match not found or already completed.' });
+      return;
+    }
+    const cleanId = sanitizePlayerId(playerId, '');
+    if (!cleanId || !tMatch.playerIds.includes(cleanId)) {
+      if (ack) ack({ ok: false, error: 'You are not assigned to this tournament match.' });
+      return;
+    }
+    const rec = db.getPlayer(cleanId);
+    if (!rec) {
+      if (ack) ack({ ok: false, error: 'Player record not found.' });
+      return;
+    }
+
+    let room = tMatch.roomCode ? rooms.get(tMatch.roomCode) : null;
+    if (!room) {
+      const code = generateRoomCode();
+      const activeColors = getActiveColorsForCount(2);
+      const seatToken = generateSeatToken();
+      room = {
+        code,
+        mode: 'friends',
+        gameType: tour.gameType || 'ludo',
+        roomType: 'standard',
+        tournamentId: tour.id,
+        tournamentMatchId: tMatch.id,
+        winRule: tour.winRule,
+        themeId: DEFAULT_THEME_ID,
+        themeConfig: null,
+        maxPlayers: 2,
+        status: 'waiting',
+        createdAt: Date.now(),
+        activeColors,
+        players: [
+          {
+            playerId: cleanId,
+            seatToken,
+            socketId: socket.id,
+            name: rec.name,
+            avatar: rec.avatar,
+            country: rec.country,
+            coins: rec.coins,
+            color: activeColors[0],
+            isBot: false,
+            isHost: true,
+            connected: true,
+            isMicOn: false,
+            isSpeaking: false,
+            isCameraOn: false,
+            missedTurns: 0,
+            stakeCoins: 0,
+            cuts: 0,
+          },
+        ],
+        tokens: tour.gameType === 'snakes' ? createInitialSnakeTokens(activeColors) : createInitialTokens(activeColors),
+        turnColor: activeColors[0],
+        phase: 'ROLL',
+        diceValue: null,
+        consecutiveSixes: 0,
+        rankings: [],
+        turnDeadline: null,
+        lastEvent: null,
+        chatHistory: [
+          {
+            id: `sys_${Date.now()}`,
+            system: true,
+            text: `🏆 ${tour.name} — ${tMatch.roundLabel} match ready!`,
+            timestamp: Date.now(),
+          },
+        ],
+        turnTimer: null,
+        botTimer: null,
+        animTimer: null,
+      };
+      tMatch.roomCode = code;
+      tMatch.status = 'playing';
+      await db.saveKey('tournaments');
+      rooms.set(code, room);
+      socket.join(code);
+      broadcastRoom(room);
+      if (ack) ack({ ok: true, room: serializeRoom(room), seatToken });
+      return;
+    }
+
+    let seat = room.players.find((p) => p.playerId === cleanId);
+    let seatToken;
+    if (seat) {
+      seat.socketId = socket.id;
+      seat.connected = true;
+      seatToken = seat.seatToken;
+    } else {
+      seatToken = generateSeatToken();
+      room.players.push({
+        playerId: cleanId,
+        seatToken,
+        socketId: socket.id,
+        name: rec.name,
+        avatar: rec.avatar,
+        country: rec.country,
+        coins: rec.coins,
+        color: room.activeColors[room.players.length],
+        isBot: false,
+        isHost: false,
+        connected: true,
+        isMicOn: false,
+        isSpeaking: false,
+        isCameraOn: false,
+        missedTurns: 0,
+        stakeCoins: 0,
+        cuts: 0,
+      });
+    }
+    socket.join(room.code);
+    if (room.players.length >= 2 && room.status === 'waiting') {
+      await startRoomMatch(room, false);
+    } else {
+      broadcastRoom(room);
+    }
+    if (ack) ack({ ok: true, room: serializeRoom(room), seatToken });
+  });
+
+  socket.on('start_match', async ({ code, fillWithBots = true } = {}, ack) => {
     const room = rooms.get(sanitizeRoomCode(code));
     if (!room) {
       if (ack) ack({ ok: false, error: 'Room not found' });
@@ -1200,8 +1554,8 @@ io.on('connection', (socket) => {
       if (ack) ack({ ok: false, error: 'Only the room host can start.' });
       return;
     }
-    startRoomMatch(room, Boolean(fillWithBots));
-    if (ack) ack({ ok: true });
+    const res = await startRoomMatch(room, Boolean(fillWithBots));
+    if (ack) ack(res || { ok: true });
   });
 
   socket.on('roll_dice', ({ code } = {}) => {
@@ -1454,7 +1808,10 @@ io.on('connection', (socket) => {
 
     clearRoomTimers(room);
     room.preAnimTokens = null;
-    room.tokens = createInitialTokens(room.activeColors);
+    room.tokens =
+      room.gameType === 'snakes'
+        ? createInitialSnakeTokens(room.activeColors)
+        : createInitialTokens(room.activeColors);
     room.status = 'playing';
     room.startedAt = Date.now();
     room.turnColor = room.activeColors[0];
@@ -1523,7 +1880,7 @@ io.on('connection', (socket) => {
     }
   });
 
-  socket.on('leave_room', ({ code } = {}) => {
+  socket.on('leave_room', async ({ code } = {}) => {
     const room = rooms.get(sanitizeRoomCode(code));
     if (!room) return;
     socket.leave(room.code);
@@ -1542,6 +1899,9 @@ io.on('connection', (socket) => {
         leaving.isCameraOn = false;
       }
       if (room.players.filter((p) => !p.isBot && p.connected).length === 0) {
+        if (room.status !== 'finished') {
+          await refundChallengeStakes(room, 'All players left the match');
+        }
         clearRoomTimers(room);
         rooms.delete(room.code);
       } else {
@@ -1550,7 +1910,7 @@ io.on('connection', (socket) => {
     }
   });
 
-  socket.on('disconnect', () => {
+  socket.on('disconnect', async () => {
     for (const rm of rooms.values()) {
       if (rm.spectatorIds?.has(socket.id)) {
         rm.spectatorIds.delete(socket.id);
@@ -1575,6 +1935,9 @@ io.on('connection', (socket) => {
 
     const activeHumans = room.players.filter((p) => !p.isBot && p.connected);
     if (activeHumans.length === 0) {
+      if (room.status !== 'finished') {
+        await refundChallengeStakes(room, 'All players disconnected');
+      }
       clearRoomTimers(room);
       rooms.delete(room.code);
     } else {

@@ -26,6 +26,10 @@ const COLOR_DOT_HEX: Record<PlayerColor, string> = {
   green: '#16a34a',
   yellow: '#ca8a04',
   blue: '#1d4ed8',
+  purple: '#9333ea',
+  orange: '#ea580c',
+  pink: '#db2777',
+  cyan: '#0891b2',
 };
 
 export const Dice3D: React.FC<Dice3DProps> = ({

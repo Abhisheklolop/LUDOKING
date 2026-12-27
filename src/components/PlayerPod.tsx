@@ -25,6 +25,8 @@ interface PlayerPodProps {
   isSelf?: boolean;
   themeId?: string;
   themeConfig?: { customBackdrop?: string; borderColor?: string; frameColor?: string } | null;
+  compact?: boolean;
+  challengeMode?: boolean;
 }
 
 function useTurnTimerValues(
@@ -104,6 +106,10 @@ const COLOR_ACCENT: Record<PlayerColor, string> = {
   green: '#22c55e',
   yellow: '#eab308',
   blue: '#3b82f6',
+  purple: '#9333ea',
+  orange: '#f97316',
+  pink: '#ec4899',
+  cyan: '#06b6d4',
 };
 
 const FLAG_MAP: Record<string, string> = {
@@ -134,6 +140,8 @@ const PlayerPodComponent: React.FC<PlayerPodProps> = ({
   isSelf,
   themeId = 'classic',
   themeConfig = null,
+  compact = false,
+  challengeMode = false,
 }) => {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const visuals = getArenaThemeVisuals(themeId, themeConfig);
@@ -167,7 +175,11 @@ const PlayerPodComponent: React.FC<PlayerPodProps> = ({
   if (!player) {
     return (
       <div
-        className={`w-[48.5%] max-w-[202px] h-[80px] sm:h-[84px] flex items-center justify-center text-xs font-semibold ${visuals.emptySeatClass}`}
+        className={`${
+          compact
+            ? 'flex-1 min-w-[78px] max-w-[140px] h-[64px] sm:h-[70px] text-[10px]'
+            : 'w-[48.5%] max-w-[202px] h-[90px] sm:h-[94px] text-xs'
+        } flex items-center justify-center font-semibold ${visuals.emptySeatClass}`}
       >
         Empty Seat
       </div>
@@ -199,7 +211,13 @@ const PlayerPodComponent: React.FC<PlayerPodProps> = ({
       {/* Avatar or Live Face Video + 15s SVG Timer Ring */}
       <div
         className={`relative flex items-center justify-center ${
-          cameraActive && videoStream ? 'w-[58px] h-[52px] sm:w-[80px] sm:h-[68px]' : 'w-11 h-11 sm:w-12 sm:h-12'
+          cameraActive && videoStream
+            ? compact
+              ? 'w-[42px] h-[38px]'
+              : 'w-[58px] h-[52px] sm:w-[80px] sm:h-[68px]'
+            : compact
+              ? 'w-9 h-9'
+              : 'w-11 h-11 sm:w-12 sm:h-12'
         }`}
       >
         {player.isSpeaking && (
@@ -296,7 +314,7 @@ const PlayerPodComponent: React.FC<PlayerPodProps> = ({
   );
 
   const diceBlock = (
-    <div className="relative flex flex-col items-center justify-center">
+    <div className={`relative flex flex-col items-center justify-center ${compact ? 'scale-[0.82] origin-center' : ''}`}>
       <Dice3D
         value={isTurn ? diceValue : null}
         rolling={isTurn && isRolling}
@@ -305,21 +323,27 @@ const PlayerPodComponent: React.FC<PlayerPodProps> = ({
         color={color}
         onRoll={onRoll}
       />
-      {/* 15s Numeric Countdown Badge */}
-      {isTurn && (
-        <TurnTimerBadge
-          turnDeadline={turnDeadline}
-          turnDurationMs={turnDurationMs}
-          clockOffsetMs={clockOffsetMs}
-        />
-      )}
+      {/* Fixed-height timer slot so board/pod height NEVER jumps when timer toggles */}
+      <div className="h-[18px] flex items-center justify-center">
+        {isTurn && (
+          <TurnTimerBadge
+            turnDeadline={turnDeadline}
+            turnDurationMs={turnDurationMs}
+            clockOffsetMs={clockOffsetMs}
+          />
+        )}
+      </div>
     </div>
   );
 
   return (
     <div
-      className={`relative w-[48.5%] max-w-[202px] rounded-2xl p-1.5 sm:p-2 ${visuals.podFrameClass} transition-all duration-200 ${
-        isTurn ? visuals.podActiveClass : 'opacity-95'
+      className={`relative ${
+        compact
+          ? 'flex-1 min-w-[78px] max-w-[140px] h-[64px] sm:h-[70px] rounded-xl p-1'
+          : 'w-[48.5%] max-w-[202px] h-[90px] sm:h-[94px] rounded-2xl p-1.5 sm:p-2'
+      } ${visuals.podFrameClass} transition-transform duration-200 ${
+        isTurn ? `${visuals.podActiveClass} scale-[1.03] z-20` : 'opacity-95'
       }`}
     >
       {visuals.backdropUrl && (
@@ -330,23 +354,29 @@ const PlayerPodComponent: React.FC<PlayerPodProps> = ({
           />
         </div>
       )}
-      {/* Top Info Strip: Country flag + Coins + Podium Rank */}
-      <div className="relative z-10 flex items-center justify-between text-[10px] font-bold text-blue-100/90 mb-1 px-0.5">
-        <span className="flex items-center gap-1 truncate max-w-[105px]">
-          <span>{FLAG_MAP[player.country] || '🌍'}</span>
+      {/* Top Info Strip: Country flag + Coins/Stake + Podium Rank */}
+      <div className="relative z-10 flex items-center justify-between text-[10px] font-bold text-blue-100/90 mb-0.5 px-0.5">
+        <span className={`flex items-center gap-1 truncate ${compact ? 'max-w-[54px]' : 'max-w-[100px]'}`}>
+          {!compact && <span>{FLAG_MAP[player.country] || '🌍'}</span>}
           <span className="truncate text-white drop-shadow">{player.name}</span>
         </span>
         {rankBadge ? (
-          <span className="px-1.5 py-0.5 rounded bg-amber-400 text-slate-950 font-extrabold">
+          <span className="px-1 py-0.5 rounded bg-amber-400 text-slate-950 font-extrabold text-[9px]">
             #{rankBadge} 🏆
           </span>
+        ) : challengeMode && player.stakeCoins ? (
+          <span className="text-amber-300 font-extrabold drop-shadow text-[9px]">
+            ⚔️ {player.stakeCoins.toLocaleString()}
+          </span>
         ) : (
-          <span className="text-amber-300 font-bold drop-shadow">🪙 {player.coins.toLocaleString()}</span>
+          <span className="text-amber-300 font-bold drop-shadow text-[9px]">
+            🪙 {player.coins.toLocaleString()}
+          </span>
         )}
       </div>
 
-      {/* Main Row: Avatar + Dedicated Dice Box (mirrored based on left/right side like Image 2) */}
-      <div className={`relative z-10 flex items-center justify-between gap-2 ${side === 'right' ? 'flex-row-reverse' : ''}`}>
+      {/* Main Row: Avatar + Dedicated Dice Box */}
+      <div className={`relative z-10 flex items-center justify-between gap-1.5 ${side === 'right' ? 'flex-row-reverse' : ''}`}>
         {avatarBlock}
         {diceBlock}
       </div>

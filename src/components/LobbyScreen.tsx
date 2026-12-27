@@ -41,12 +41,21 @@ interface LobbyScreenProps {
   onEquipStarterAvatar: (emoji: string) => Promise<{ ok: boolean; error?: string }>;
   onSelectTheme?: (themeId: string) => Promise<{ ok: boolean; error?: string }>;
   onOpenAvatarStore: () => void;
-  onPlayOnline: (playerCount: 2 | 4, themeId?: string) => void;
-  onCreateFriendRoom: (playerCount: 2 | 3 | 4, roomType?: 'standard' | 'video', passkey?: string, themeId?: string) => void;
+  onPlayOnline: (playerCount: 2 | 4 | 6 | 8, themeId?: string, gameType?: 'ludo' | 'snakes') => void;
+  onCreateFriendRoom: (
+    playerCount: 2 | 3 | 4 | 6 | 8,
+    roomType?: 'standard' | 'video',
+    passkey?: string,
+    themeId?: string,
+    gameType?: 'ludo' | 'snakes',
+    challengeMode?: boolean,
+    stakeCoins?: number
+  ) => void;
   onJoinFriendRoom: (code: string, passkey?: string) => void;
-  onStartComputer: (playerCount: 2 | 3 | 4, themeId?: string) => void;
-  onStartPassPlay: (playerCount: 2 | 3 | 4, themeId?: string) => void;
+  onStartComputer: (playerCount: 2 | 3 | 4 | 6 | 8, themeId?: string, gameType?: 'ludo' | 'snakes') => void;
+  onStartPassPlay: (playerCount: 2 | 3 | 4 | 6 | 8, themeId?: string, gameType?: 'ludo' | 'snakes') => void;
   onOpenDailyModal: () => void;
+  onOpenTournamentsModal?: () => void;
   onOpenShopModal: () => void;
   onOpenStatsModal: () => void;
   onOpenSettingsModal: () => void;
@@ -77,6 +86,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
   onStartComputer,
   onStartPassPlay,
   onOpenDailyModal,
+  onOpenTournamentsModal,
   onOpenShopModal,
   onOpenStatsModal,
   onOpenSettingsModal,
@@ -90,7 +100,10 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
   maintenanceMode,
 }) => {
   const [activeSheet, setActiveSheet] = useState<'none' | 'online' | 'friends' | 'computer' | 'passplay'>('none');
-  const [playerCount, setPlayerCount] = useState<2 | 3 | 4>(4);
+  const [playerCount, setPlayerCount] = useState<2 | 3 | 4 | 6 | 8>(4);
+  const [gameType, setGameType] = useState<'ludo' | 'snakes'>('ludo');
+  const [challengeMode, setChallengeMode] = useState(false);
+  const [stakeCoins, setStakeCoins] = useState<string>('1000');
   const [joinCode, setJoinCode] = useState('');
   const [roomType, setRoomType] = useState<'standard' | 'video'>('standard');
   const [videoPasskey, setVideoPasskey] = useState('');
@@ -416,6 +429,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
               type="button"
               onClick={() => {
                 onClearConnectionError?.();
+                setPlayerCount(2);
                 setActiveSheet('friends');
               }}
               className="ludo-gold-btn rounded-3xl p-4 sm:p-5 flex flex-col items-center justify-center gap-2.5 min-h-[132px]"
@@ -457,8 +471,21 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
         </div>
       </main>
 
-      {/* Bottom Utility Buttons (matching Image 1 bottom icons) */}
-      <footer className="relative z-10 pb-6 pt-2 flex items-center justify-center gap-3 sm:gap-5">
+      {/* Bottom Utility Buttons */}
+      <footer className="relative z-10 pb-6 pt-2 flex flex-wrap items-center justify-center gap-2.5 sm:gap-4">
+        {onOpenTournamentsModal && (
+          <button
+            type="button"
+            onClick={onOpenTournamentsModal}
+            className="ludo-gold-btn px-3 h-12 sm:h-14 rounded-2xl flex items-center justify-center gap-1.5 relative border-amber-300"
+            title="Tournaments & Cups"
+          >
+            <Crown className="w-5 h-5 sm:w-6 sm:h-6 text-yellow-300" />
+            <span className="font-display text-[11px] sm:text-xs font-extrabold text-white">
+              Cups
+            </span>
+          </button>
+        )}
         <button
           type="button"
           onClick={onOpenStatsModal}
@@ -526,35 +553,67 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
               {activeSheet === 'computer' && 'VS Computer'}
               {activeSheet === 'passplay' && 'Pass N Play'}
             </h2>
-            <p className="text-xs text-blue-100/80 mb-5">
-              15s turn timer • Box-by-box cork steps • Popping emoji gifts • Friends chat & live mic
+            <p className="text-xs text-blue-100/80 mb-3">
+              Choose your game &amp; table size
             </p>
 
-            {/* Player Count Selector */}
-            <div className="mb-5">
-              <label className="block text-xs font-bold uppercase tracking-wider text-blue-200 mb-2">
+            {/* Game Selector: Ludo vs Snakes & Ladders */}
+            <div className="mb-4">
+              <label className="block text-[11px] font-bold uppercase tracking-wider text-blue-200 mb-1.5">
+                Game
+              </label>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setGameType('ludo')}
+                  className={`py-2 rounded-xl text-xs font-extrabold border-2 transition ${
+                    gameType === 'ludo'
+                      ? 'bg-amber-400 text-slate-950 border-yellow-100 shadow'
+                      : 'bg-blue-950/70 text-white border-blue-400/30'
+                  }`}
+                >
+                  👑 Classic Ludo
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setGameType('snakes')}
+                  className={`py-2 rounded-xl text-xs font-extrabold border-2 transition ${
+                    gameType === 'snakes'
+                      ? 'bg-emerald-400 text-slate-950 border-emerald-100 shadow'
+                      : 'bg-blue-950/70 text-white border-blue-400/30'
+                  }`}
+                >
+                  🐍 Snakes &amp; Ladders
+                </button>
+              </div>
+            </div>
+
+            {/* Player Count Selector (2 / 3 / 4 / 6 / 8 Players) */}
+            <div className="mb-4">
+              <label className="block text-[11px] font-bold uppercase tracking-wider text-blue-200 mb-1.5">
                 Select Players
               </label>
-              <div className="grid grid-cols-3 gap-2.5">
-                {(activeSheet === 'online' ? ([2, 4] as const) : ([2, 3, 4] as const)).map((cnt) => (
+              <div className="grid grid-cols-4 sm:grid-cols-5 gap-2">
+                {(activeSheet === 'online' ? ([2, 4, 6, 8] as const) : ([2, 3, 4, 6, 8] as const)).map((cnt) => (
                   <button
                     key={cnt}
                     type="button"
                     onClick={() => setPlayerCount(cnt)}
-                    className={`py-2.5 rounded-xl font-extrabold text-sm border-2 transition ${
+                    className={`py-2 rounded-xl font-extrabold text-xs sm:text-sm border-2 transition ${
                       playerCount === cnt
                         ? 'bg-amber-400 text-slate-950 border-yellow-200 shadow-lg'
                         : 'bg-blue-950/70 text-white border-blue-400/30 hover:border-amber-300/60'
                     }`}
                   >
-                    {cnt} Players
+                    {cnt}P
                   </button>
                 ))}
               </div>
             </div>
 
-            {/* Arena Theme Selector (only owned themes can be started; locked opens Theme Store) */}
-            <div className="mb-4">
+            {/* Arena Theme Selector (Classic Ludo; hidden on Snakes & Ladders) */}
+            {gameType === 'ludo' && (
+              <div className="mb-4">
               <div className="flex items-center justify-between mb-1.5">
                 <label className="block text-xs font-bold uppercase tracking-wider text-blue-200">
                   Arena Theme
@@ -607,6 +666,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                 })}
               </div>
             </div>
+            )}
 
             {activeSheet === 'friends' ? (
               <div className="space-y-4">
@@ -652,11 +712,58 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                   </div>
                 )}
 
+                {/* Friends Coin Stake Challenge Option */}
+                <div className="p-3 rounded-2xl bg-blue-950/70 border border-amber-400/35 space-y-2">
+                  <label className="flex items-center justify-between cursor-pointer">
+                    <span className="text-xs font-extrabold text-amber-300">
+                      ⚔️ Coin Stake Challenge (Winner Wins All)
+                    </span>
+                    <input
+                      type="checkbox"
+                      checked={challengeMode}
+                      onChange={(e) => setChallengeMode(e.target.checked)}
+                      className="w-4 h-4 accent-amber-400"
+                    />
+                  </label>
+                  {challengeMode && (
+                    <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                      <input
+                        type="number"
+                        min={100}
+                        max={profile.coins}
+                        value={stakeCoins}
+                        onChange={(e) => setStakeCoins(e.target.value)}
+                        placeholder="Stake"
+                        className="w-24 px-2.5 py-1.5 rounded-xl bg-slate-950 border border-amber-300/50 text-white text-xs font-extrabold"
+                      />
+                      {[1000, 4000, 5000].map((v) => (
+                        <button
+                          key={v}
+                          type="button"
+                          disabled={profile.coins < v}
+                          onClick={() => setStakeCoins(String(v))}
+                          className="px-2 py-1 rounded-lg bg-blue-900 text-[11px] font-bold text-amber-200 border border-amber-400/30 disabled:opacity-40"
+                        >
+                          🪙 {v.toLocaleString()}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
                 <button
                   type="button"
                   disabled={Boolean(pendingMatchLabel) || (roomType === 'video' && videoPasskey.trim().length === 0)}
                   onClick={() => {
-                    onCreateFriendRoom(playerCount, roomType, videoPasskey.trim(), profile.boardTheme || 'classic');
+                    onCreateFriendRoom(
+                      playerCount,
+                      roomType,
+                      videoPasskey.trim(),
+                      profile.boardTheme || 'classic',
+                      gameType,
+                      challengeMode,
+                      challengeMode ? Math.max(0, Math.min(profile.coins, Number(stakeCoins) || 0)) : 0
+                    );
                   }}
                   className="w-full py-3.5 rounded-2xl bg-gradient-to-b from-emerald-400 to-emerald-600 disabled:opacity-60 border-2 border-amber-300 text-slate-950 font-extrabold text-base shadow-lg hover:brightness-105 transition"
                 >
@@ -664,7 +771,9 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                     ? pendingMatchLabel
                     : roomType === 'video'
                       ? 'Create Video Call Room'
-                      : 'Create Private Room'}
+                      : challengeMode
+                        ? 'Create Stake Challenge Room'
+                        : 'Create Private Room'}
                 </button>
 
                 <div className="relative flex items-center justify-center my-1">
@@ -707,11 +816,12 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                   onClick={() => {
                     const chosenTheme = profile.boardTheme || 'classic';
                     if (activeSheet === 'online') {
-                      onPlayOnline(playerCount === 3 ? 4 : playerCount, chosenTheme);
+                      const onlineCnt = (playerCount === 3 ? 4 : playerCount) as 2 | 4 | 6 | 8;
+                      onPlayOnline(onlineCnt, chosenTheme, gameType);
                       return;
                     }
-                    if (activeSheet === 'computer') onStartComputer(playerCount, chosenTheme);
-                    if (activeSheet === 'passplay') onStartPassPlay(playerCount, chosenTheme);
+                    if (activeSheet === 'computer') onStartComputer(playerCount, chosenTheme, gameType);
+                    if (activeSheet === 'passplay') onStartPassPlay(playerCount, chosenTheme, gameType);
                     setActiveSheet('none');
                   }}
                   className="w-full py-3.5 rounded-2xl bg-gradient-to-b from-amber-300 to-amber-500 disabled:opacity-70 border-2 border-yellow-100 text-slate-950 font-extrabold text-base shadow-lg hover:brightness-105 transition"

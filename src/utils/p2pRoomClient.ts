@@ -9,7 +9,13 @@ import {
   resolveMove,
   rollDiceWithYardAssist,
 } from '../../shared/ludoCore.js';
-import type { ChatMessage, PlayerColor, PlayerInfo, RoomState } from '../types/game';
+import {
+  canSnakePlayerMove,
+  chooseBestSnakeBotMove,
+  createInitialSnakeTokens,
+  resolveSnakeMove,
+} from '../../shared/snakesLaddersCore.js';
+import type { ChatMessage, GameType, PlayerColor, PlayerInfo, RoomState } from '../types/game';
 
 type Listener = (...args: any[]) => void;
 
@@ -198,12 +204,15 @@ export class P2PRoomClient {
         if (curr.phase === 'ROLL') {
           this.hostRoll(activePlayer.color);
         } else if (curr.phase === 'MOVE' && curr.diceValue) {
-          const best = chooseBestBotMove({
-            activeColors: curr.activeColors,
-            tokens: curr.tokens,
-            color: activePlayer.color,
-            diceValue: curr.diceValue,
-          });
+          const isSnakes = curr.gameType === 'snakes';
+          const best = isSnakes
+            ? chooseBestSnakeBotMove({ tokens: curr.tokens, color: activePlayer.color, diceValue: curr.diceValue })
+            : chooseBestBotMove({
+                activeColors: curr.activeColors,
+                tokens: curr.tokens,
+                color: activePlayer.color,
+                diceValue: curr.diceValue,
+              });
           if (best !== null) this.hostMove(activePlayer.color, best);
         }
       }, 850);
@@ -222,7 +231,8 @@ export class P2PRoomClient {
       consecutiveSixes: room.consecutiveSixes,
     });
     this.yardDryRolls[actorColor] = nextDryRolls;
-    const nextSixes = roll === 6 ? room.consecutiveSixes + 1 : 0;
+    const isSnakes = room.gameType === 'snakes';
+    const nextSixes = !isSnakes && roll === 6 ? room.consecutiveSixes + 1 : 0;
     room.diceValue = roll;
     room.consecutiveSixes = nextSixes;
 
@@ -232,7 +242,7 @@ export class P2PRoomClient {
       consecutiveSixes: nextSixes,
     });
 
-    if (nextSixes >= 3) {
+    if (!isSnakes && nextSixes >= 3) {
       room.phase = 'ANIMATING';
       this.broadcastFromHost('room_state', null);
       this.animTimer = window.setTimeout(() => {
@@ -250,7 +260,9 @@ export class P2PRoomClient {
       return;
     }
 
-    const movable = getMovableTokenIds(room.tokens[actorColor], roll);
+    const movable = isSnakes
+      ? (canSnakePlayerMove(room.tokens[actorColor], roll) ? [0] : [])
+      : getMovableTokenIds(room.tokens[actorColor], roll);
     if (movable.length === 0) {
       room.phase = 'ANIMATING';
       this.broadcastFromHost('room_state', null);
@@ -288,20 +300,31 @@ export class P2PRoomClient {
     if (!room || room.status !== 'playing' || room.phase !== 'MOVE' || !room.diceValue) return;
     if (room.turnColor !== actorColor) return;
 
-    const movable = getMovableTokenIds(room.tokens[actorColor], room.diceValue);
+    const isSnakes = room.gameType === 'snakes';
+    const movable = isSnakes
+      ? (canSnakePlayerMove(room.tokens[actorColor], room.diceValue) ? [0] : [])
+      : getMovableTokenIds(room.tokens[actorColor], room.diceValue);
     if (!movable.includes(tokenIndex)) return;
 
     this.clearTimers();
 
-    const transition = resolveMove({
-      activeColors: room.activeColors,
-      tokens: room.tokens,
-      color: actorColor,
-      tokenIndex,
-      diceValue: room.diceValue,
-      consecutiveSixes: room.consecutiveSixes,
-      rankings: room.rankings,
-    });
+    const transition: any = isSnakes
+      ? resolveSnakeMove({
+          activeColors: room.activeColors,
+          tokens: room.tokens,
+          color: actorColor,
+          diceValue: room.diceValue,
+          rankings: room.rankings,
+        })
+      : resolveMove({
+          activeColors: room.activeColors,
+          tokens: room.tokens,
+          color: actorColor,
+          tokenIndex,
+          diceValue: room.diceValue,
+          consecutiveSixes: room.consecutiveSixes,
+          rankings: room.rankings,
+        });
 
     const preAnimTokens = JSON.parse(JSON.stringify(room.tokens || {}));
     (room as any).preAnimTokens = preAnimTokens;
@@ -311,12 +334,16 @@ export class P2PRoomClient {
 
     const movedEvt = {
       type: 'TOKEN_MOVED',
+      gameType: room.gameType || 'ludo',
       color: actorColor,
-      tokenIndex,
+      tokenIndex: isSnakes ? 0 : tokenIndex,
       fromProgress: transition.fromProgress,
       toProgress: transition.toProgress,
       stepPath: transition.stepPath,
-      captures: transition.captures,
+      captures: transition.captures || [],
+      jumpType: transition.jumpType || null,
+      jumpFrom: transition.jumpFrom || null,
+      jumpTo: transition.jumpTo || null,
       reachedHome: transition.reachedHome,
       grantsBonusTurn: transition.grantsBonusTurn,
       diceValue: room.diceValue,
@@ -324,12 +351,13 @@ export class P2PRoomClient {
     };
     room.lastEvent = movedEvt;
 
+    // Emit token_moved only at t=0 so animated movement never snaps back from an immediate room_state
     this.broadcastFromHost('token_moved', movedEvt);
-    this.broadcastFromHost('room_state', null);
 
     const animDuration =
       Math.max(1, transition.stepPath.length) * STEP_MS +
-      (transition.captures.length > 0 ? 450 : 180) +
+      ((transition.captures || []).length > 0 ? 450 : 180) +
+      (transition.jumpType ? 380 : 0) +
       (transition.reachedHome ? 320 : 0);
 
     this.animTimer = window.setTimeout(() => {
@@ -367,13 +395,14 @@ export class P2PRoomClient {
         ack?.({ ok: false, error: 'Only the room host can start.' });
         return;
       }
-      const fillWithBots = payload?.fillWithBots !== false;
-      const targetCount = Math.max(2, Math.min(4, room.maxPlayers));
+      const fillWithBots = payload?.fillWithBots === true;
+      const validMax = [2, 3, 4, 6, 8];
+      const targetCount = validMax.includes(Number(room.maxPlayers)) ? Number(room.maxPlayers) : 4;
       let activeColors = getActiveColorsForCount(targetCount) as PlayerColor[];
 
       if (fillWithBots) {
-        const botNames = ['Aarav Bot', 'Maya Bot', 'Kabir Bot', 'Zoya Bot'];
-        const botAvatars = ['🦁', '🦊', '🐼', '🐯'];
+        const botNames = ['Aarav Bot', 'Maya Bot', 'Kabir Bot', 'Zoya Bot', 'Rohan Bot', 'Naina Bot', 'Vikram Bot'];
+        const botAvatars = ['🦁', '🦊', '🐼', '🐯', '🦅', '🐺', '🐲'];
         let bIdx = 0;
         while (room.players.length < targetCount) {
           const seatIdx = room.players.length;
@@ -405,7 +434,11 @@ export class P2PRoomClient {
       room.players.forEach((p, idx) => {
         p.color = activeColors[idx];
       });
-      room.tokens = createInitialTokens(activeColors) as unknown as Record<PlayerColor, number[]>;
+      room.tokens = (
+        room.gameType === 'snakes'
+          ? createInitialSnakeTokens(activeColors)
+          : createInitialTokens(activeColors)
+      ) as unknown as Record<PlayerColor, number[]>;
       room.status = 'playing';
       room.turnColor = activeColors[0];
       room.phase = 'ROLL';
@@ -483,7 +516,11 @@ export class P2PRoomClient {
     } else if (event === 'request_rematch') {
       if (room.status !== 'finished') return;
       this.clearTimers();
-      room.tokens = createInitialTokens(room.activeColors) as unknown as Record<PlayerColor, number[]>;
+      room.tokens = (
+        room.gameType === 'snakes'
+          ? createInitialSnakeTokens(room.activeColors)
+          : createInitialTokens(room.activeColors)
+      ) as unknown as Record<PlayerColor, number[]>;
       room.status = 'playing';
       room.turnColor = room.activeColors[0];
       room.phase = 'ROLL';
@@ -526,7 +563,8 @@ export class P2PRoomClient {
 
     peer.on('open', (assignedId) => {
       this.id = assignedId;
-      const maxPlayers = [2, 3, 4].includes(Number(payload?.maxPlayers)) ? Number(payload.maxPlayers) : 4;
+      const maxPlayers = [2, 3, 4, 6, 8].includes(Number(payload?.maxPlayers)) ? Number(payload.maxPlayers) : 4;
+      const gameType: GameType = payload?.gameType === 'snakes' ? 'snakes' : 'ludo';
       const activeColors = getActiveColorsForCount(maxPlayers) as PlayerColor[];
       const seatToken = genToken();
 
@@ -552,13 +590,18 @@ export class P2PRoomClient {
       this.hostedRoom = {
         code,
         mode,
+        gameType,
         roomType,
         themeId: String(payload?.themeId || 'classic').toLowerCase(),
         maxPlayers,
         status: 'waiting',
         activeColors,
         players: [hostPlayer],
-        tokens: createInitialTokens(activeColors) as unknown as Record<PlayerColor, number[]>,
+        tokens: (
+          gameType === 'snakes'
+            ? createInitialSnakeTokens(activeColors)
+            : createInitialTokens(activeColors)
+        ) as unknown as Record<PlayerColor, number[]>,
         turnColor: activeColors[0],
         phase: 'ROLL',
         diceValue: null,

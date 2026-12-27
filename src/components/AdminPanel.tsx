@@ -48,6 +48,7 @@ import type { PlayerColor, StepAnimationState } from '../types/game';
 import { soundEngine } from '../utils/soundEngine';
 import { AvatarDisplay } from './AvatarDisplay';
 import { LudoBoard } from './LudoBoard';
+import { SnakesBoard } from './SnakesBoard';
 
 const SPECTATOR_ICE_SERVERS: RTCConfiguration = {
   iceServers: [
@@ -105,6 +106,7 @@ type AdminTab =
   | 'themes'
   | 'music'
   | 'rooms'
+  | 'tournaments'
   | 'reports'
   | 'feedback'
   | 'staff_chat'
@@ -220,6 +222,23 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
   const [roomsSubView, setRoomsSubView] = useState<'live' | 'completed'>('live');
   const [roomsFilter, setRoomsFilter] = useState<'all' | 'video' | 'online' | 'friends'>('all');
   const [completedMatches, setCompletedMatches] = useState<any[]>([]);
+  const [tournaments, setTournaments] = useState<any[]>([]);
+  const [tForm, setTForm] = useState({
+    name: '',
+    format: 'daily',
+    gameType: 'ludo',
+    maxPlayers: 16,
+    entryType: 'free',
+    entryFee: 500,
+    winRule: 'winner',
+    inviteCode: '',
+    firstCoins: 3000,
+    secondCoins: 1500,
+    thirdCoins: 750,
+    firstBadge: 'Royal Champion',
+    goldenDice: true,
+  });
+  const [tReasonById, setTReasonById] = useState<Record<string, string>>({});
   const [spectateCode, setSpectateCode] = useState<string | null>(null);
   const [spectateRoom, setSpectateRoom] = useState<any | null>(null);
   const [spectateStatus, setSpectateStatus] = useState<string | null>(null);
@@ -387,10 +406,13 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
     } else if (activeTab === 'rooms') {
       const res = await apiFetch('/api/admin/rooms');
       if (res.ok) setRooms(res.rooms || []);
-      if (isOwner) {
+      if (isOwner || admin.role === 'admin') {
         const mRes = await apiFetch('/api/admin/matches');
         if (mRes.ok) setCompletedMatches(mRes.matches || []);
       }
+    } else if (activeTab === 'tournaments' && (isOwner || admin.role === 'admin')) {
+      const res = await apiFetch('/api/admin/tournaments');
+      if (res.ok) setTournaments(res.tournaments || []);
     } else if (activeTab === 'reports') {
       const res = await apiFetch('/api/admin/reports');
       if (res.ok) setReports(res.reports || []);
@@ -1066,6 +1088,7 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
     { id: 'avatars', label: 'Avatar Management', icon: <Sparkles className="w-4 h-4" />, visible: canManageAvatars },
     { id: 'themes', label: 'Theme Management', icon: <Palette className="w-4 h-4" /> },
     { id: 'rooms', label: 'Active Rooms', icon: <Activity className="w-4 h-4" />, visible: canViewRooms },
+    { id: 'tournaments', label: 'Tournaments', icon: <Crown className="w-4 h-4" />, visible: isOwner || isNormalAdmin },
     { id: 'video', label: 'Video & Voice', icon: <Video className="w-4 h-4" />, ownerOnly: true },
     { id: 'economy', label: 'Game Economy', icon: <Coins className="w-4 h-4" />, visible: canManageEconomy },
     { id: 'settings', label: 'Game Settings', icon: <Settings className="w-4 h-4" />, visible: isOwner || canManageAnnouncement },
@@ -2997,7 +3020,7 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
             <div className="space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex flex-wrap items-center gap-2">
-                  {isOwner && (
+                  {(isOwner || isNormalAdmin) && (
                     <div className="flex rounded-xl overflow-hidden border border-purple-500/35 bg-[#0c0e1a]">
                       <button
                         type="button"
@@ -3164,8 +3187,8 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
                 );
               })()}
 
-              {/* SUPER ADMIN ONLY: Completed Match History */}
-              {isOwner && roomsSubView === 'completed' && (() => {
+              {/* ADMIN & SUPER ADMIN: Completed Match History with Delete Controls */}
+              {(isOwner || isNormalAdmin) && roomsSubView === 'completed' && (() => {
                 const filteredMatches = completedMatches.filter((m) => {
                   if (roomsFilter === 'video') return m.roomType === 'video';
                   if (roomsFilter === 'online' || roomsFilter === 'friends') return m.mode === roomsFilter;
@@ -3181,36 +3204,71 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
                 }
 
                 return (
-                  <div className="grid md:grid-cols-2 gap-4">
-                    {filteredMatches.map((m) => {
-                      const winner = (m.players || []).find((p: any) => p.rank === 1) || m.players?.[0];
-                      const mins = Math.floor((m.durationMs || 0) / 60000);
-                      const secs = Math.floor(((m.durationMs || 0) % 60000) / 1000);
-                      return (
-                        <div key={m.id} className="rounded-2xl bg-[#0c0e1a] border border-amber-400/25 p-4 space-y-3">
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <span className="font-display text-base font-extrabold text-amber-300 tracking-wider">
-                                {m.roomCode}
-                              </span>
-                              <span className="px-2 py-0.5 rounded-full bg-purple-500/20 text-purple-200 text-[10px] font-bold uppercase">
-                                {m.mode}
-                              </span>
-                              {m.roomType === 'video' && (
-                                <span className="px-2 py-0.5 rounded-full bg-sky-500/25 border border-sky-400/40 text-sky-200 text-[10px] font-extrabold uppercase">
-                                  VIDEO CALL 📹
+                  <div className="space-y-3">
+                    <div className="flex justify-end">
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          if (!window.confirm('Delete ALL completed match history records?')) return;
+                          const res = await apiFetch('/api/admin/matches', { method: 'DELETE' });
+                          if (res.ok) {
+                            showNotice(`Deleted ${res.removed || 0} match records`);
+                            loadTabData();
+                          }
+                        }}
+                        className="px-3.5 py-2 rounded-xl bg-red-600/80 hover:bg-red-500 text-white text-xs font-extrabold flex items-center gap-1.5"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" /> Delete All Match History
+                      </button>
+                    </div>
+                    <div className="grid md:grid-cols-2 gap-4">
+                      {filteredMatches.map((m) => {
+                        const winner = (m.players || []).find((p: any) => p.rank === 1) || m.players?.[0];
+                        const mins = Math.floor((m.durationMs || 0) / 60000);
+                        const secs = Math.floor(((m.durationMs || 0) % 60000) / 1000);
+                        return (
+                          <div key={m.id} className="rounded-2xl bg-[#0c0e1a] border border-amber-400/25 p-4 space-y-3">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="font-display text-base font-extrabold text-amber-300 tracking-wider">
+                                  {m.roomCode}
                                 </span>
-                              )}
-                            </div>
+                                <span className="px-2 py-0.5 rounded-full bg-purple-500/20 text-purple-200 text-[10px] font-bold uppercase">
+                                  {m.mode} • {m.gameType === 'snakes' ? 'Snakes' : 'Ludo'}
+                                </span>
+                                {m.roomType === 'video' && (
+                                  <span className="px-2 py-0.5 rounded-full bg-sky-500/25 border border-sky-400/40 text-sky-200 text-[10px] font-extrabold uppercase">
+                                    VIDEO CALL 📹
+                                  </span>
+                                )}
+                              </div>
 
-                            <button
-                              type="button"
-                              onClick={() => setCompletedDetailMatch(m)}
-                              className="px-3 py-1.5 rounded-xl bg-amber-400/20 hover:bg-amber-400/30 border border-amber-300/40 text-amber-200 text-xs font-extrabold flex items-center gap-1"
-                            >
-                              <Eye className="w-3.5 h-3.5" /> View Final Board
-                            </button>
-                          </div>
+                              <div className="flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => setCompletedDetailMatch(m)}
+                                  className="px-2.5 py-1.5 rounded-xl bg-amber-400/20 hover:bg-amber-400/30 border border-amber-300/40 text-amber-200 text-xs font-extrabold flex items-center gap-1"
+                                >
+                                  <Eye className="w-3.5 h-3.5" /> Details
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    const r = await apiFetch(`/api/admin/matches/${encodeURIComponent(m.id)}`, {
+                                      method: 'DELETE',
+                                    });
+                                    if (r.ok) {
+                                      showNotice(`Deleted match ${m.roomCode}`);
+                                      loadTabData();
+                                    }
+                                  }}
+                                  className="p-1.5 rounded-xl bg-red-500/20 hover:bg-red-500/35 border border-red-400/40 text-red-300"
+                                  title="Delete this match history record"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            </div>
 
                           <div className="text-[11px] text-slate-400 flex flex-wrap items-center gap-2">
                             <span>Finished: {new Date(m.finishedAt).toLocaleString()}</span>
@@ -3239,10 +3297,11 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
                                 </span>
                               </div>
                             ))}
+                            </div>
                           </div>
-                        </div>
-                      );
-                    })}
+                        );
+                      })}
+                    </div>
                   </div>
                 );
               })()}
@@ -3357,19 +3416,31 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
                             )}
                           </div>
 
-                          <LudoBoard
-                            activeColors={(spectateRoom.activeColors || ['red', 'green', 'yellow', 'blue']) as PlayerColor[]}
-                            tokens={spectateRoom.tokens || { red: [-1, -1, -1, -1], green: [-1, -1, -1, -1], yellow: [-1, -1, -1, -1], blue: [-1, -1, -1, -1] }}
-                            turnColor={(spectateRoom.turnColor || 'blue') as PlayerColor}
-                            movableTokenIds={[]}
-                            canSelectToken={false}
-                            onSelectToken={() => {}}
-                            stepAnim={spectateStepAnim}
-                            captureFlashCell={null}
-                            themeId={spectateRoom.themeId || 'classic'}
-                            themeConfig={spectateRoom.themeConfig || null}
-                            rotationDeg={0}
-                          />
+                          {spectateRoom.gameType === 'snakes' ? (
+                            <SnakesBoard
+                              activeColors={(spectateRoom.activeColors || ['red', 'green', 'yellow', 'blue']) as PlayerColor[]}
+                              tokens={spectateRoom.tokens || { red: [0], green: [0], yellow: [0], blue: [0] }}
+                              turnColor={(spectateRoom.turnColor || 'blue') as PlayerColor}
+                              movableTokenIds={[]}
+                              canSelectToken={false}
+                              onSelectToken={() => {}}
+                              stepAnim={spectateStepAnim}
+                            />
+                          ) : (
+                            <LudoBoard
+                              activeColors={(spectateRoom.activeColors || ['red', 'green', 'yellow', 'blue']) as PlayerColor[]}
+                              tokens={spectateRoom.tokens || { red: [-1, -1, -1, -1], green: [-1, -1, -1, -1], yellow: [-1, -1, -1, -1], blue: [-1, -1, -1, -1] }}
+                              turnColor={(spectateRoom.turnColor || 'blue') as PlayerColor}
+                              movableTokenIds={[]}
+                              canSelectToken={false}
+                              onSelectToken={() => {}}
+                              stepAnim={spectateStepAnim}
+                              captureFlashCell={null}
+                              themeId={spectateRoom.themeId || 'classic'}
+                              themeConfig={spectateRoom.themeConfig || null}
+                              rotationDeg={0}
+                            />
+                          )}
                         </div>
 
                         {/* Players & Live Chat Panel */}
@@ -3486,7 +3557,7 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
               )}
 
               {/* SUPER ADMIN COMPLETED MATCH SNAPSHOT MODAL */}
-              {isOwner && completedDetailMatch && (
+              {(isOwner || isNormalAdmin) && completedDetailMatch && (
                 <div className="fixed inset-0 z-50 bg-slate-950/90 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4 overflow-y-auto">
                   <div className="w-full max-w-3xl rounded-3xl bg-[#0c0e1a] border border-amber-400/45 p-4 sm:p-5 space-y-4 my-auto">
                     <div className="flex items-center justify-between pb-3 border-b border-white/10">
@@ -3512,17 +3583,29 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
 
                     <div className="grid md:grid-cols-[minmax(0,1fr)_270px] gap-4 items-start">
                       <div className="flex justify-center bg-[#06070f] rounded-2xl border border-purple-500/25 p-3">
-                        <LudoBoard
-                          activeColors={(completedDetailMatch.activeColors || ['red', 'green', 'yellow', 'blue']) as PlayerColor[]}
-                          tokens={completedDetailMatch.finalTokens || { red: [-1, -1, -1, -1], green: [-1, -1, -1, -1], yellow: [-1, -1, -1, -1], blue: [-1, -1, -1, -1] }}
-                          turnColor={(completedDetailMatch.rankings?.[0] || 'blue') as PlayerColor}
-                          movableTokenIds={[]}
-                          canSelectToken={false}
-                          onSelectToken={() => {}}
-                          stepAnim={null}
-                          themeId={completedDetailMatch.themeId || 'classic'}
-                          rotationDeg={0}
-                        />
+                        {completedDetailMatch.gameType === 'snakes' ? (
+                          <SnakesBoard
+                            activeColors={(completedDetailMatch.activeColors || ['red', 'green', 'yellow', 'blue']) as PlayerColor[]}
+                            tokens={completedDetailMatch.finalTokens || { red: [0], green: [0], yellow: [0], blue: [0] }}
+                            turnColor={(completedDetailMatch.rankings?.[0] || 'blue') as PlayerColor}
+                            movableTokenIds={[]}
+                            canSelectToken={false}
+                            onSelectToken={() => {}}
+                            stepAnim={null}
+                          />
+                        ) : (
+                          <LudoBoard
+                            activeColors={(completedDetailMatch.activeColors || ['red', 'green', 'yellow', 'blue']) as PlayerColor[]}
+                            tokens={completedDetailMatch.finalTokens || { red: [-1, -1, -1, -1], green: [-1, -1, -1, -1], yellow: [-1, -1, -1, -1], blue: [-1, -1, -1, -1] }}
+                            turnColor={(completedDetailMatch.rankings?.[0] || 'blue') as PlayerColor}
+                            movableTokenIds={[]}
+                            canSelectToken={false}
+                            onSelectToken={() => {}}
+                            stepAnim={null}
+                            themeId={completedDetailMatch.themeId || 'classic'}
+                            rotationDeg={0}
+                          />
+                        )}
                       </div>
 
                       <div className="space-y-3">
@@ -3571,6 +3654,367 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
                   </div>
                 </div>
               )}
+            </div>
+          )}
+
+          {/* ---------------- TOURNAMENTS CONTROL CENTER ---------------- */}
+          {activeTab === 'tournaments' && (isOwner || isNormalAdmin) && (
+            <div className="space-y-5">
+              {/* Create Tournament Card */}
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  const res = await apiFetch('/api/admin/tournaments', {
+                    method: 'POST',
+                    body: JSON.stringify({
+                      name: tForm.name,
+                      format: tForm.format,
+                      gameType: tForm.gameType,
+                      maxPlayers: Number(tForm.maxPlayers),
+                      entryFee: tForm.entryType === 'free' ? 0 : Number(tForm.entryFee),
+                      winRule: tForm.winRule,
+                      inviteCode: tForm.inviteCode.trim() || null,
+                      firstCoins: Number(tForm.firstCoins),
+                      secondCoins: Number(tForm.secondCoins),
+                      thirdCoins: Number(tForm.thirdCoins),
+                      firstBadge: tForm.firstBadge || 'Royal Champion',
+                      goldenDice: Boolean(tForm.goldenDice),
+                    }),
+                  });
+                  if (res.ok) {
+                    showNotice(`Created tournament: ${res.tournament?.name}`);
+                    setTForm((prev) => ({ ...prev, name: '', inviteCode: '' }));
+                    loadTabData();
+                  } else {
+                    showNotice(res.error || 'Failed to create tournament');
+                  }
+                }}
+                className="rounded-2xl bg-[#0c0e1a] border border-purple-500/35 p-4 space-y-3"
+              >
+                <div className="flex items-center justify-between">
+                  <h3 className="font-display text-lg font-extrabold text-amber-300 flex items-center gap-2">
+                    <Crown className="w-5 h-5" /> Create Tournament
+                  </h3>
+                  <span className="text-[11px] text-slate-400">
+                    Prizes &amp; win rules lock once registration starts
+                  </span>
+                </div>
+
+                <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-2.5 text-xs">
+                  <input
+                    required
+                    value={tForm.name}
+                    onChange={(e) => setTForm({ ...tForm, name: e.target.value })}
+                    placeholder="Tournament Name (e.g. Sunday Royal Cup)"
+                    className="sm:col-span-2 px-3 py-2 rounded-xl bg-slate-950 border border-purple-500/35 text-white font-bold"
+                  />
+                  <select
+                    value={tForm.format}
+                    onChange={(e) => setTForm({ ...tForm, format: e.target.value })}
+                    className="px-3 py-2 rounded-xl bg-slate-950 border border-purple-500/35 text-white font-bold"
+                  >
+                    <option value="daily">Daily Tournament</option>
+                    <option value="knockout">Knockout Cup</option>
+                    <option value="weekly">Weekly Championship</option>
+                    <option value="friends">Friends Private Cup</option>
+                  </select>
+                  <select
+                    value={tForm.gameType}
+                    onChange={(e) => setTForm({ ...tForm, gameType: e.target.value })}
+                    className="px-3 py-2 rounded-xl bg-slate-950 border border-purple-500/35 text-white font-bold"
+                  >
+                    <option value="ludo">Classic Ludo</option>
+                    <option value="snakes">Snakes &amp; Ladders</option>
+                  </select>
+                  <select
+                    value={tForm.maxPlayers}
+                    onChange={(e) => setTForm({ ...tForm, maxPlayers: Number(e.target.value) })}
+                    className="px-3 py-2 rounded-xl bg-slate-950 border border-purple-500/35 text-white font-bold"
+                  >
+                    {[8, 16, 32, 64].map((sz) => (
+                      <option key={sz} value={sz}>{sz} Players</option>
+                    ))}
+                  </select>
+                  <select
+                    value={tForm.entryType}
+                    onChange={(e) => setTForm({ ...tForm, entryType: e.target.value })}
+                    className="px-3 py-2 rounded-xl bg-slate-950 border border-purple-500/35 text-white font-bold"
+                  >
+                    <option value="free">Free Entry</option>
+                    <option value="coins">Coins Entry Fee</option>
+                  </select>
+                  {tForm.entryType === 'coins' && (
+                    <input
+                      type="number"
+                      min={100}
+                      value={tForm.entryFee}
+                      onChange={(e) => setTForm({ ...tForm, entryFee: Number(e.target.value) })}
+                      placeholder="Entry Coins"
+                      className="px-3 py-2 rounded-xl bg-slate-950 border border-purple-500/35 text-white font-bold"
+                    />
+                  )}
+                  <select
+                    value={tForm.winRule}
+                    onChange={(e) => setTForm({ ...tForm, winRule: e.target.value })}
+                    className="px-3 py-2 rounded-xl bg-slate-950 border border-purple-500/35 text-white font-bold"
+                  >
+                    <option value="winner">Match Winner Advances</option>
+                    <option value="most_cuts">Highest Cork Cuts Wins</option>
+                    <option value="fastest_home">Fastest Home Finish</option>
+                    <option value="highest_points">Highest Points</option>
+                  </select>
+                  {tForm.format === 'friends' && (
+                    <input
+                      value={tForm.inviteCode}
+                      onChange={(e) => setTForm({ ...tForm, inviteCode: e.target.value.toUpperCase() })}
+                      placeholder="Invite Code (Optional)"
+                      className="px-3 py-2 rounded-xl bg-slate-950 border border-purple-500/35 text-white font-bold uppercase"
+                    />
+                  )}
+                </div>
+
+                <div className="grid sm:grid-cols-4 gap-2.5 text-xs pt-1">
+                  <label className="space-y-1">
+                    <span className="text-[11px] text-amber-300 font-bold">1st Place Coins</span>
+                    <input
+                      type="number"
+                      value={tForm.firstCoins}
+                      onChange={(e) => setTForm({ ...tForm, firstCoins: Number(e.target.value) })}
+                      className="w-full px-3 py-1.5 rounded-xl bg-slate-950 border border-amber-400/40 text-white font-bold"
+                    />
+                  </label>
+                  <label className="space-y-1">
+                    <span className="text-[11px] text-slate-300 font-bold">2nd Place Coins</span>
+                    <input
+                      type="number"
+                      value={tForm.secondCoins}
+                      onChange={(e) => setTForm({ ...tForm, secondCoins: Number(e.target.value) })}
+                      className="w-full px-3 py-1.5 rounded-xl bg-slate-950 border border-slate-600 text-white font-bold"
+                    />
+                  </label>
+                  <label className="space-y-1">
+                    <span className="text-[11px] text-amber-600 font-bold">3rd Place Coins</span>
+                    <input
+                      type="number"
+                      value={tForm.thirdCoins}
+                      onChange={(e) => setTForm({ ...tForm, thirdCoins: Number(e.target.value) })}
+                      className="w-full px-3 py-1.5 rounded-xl bg-slate-950 border border-amber-700/60 text-white font-bold"
+                    />
+                  </label>
+                  <div className="flex items-end">
+                    <button
+                      type="submit"
+                      className="w-full py-2.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-extrabold text-xs shadow"
+                    >
+                      Launch Tournament
+                    </button>
+                  </div>
+                </div>
+              </form>
+
+              {/* Tournaments List & Controls */}
+              <div className="space-y-3">
+                {tournaments.length === 0 ? (
+                  <div className="rounded-2xl bg-[#0c0e1a] border border-purple-500/25 p-8 text-center text-sm text-slate-400">
+                    No tournaments created yet. Create a Daily, Knockout, or Snakes Cup above!
+                  </div>
+                ) : (
+                  tournaments.map((t) => (
+                    <div key={t.id} className="rounded-2xl bg-[#0c0e1a] border border-purple-500/35 p-4 space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="font-display text-base font-extrabold text-amber-300">{t.name}</span>
+                            <span className="px-2 py-0.5 rounded-full bg-purple-500/25 text-purple-200 text-[10px] font-bold uppercase">
+                              {t.format} • {t.gameType} • {t.maxPlayers}P
+                            </span>
+                            <span className="px-2 py-0.5 rounded-full bg-sky-500/20 text-sky-200 text-[10px] font-extrabold uppercase">
+                              {t.status}
+                            </span>
+                            {t.inviteCode && (
+                              <span className="px-2 py-0.5 rounded-full bg-amber-400/20 text-amber-200 text-[10px] font-bold">
+                                Code: {t.inviteCode}
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-[11px] text-slate-400 mt-0.5">
+                            Players: {t.participants?.length || 0}/{t.maxPlayers} • Rule: {t.winRule} • Entry:{' '}
+                            {t.entryType === 'free' ? 'Free' : `🪙 ${t.entryFee}`}
+                          </p>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {(t.status === 'upcoming' || t.status === 'paused') && (
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                const r = await apiFetch(`/api/admin/tournaments/${encodeURIComponent(t.id)}/action`, {
+                                  method: 'POST',
+                                  body: JSON.stringify({
+                                    action: t.status === 'paused' ? 'resume' : 'start',
+                                    reason: tReasonById[t.id] || 'Started by admin',
+                                  }),
+                                });
+                                if (r.ok) {
+                                  showNotice(`${t.name} started!`);
+                                  loadTabData();
+                                } else {
+                                  showNotice(r.error || 'Cannot start');
+                                }
+                              }}
+                              className="px-3 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-xs"
+                            >
+                              {t.status === 'paused' ? 'Resume' : 'Start Now'}
+                            </button>
+                          )}
+                          {t.status === 'live' && (
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                const r = await apiFetch(`/api/admin/tournaments/${encodeURIComponent(t.id)}/action`, {
+                                  method: 'POST',
+                                  body: JSON.stringify({ action: 'pause', reason: tReasonById[t.id] || 'Paused by admin' }),
+                                });
+                                if (r.ok) {
+                                  showNotice(`${t.name} paused`);
+                                  loadTabData();
+                                }
+                              }}
+                              className="px-3 py-1.5 rounded-xl bg-amber-500 text-slate-950 font-extrabold text-xs"
+                            >
+                              Pause
+                            </button>
+                          )}
+                          {t.status === 'completed' && !t.rewardsDistributed && (
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                const r = await apiFetch(`/api/admin/tournaments/${encodeURIComponent(t.id)}/action`, {
+                                  method: 'POST',
+                                  body: JSON.stringify({ action: 'distribute_rewards' }),
+                                });
+                                if (r.ok) {
+                                  showNotice('Rewards distributed!');
+                                  loadTabData();
+                                }
+                              }}
+                              className="px-3 py-1.5 rounded-xl bg-yellow-400 text-slate-950 font-extrabold text-xs"
+                            >
+                              Approve &amp; Distribute Rewards
+                            </button>
+                          )}
+                          {t.status !== 'cancelled' && t.status !== 'completed' && (
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                const r = await apiFetch(`/api/admin/tournaments/${encodeURIComponent(t.id)}/action`, {
+                                  method: 'POST',
+                                  body: JSON.stringify({
+                                    action: 'cancel',
+                                    reason: tReasonById[t.id] || 'Cancelled by admin',
+                                  }),
+                                });
+                                if (r.ok) {
+                                  showNotice(`${t.name} cancelled & refunded`);
+                                  loadTabData();
+                                }
+                              }}
+                              className="px-3 py-1.5 rounded-xl bg-rose-600/80 text-white font-bold text-xs"
+                            >
+                              Cancel
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              const r = await apiFetch(`/api/admin/tournaments/${encodeURIComponent(t.id)}`, {
+                                method: 'DELETE',
+                              });
+                              if (r.ok) {
+                                showNotice('Tournament deleted');
+                                loadTabData();
+                              }
+                            }}
+                            className="p-1.5 rounded-xl bg-red-500/20 text-red-300 border border-red-400/30"
+                            title="Delete tournament record"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Recorded Admin Reason Input */}
+                      <input
+                        value={tReasonById[t.id] || ''}
+                        onChange={(e) => setTReasonById((prev) => ({ ...prev, [t.id]: e.target.value }))}
+                        placeholder="Optional recorded audit reason for DQ / Resolve / Cancel..."
+                        className="w-full px-3 py-1.5 rounded-xl bg-slate-950 border border-purple-500/25 text-xs text-slate-200"
+                      />
+
+                      {/* Live Matches & Result Verification */}
+                      {t.matches && t.matches.length > 0 && (
+                        <div className="space-y-1.5">
+                          <div className="text-[11px] font-bold uppercase text-sky-300">Bracket Matches</div>
+                          <div className="grid sm:grid-cols-2 gap-2">
+                            {t.matches.map((m: any) => (
+                              <div
+                                key={m.id}
+                                className="rounded-xl bg-slate-950/90 border border-purple-500/25 p-2.5 text-xs space-y-1.5"
+                              >
+                                <div className="flex items-center justify-between">
+                                  <span className="font-extrabold text-amber-300">{m.roundLabel}</span>
+                                  <span className="text-[10px] uppercase font-bold text-slate-400">{m.status}</span>
+                                </div>
+                                <div className="flex flex-wrap gap-1.5">
+                                  {m.playerIds.map((pid: string) => {
+                                    const pName =
+                                      (t.participants || []).find((p: any) => p.playerId === pid)?.name || pid;
+                                    return (
+                                      <button
+                                        key={pid}
+                                        type="button"
+                                        disabled={m.status === 'completed'}
+                                        onClick={async () => {
+                                          if (m.status === 'completed') return;
+                                          const reason = tReasonById[t.id] || 'Verified by admin';
+                                          const r = await apiFetch(
+                                            `/api/admin/tournaments/${encodeURIComponent(t.id)}/action`,
+                                            {
+                                              method: 'POST',
+                                              body: JSON.stringify({
+                                                action: 'resolve_match',
+                                                matchId: m.id,
+                                                winnerId: pid,
+                                                reason,
+                                              }),
+                                            }
+                                          );
+                                          if (r.ok) {
+                                            showNotice(`Resolved winner: ${pName}`);
+                                            loadTabData();
+                                          }
+                                        }}
+                                        className={`px-2 py-1 rounded-lg border text-[11px] font-bold ${
+                                          m.winnerId === pid
+                                            ? 'bg-emerald-500/25 border-emerald-400 text-emerald-200'
+                                            : 'bg-white/5 border-white/10 text-slate-200 hover:border-amber-300'
+                                        }`}
+                                        title={m.status === 'completed' ? 'Completed' : 'Click to mark as verified winner'}
+                                      >
+                                        {pName} {m.winnerId === pid ? '👑' : ''}
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  ))
+                )}
+              </div>
             </div>
           )}
 

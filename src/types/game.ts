@@ -1,4 +1,14 @@
-export type PlayerColor = 'blue' | 'red' | 'green' | 'yellow';
+export type PlayerColor =
+  | 'blue'
+  | 'red'
+  | 'green'
+  | 'yellow'
+  | 'purple'
+  | 'orange'
+  | 'pink'
+  | 'cyan';
+
+export type GameType = 'ludo' | 'snakes';
 
 export interface PlayerInfo {
   playerId: string;
@@ -15,6 +25,8 @@ export interface PlayerInfo {
   isSpeaking: boolean;
   isCameraOn?: boolean;
   missedTurns?: number;
+  stakeCoins?: number;
+  cuts?: number;
 }
 
 export interface ChatMessage {
@@ -42,7 +54,14 @@ export interface GiftEvent {
 export interface RoomState {
   code: string;
   mode: 'online' | 'friends' | 'computer' | 'passplay';
+  gameType?: GameType;
   roomType?: 'standard' | 'video';
+  challengeMode?: boolean;
+  totalPot?: number;
+  stakes?: Record<string, number>;
+  tournamentId?: string | null;
+  tournamentMatchId?: string | null;
+  winRule?: string | null;
   themeId?: string;
   themeConfig?: {
     id: string;

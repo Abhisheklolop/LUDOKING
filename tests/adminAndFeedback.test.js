@@ -723,10 +723,15 @@ test('Normal Admin strict RBAC, Player Feedback workflow, and Super Admin Image 
     });
     assert.equal(modLiveAttempt.status, 403);
 
+    const modMatchesAttempt = await fetch(`${SERVER_URL}/api/admin/matches`, {
+      headers: { Authorization: `Bearer ${modLogin.token}` },
+    });
+    assert.equal(modMatchesAttempt.status, 403);
+
     const adminMatchesAttempt = await fetch(`${SERVER_URL}/api/admin/matches`, {
       headers: { Authorization: `Bearer ${adminToken}` },
     });
-    assert.equal(adminMatchesAttempt.status, 403);
+    assert.equal(adminMatchesAttempt.status, 200);
 
     const ownerLiveSnap = await (
       await fetch(`${SERVER_URL}/api/admin/rooms/${roomCreated.room.code}/live`, {

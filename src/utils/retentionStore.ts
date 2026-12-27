@@ -20,6 +20,10 @@ export interface PlayerProfile {
   sixesRolled: number;
   winStreak: number;
   bestStreak: number;
+  trophies?: number;
+  badges?: string[];
+  championTitleUntil?: number | null;
+  goldenDiceUnlocked?: boolean;
   dailyClaimDay: number;
   lastDailyClaimDate: string | null;
   lastSpinDate: string | null;
@@ -169,6 +173,10 @@ export function loadProfile(): PlayerProfile {
         sixesRolled: parsed.sixesRolled || 0,
         winStreak: parsed.winStreak || 0,
         bestStreak: parsed.bestStreak || 0,
+        trophies: parsed.trophies || 0,
+        badges: Array.isArray(parsed.badges) ? parsed.badges : [],
+        championTitleUntil: typeof parsed.championTitleUntil === 'number' ? parsed.championTitleUntil : null,
+        goldenDiceUnlocked: Boolean(parsed.goldenDiceUnlocked),
         dailyClaimDay: parsed.dailyClaimDay || 0,
         lastDailyClaimDate: parsed.lastDailyClaimDate || null,
         lastSpinDate: parsed.lastSpinDate || null,
@@ -210,6 +218,10 @@ export function loadProfile(): PlayerProfile {
     sixesRolled: 0,
     winStreak: 0,
     bestStreak: 0,
+    trophies: 0,
+    badges: [],
+    championTitleUntil: null,
+    goldenDiceUnlocked: false,
     dailyClaimDay: 0,
     lastDailyClaimDate: null,
     lastSpinDate: null,

@@ -6,12 +6,13 @@ import {
   STAR_TRACK_INDICES,
   START_TRACK_COLORS,
   YARD_SLOTS,
+  getBoardMetrics,
   getTokenGridPos,
 } from '../../shared/ludoCore.js';
 import type { PlayerColor, StepAnimationState } from '../types/game';
 import { getArenaThemeVisuals } from '../utils/themeStyles';
 
-const ILLUSTRATED_YARD_SLOTS: Record<PlayerColor, Array<[number, number]>> = {
+const ILLUSTRATED_YARD_SLOTS: Partial<Record<PlayerColor, Array<[number, number]>>> = {
   red: [
     [1.95, 1.95],
     [1.95, 4.05],
@@ -174,24 +175,100 @@ interface LudoBoardProps {
   captureFlashCell?: { row: number; col: number; key: number } | null;
   themeId: string;
   themeConfig?: { customBackdrop?: string; borderColor?: string; frameColor?: string } | null;
-  rotationDeg?: 0 | 90 | 180 | 270;
+  rotationDeg?: number;
+  boardMaxWidth?: string;
 }
+
+function getRadialGeometry(armCount: number) {
+  const rInner = armCount === 8 ? 17.5 : 15;
+  const rOuter = 45.5;
+  const stepDist = (rOuter - rInner) / 5.2;
+  const laneW = armCount === 8 ? 3.2 : 4.0;
+  const cellR = laneW * 0.48;
+
+  const armUnit = (armIdx: number) => {
+    const theta = (((armIdx * 360) / armCount - 90) * Math.PI) / 180;
+    const ux = Math.cos(theta);
+    const uy = Math.sin(theta);
+    // clockwise perpendicular (right side when facing outward)
+    const vx = -uy;
+    const vy = ux;
+    return { theta, ux, uy, vx, vy };
+  };
+
+  const armCellXY = (armIdx: number, step: number, colOffset: number) => {
+    const { ux, uy, vx, vy } = armUnit(armIdx);
+    const r = rInner + step * stepDist;
+    const lat = colOffset * laneW;
+    return {
+      x: 50 + ux * r + vx * lat,
+      y: 50 + uy * r + vy * lat,
+    };
+  };
+
+  const trackCellXY = (trackIdx: number) => {
+    const arm = Math.floor(trackIdx / 13) % armCount;
+    const localIdx = trackIdx % 13;
+    if (localIdx <= 4) {
+      return armCellXY(arm, 4 - localIdx, 1);
+    }
+    const nextArm = (arm + 1) % armCount;
+    if (localIdx <= 10) {
+      return armCellXY(nextArm, localIdx - 5, -1);
+    }
+    if (localIdx === 11) {
+      return armCellXY(nextArm, 5, 0);
+    }
+    return armCellXY(nextArm, 5, 1);
+  };
+
+  const yardCenterXY = (armIdx: number) => {
+    const midAngle = (((((armIdx + 0.5) * 360) / armCount) - 90) * Math.PI) / 180;
+    const dist = armCount === 8 ? 35.5 : 34.5;
+    return {
+      x: 50 + Math.cos(midAngle) * dist,
+      y: 50 + Math.sin(midAngle) * dist,
+    };
+  };
+
+  const yardSlotXY = (armIdx: number, slotIdx: number) => {
+    const c = yardCenterXY(armIdx);
+    const spread = armCount === 8 ? 2.1 : 2.6;
+    const dx = slotIdx % 2 === 0 ? -spread : spread;
+    const dy = slotIdx < 2 ? -spread : spread;
+    return { x: c.x + dx, y: c.y + dy };
+  };
+
+  return {
+    rInner,
+    rOuter,
+    laneW,
+    cellR,
+    armUnit,
+    armCellXY,
+    trackCellXY,
+    yardCenterXY,
+    yardSlotXY,
+  };
+}
+
+type ClassicColor = 'red' | 'green' | 'yellow' | 'blue';
 
 function getCellType(r: number, c: number) {
   // Home yards
-  if (r < 6 && c < 6) return { kind: 'yard', color: 'red' as PlayerColor };
-  if (r < 6 && c > 8) return { kind: 'yard', color: 'green' as PlayerColor };
-  if (r > 8 && c > 8) return { kind: 'yard', color: 'yellow' as PlayerColor };
-  if (r > 8 && c < 6) return { kind: 'yard', color: 'blue' as PlayerColor };
+  if (r < 6 && c < 6) return { kind: 'yard', color: 'red' as ClassicColor };
+  if (r < 6 && c > 8) return { kind: 'yard', color: 'green' as ClassicColor };
+  if (r > 8 && c > 8) return { kind: 'yard', color: 'yellow' as ClassicColor };
+  if (r > 8 && c < 6) return { kind: 'yard', color: 'blue' as ClassicColor };
 
   // Center 3x3
   if (r >= 6 && r <= 8 && c >= 6 && c <= 8) return { kind: 'center' };
 
   // Home stretches
-  if (r === 7 && c >= 1 && c <= 5) return { kind: 'stretch', color: 'red' as PlayerColor };
-  if (c === 7 && r >= 1 && r <= 5) return { kind: 'stretch', color: 'green' as PlayerColor };
-  if (r === 7 && c >= 9 && c <= 13) return { kind: 'stretch', color: 'yellow' as PlayerColor };
-  if (c === 7 && r >= 9 && r <= 13) return { kind: 'stretch', color: 'blue' as PlayerColor };
+  if (r === 7 && c >= 1 && c <= 5) return { kind: 'stretch', color: 'red' as ClassicColor };
+  if (c === 7 && r >= 1 && r <= 5) return { kind: 'stretch', color: 'green' as ClassicColor };
+  if (r === 7 && c >= 9 && c <= 13) return { kind: 'stretch', color: 'yellow' as ClassicColor };
+  if (c === 7 && r >= 9 && r <= 13) return { kind: 'stretch', color: 'blue' as ClassicColor };
 
   // Check outer track index for starts & stars
   const trackIdx = OUTER_TRACK.findIndex(([tr, tc]) => tr === r && tc === c);
@@ -199,7 +276,7 @@ function getCellType(r: number, c: number) {
     if (START_TRACK_COLORS[trackIdx as keyof typeof START_TRACK_COLORS]) {
       return {
         kind: 'start',
-        color: START_TRACK_COLORS[trackIdx as keyof typeof START_TRACK_COLORS] as PlayerColor,
+        color: START_TRACK_COLORS[trackIdx as keyof typeof START_TRACK_COLORS] as ClassicColor,
       };
     }
     if (STAR_TRACK_INDICES.has(trackIdx)) {
@@ -208,15 +285,15 @@ function getCellType(r: number, c: number) {
   }
 
   // Entry arrows into home stretch
-  if (r === 7 && c === 0) return { kind: 'entry', arrow: '→', color: 'red' as PlayerColor };
-  if (r === 0 && c === 7) return { kind: 'entry', arrow: '↓', color: 'green' as PlayerColor };
-  if (r === 7 && c === 14) return { kind: 'entry', arrow: '←', color: 'yellow' as PlayerColor };
-  if (r === 14 && c === 7) return { kind: 'entry', arrow: '↑', color: 'blue' as PlayerColor };
+  if (r === 7 && c === 0) return { kind: 'entry', arrow: '→', color: 'red' as ClassicColor };
+  if (r === 0 && c === 7) return { kind: 'entry', arrow: '↓', color: 'green' as ClassicColor };
+  if (r === 7 && c === 14) return { kind: 'entry', arrow: '←', color: 'yellow' as ClassicColor };
+  if (r === 14 && c === 7) return { kind: 'entry', arrow: '↑', color: 'blue' as ClassicColor };
 
   return { kind: 'track' };
 }
 
-const START_ARROWS: Record<PlayerColor, string> = {
+const START_ARROWS: Partial<Record<PlayerColor, string>> = {
   red: '→',
   green: '↓',
   yellow: '←',
@@ -248,9 +325,12 @@ const LudoBoardComponent: React.FC<LudoBoardProps> = ({
   themeId,
   themeConfig,
   rotationDeg = 0,
+  boardMaxWidth,
 }) => {
   const visuals = useMemo(() => getArenaThemeVisuals(themeId, themeConfig), [themeId, themeConfig]);
   const isDarkTheme = visuals.isDarkTrack;
+  const boardMetrics = useMemo(() => getBoardMetrics(activeColors), [activeColors]);
+  const isRadialMulti = boardMetrics.armCount > 4;
 
   const classicGridLayer = useMemo(() => {
     if (visuals.boardArtUrl) return null;
@@ -324,8 +404,9 @@ const LudoBoardComponent: React.FC<LudoBoardProps> = ({
     );
   }, [isDarkTheme, visuals]);
 
-  // Compute displayed token positions (applying active step-by-step animation!)
+  // Compute displayed token positions (applying active step-by-step animation!) for 4P boards
   const positionedTokens = useMemo(() => {
+    if (isRadialMulti) return [];
     const items: Array<{
       color: PlayerColor;
       tokenIndex: number;
@@ -349,12 +430,13 @@ const LudoBoardComponent: React.FC<LudoBoardProps> = ({
 
         const basePos = getTokenGridPos(color, i, displayProgress);
         const yardCoords = visuals.yardSlots || ILLUSTRATED_YARD_SLOTS;
+        const customYardPt = (yardCoords as Partial<Record<PlayerColor, Array<[number, number]>>>)[color]?.[i];
         const pos =
-          visuals.boardArtUrl && basePos.zone === 'yard'
+          visuals.boardArtUrl && basePos.zone === 'yard' && customYardPt
             ? {
                 ...basePos,
-                row: yardCoords[color][i][0],
-                col: yardCoords[color][i][1],
+                row: customYardPt[0],
+                col: customYardPt[1],
               }
             : basePos;
         const isMovable = canSelectToken && color === turnColor && movableTokenIds.includes(i);
@@ -402,7 +484,217 @@ const LudoBoardComponent: React.FC<LudoBoardProps> = ({
         scale: group.length >= 3 ? 0.72 : 0.82,
       };
     });
-  }, [activeColors, canSelectToken, movableTokenIds, stepAnim, tokens, turnColor, visuals.boardArtUrl, visuals.yardSlots]);
+  }, [activeColors, canSelectToken, isRadialMulti, movableTokenIds, stepAnim, tokens, turnColor, visuals.boardArtUrl, visuals.yardSlots]);
+
+  const resolvedMaxWidth = boardMaxWidth || 'min(90vw, 440px, calc(100dvh - 265px))';
+
+  // Radial 6-Player & 8-Player Ludo Star Board
+  if (isRadialMulti) {
+    const { armCount, armOrder, trackLength, outerEnd, stretchStart, homeProgress, safeTrackIndices } =
+      boardMetrics;
+    const geom = getRadialGeometry(armCount);
+    const armAngleDeg = 360 / armCount;
+
+    const radialPawns: Array<{
+      color: PlayerColor;
+      tokenIndex: number;
+      x: number;
+      y: number;
+      isAnimating: boolean;
+      isMovable: boolean;
+    }> = [];
+
+    for (const color of activeColors) {
+      const armIdx = Math.max(0, armOrder.indexOf(color as any));
+      const arr = tokens[color] || [-1, -1, -1, -1];
+      for (let i = 0; i < arr.length; i += 1) {
+        const isAnimating = Boolean(stepAnim && stepAnim.color === color && stepAnim.tokenIndex === i);
+        const prog = isAnimating ? stepAnim!.stepPath[stepAnim!.currentStepIdx] : arr[i];
+        let pt = { x: 50, y: 50 };
+        if (prog < 0) {
+          pt = geom.yardSlotXY(armIdx, i);
+        } else if (prog <= outerEnd) {
+          const trackIdx = (armIdx * 13 + prog) % trackLength;
+          pt = geom.trackCellXY(trackIdx);
+        } else if (prog < homeProgress) {
+          const stepIn = 4 - (prog - stretchStart);
+          pt = geom.armCellXY(armIdx, Math.max(0, Math.min(4, stepIn)), 0);
+        } else {
+          const { ux, uy } = geom.armUnit(armIdx);
+          pt = {
+            x: 50 + ux * (geom.rInner * 0.56),
+            y: 50 + uy * (geom.rInner * 0.56),
+          };
+        }
+        const isMovable = canSelectToken && color === turnColor && movableTokenIds.includes(i);
+        radialPawns.push({ color, tokenIndex: i, x: pt.x, y: pt.y, isAnimating, isMovable });
+      }
+    }
+
+    const polygonPoints = armOrder
+      .map((_, idx) => {
+        const ang = (((idx + 0.5) * armAngleDeg - 90) * Math.PI) / 180;
+        return `${50 + Math.cos(ang) * geom.rInner},${50 + Math.sin(ang) * geom.rInner}`;
+      })
+      .join(' ');
+
+    return (
+      <div
+        className={`relative w-full aspect-square shrink-0 rounded-2xl p-1.5 sm:p-2 ${visuals.boardBgClass} shadow-[0_18px_42px_rgba(0,0,0,0.68)] select-none`}
+        style={{ maxWidth: resolvedMaxWidth }}
+      >
+        <div
+          className="relative w-full h-full rounded-xl overflow-hidden border-2 border-slate-800/80 bg-slate-900 transition-transform duration-300"
+          style={{ transform: `rotate(${rotationDeg}deg)` }}
+        >
+          <svg viewBox="0 0 100 100" className="w-full h-full block">
+            {/* Colored Corner Yards */}
+            {armOrder.map((c, armIdx) => {
+              const color = c as PlayerColor;
+              const meta = COLOR_META[color];
+              const yc = geom.yardCenterXY(armIdx);
+              const isTurn = turnColor === color;
+              return (
+                <g key={`ry-${color}`}>
+                  <circle
+                    cx={yc.x}
+                    cy={yc.y}
+                    r={armCount === 8 ? 7.2 : 8.8}
+                    fill={meta.hex}
+                    stroke={isTurn ? '#fde047' : '#0f172a'}
+                    strokeWidth={isTurn ? '1.3' : '0.7'}
+                  />
+                  {[0, 1, 2, 3].map((slotIdx) => {
+                    const sp = geom.yardSlotXY(armIdx, slotIdx);
+                    return (
+                      <circle
+                        key={`ry-s-${slotIdx}`}
+                        cx={sp.x}
+                        cy={sp.y}
+                        r={armCount === 8 ? 1.6 : 1.9}
+                        fill="#ffffff"
+                        stroke={meta.darkHex}
+                        strokeWidth="0.45"
+                      />
+                    );
+                  })}
+                </g>
+              );
+            })}
+
+            {/* Outer Track Squares */}
+            {Array.from({ length: trackLength }, (_, tIdx) => {
+              const pt = geom.trackCellXY(tIdx);
+              const arm = Math.floor(tIdx / 13) % armCount;
+              const isStart = tIdx % 13 === 0;
+              const isStar = safeTrackIndices.has(tIdx) && !isStart;
+              const startColor = COLOR_META[armOrder[arm] as PlayerColor];
+              return (
+                <g key={`rt-${tIdx}`}>
+                  <circle
+                    cx={pt.x}
+                    cy={pt.y}
+                    r={geom.cellR}
+                    fill={isStart ? startColor.hex : isDarkTheme ? '#1e293b' : '#f8fafc'}
+                    stroke="#334155"
+                    strokeWidth="0.38"
+                  />
+                  {isStar && (
+                    <text
+                      x={pt.x}
+                      y={pt.y + 0.9}
+                      textAnchor="middle"
+                      fontSize="2.7"
+                      fill="#f59e0b"
+                      fontWeight="bold"
+                    >
+                      ★
+                    </text>
+                  )}
+                </g>
+              );
+            })}
+
+            {/* Colored Home Stretches */}
+            {armOrder.map((c, armIdx) => {
+              const color = c as PlayerColor;
+              const meta = COLOR_META[color];
+              return [0, 1, 2, 3, 4].map((step) => {
+                const pt = geom.armCellXY(armIdx, step, 0);
+                return (
+                  <circle
+                    key={`rh-${color}-${step}`}
+                    cx={pt.x}
+                    cy={pt.y}
+                    r={geom.cellR}
+                    fill={meta.hex}
+                    stroke="#0f172a"
+                    strokeWidth="0.38"
+                  />
+                );
+              });
+            })}
+
+            {/* Center Goal Polygon + Sector Wedges */}
+            <polygon points={polygonPoints} fill="#0f172a" stroke="#fbbf24" strokeWidth="0.9" />
+            {armOrder.map((c, idx) => {
+              const color = c as PlayerColor;
+              const a1 = (((idx - 0.5) * armAngleDeg - 90) * Math.PI) / 180;
+              const a2 = (((idx + 0.5) * armAngleDeg - 90) * Math.PI) / 180;
+              const p1 = `${50 + Math.cos(a1) * (geom.rInner - 0.6)},${50 + Math.sin(a1) * (geom.rInner - 0.6)}`;
+              const p2 = `${50 + Math.cos(a2) * (geom.rInner - 0.6)},${50 + Math.sin(a2) * (geom.rInner - 0.6)}`;
+              return (
+                <polygon
+                  key={`rw-${color}`}
+                  points={`50,50 ${p1} ${p2}`}
+                  fill={COLOR_META[color].hex}
+                  opacity="0.88"
+                  stroke="#0f172a"
+                  strokeWidth="0.45"
+                />
+              );
+            })}
+            <circle cx="50" cy="50" r="6.2" fill="#fef08a" stroke="#b45309" strokeWidth="0.9" />
+          </svg>
+
+          {/* Consistent Upright Center Crown */}
+          <Crown
+            className="w-5 h-5 text-amber-800 absolute top-1/2 left-1/2 pointer-events-none"
+            style={{ transform: `translate(-50%, -50%) rotate(${-rotationDeg}deg)` }}
+          />
+
+          {/* Pawns */}
+          {radialPawns.map((p) => (
+            <button
+              key={`rp-${p.color}-${p.tokenIndex}`}
+              type="button"
+              disabled={!p.isMovable}
+              onClick={() => {
+                if (p.isMovable) onSelectToken(p.tokenIndex);
+              }}
+              aria-label={`${p.color} cork ${p.tokenIndex + 1}`}
+              style={{
+                top: `${p.y}%`,
+                left: `${p.x}%`,
+                width: armCount === 8 ? '5.4%' : '6.1%',
+                height: armCount === 8 ? '5.4%' : '6.1%',
+                transform: `translate(-50%, -50%) rotate(${-rotationDeg}deg) scale(${p.isAnimating ? 1.24 : 1})`,
+                transition: 'top 120ms linear, left 120ms linear, transform 120ms ease',
+              }}
+              className={`absolute flex items-center justify-center focus:outline-none ${
+                p.isAnimating ? 'z-40' : p.isMovable ? 'z-30 cursor-pointer' : 'z-20 cursor-default'
+              }`}
+            >
+              {p.isMovable && (
+                <span className="absolute -inset-1 rounded-full border-2 border-amber-300 bg-amber-300/35 animate-ping pointer-events-none" />
+              )}
+              {renderThemedPawnSvg(visuals.pawnStyle, p.color)}
+            </button>
+          ))}
+        </div>
+      </div>
+    );
+  }
 
   const inset = visuals.boardInset || { top: 0, right: 0, bottom: 0, left: 0 };
 
@@ -411,7 +703,7 @@ const LudoBoardComponent: React.FC<LudoBoardProps> = ({
       <div
         className={`relative w-full aspect-square shrink-0 rounded-2xl overflow-hidden select-none shadow-[0_18px_42px_rgba(0,0,0,0.72)] ${visuals.boardBgClass}`}
         style={{
-          maxWidth: 'min(90vw, 440px, calc(100dvh - 265px))',
+          maxWidth: resolvedMaxWidth,
         }}
       >
         <div
@@ -471,7 +763,15 @@ const LudoBoardComponent: React.FC<LudoBoardProps> = ({
               </div>
             )}
 
-            {/* All Themed Corks / Tokens (GPU-composited translate3d for zero-jank movement) */}
+            {/* Consistent Upright Center Crown Seal (same across all players!) */}
+          <div
+            className="absolute top-1/2 left-1/2 w-[11%] h-[11%] rounded-full bg-amber-300/95 border-2 border-amber-800 shadow-lg flex items-center justify-center pointer-events-none z-20"
+            style={{ transform: `translate(-50%, -50%) rotate(${-rotationDeg}deg)` }}
+          >
+            <Crown className="w-4 h-4 sm:w-5 sm:h-5 text-amber-900" />
+          </div>
+
+          {/* All Themed Corks / Tokens (GPU-composited translate3d for zero-jank movement) */}
             {positionedTokens.map((t) => {
               const xPct = (t.col + t.offsetCol) * 100;
               const yPct = (t.row + t.offsetRow) * 100;
@@ -533,7 +833,7 @@ const LudoBoardComponent: React.FC<LudoBoardProps> = ({
       className={`relative w-full aspect-square shrink-0 rounded-2xl p-1 sm:p-2 select-none ${visuals.boardFrameClass} ${visuals.boardBgClass}`}
       style={{
         borderColor: visuals.boardBorderColor,
-        maxWidth: 'min(90vw, 440px, calc(100dvh - 265px))',
+        maxWidth: resolvedMaxWidth,
       }}
     >
       <div
@@ -546,10 +846,10 @@ const LudoBoardComponent: React.FC<LudoBoardProps> = ({
         {/* 4 Colored 6x6 Home Yards Overlay */}
         {(
           [
-            { color: 'red' as PlayerColor, style: { top: 0, left: 0 } },
-            { color: 'green' as PlayerColor, style: { top: 0, right: 0 } },
-            { color: 'yellow' as PlayerColor, style: { bottom: 0, right: 0 } },
-            { color: 'blue' as PlayerColor, style: { bottom: 0, left: 0 } },
+            { color: 'red' as ClassicColor, style: { top: 0, left: 0 } },
+            { color: 'green' as ClassicColor, style: { top: 0, right: 0 } },
+            { color: 'yellow' as ClassicColor, style: { bottom: 0, right: 0 } },
+            { color: 'blue' as ClassicColor, style: { bottom: 0, left: 0 } },
           ] as const
         ).map(({ color, style }) => {
           const meta = COLOR_META[color];
@@ -615,8 +915,8 @@ const LudoBoardComponent: React.FC<LudoBoardProps> = ({
         })}
 
         {/* Yard Circle Pads positioned at exact YARD_SLOTS centers */}
-        {(['red', 'green', 'yellow', 'blue'] as PlayerColor[]).map((color) =>
-          YARD_SLOTS[color].map(([r, c], slotIdx) => (
+        {(['red', 'green', 'yellow', 'blue'] as const).map((color) =>
+          YARD_SLOTS[color].map(([r, c]: number[], slotIdx: number) => (
             <div
               key={`pad-${color}-${slotIdx}`}
               className="absolute w-[7.8%] h-[7.8%] -translate-x-1/2 -translate-y-1/2 rounded-full border-2 pointer-events-none shadow-inner"
@@ -709,28 +1009,20 @@ const LudoBoardComponent: React.FC<LudoBoardProps> = ({
             )}
           </svg>
 
-          {(visuals.centerEmblem === 'classic' ||
-            visuals.centerEmblem === 'aztec' ||
-            visuals.centerEmblem === 'aztec-frost') && (
-            <Crown
-              className="w-4 h-4 sm:w-5 sm:h-5 text-amber-700 absolute top-1/2 left-1/2 pointer-events-none"
-              style={{ transform: `translate(-50%, -50%) rotate(${-rotationDeg}deg)` }}
-            />
-          )}
-          {(visuals.centerEmblem === 'crypt-skull' ||
-            visuals.centerEmblem === 'cyber-skull' ||
-            visuals.centerEmblem === 'alpine-crest') && (
-            <Skull
-              className={`w-4 h-4 sm:w-5 sm:h-5 absolute top-1/2 left-1/2 pointer-events-none ${
-                visuals.centerEmblem === 'crypt-skull'
-                  ? 'text-red-400'
-                  : visuals.centerEmblem === 'cyber-skull'
-                    ? 'text-cyan-300'
-                    : 'text-amber-200'
-              }`}
-              style={{ transform: `translate(-50%, -50%) rotate(${-rotationDeg}deg)` }}
-            />
-          )}
+          {/* Consistent Upright Center Crown Emblem (never shifts between players/themes!) */}
+          <div
+            className="absolute top-1/2 left-1/2 w-[54%] h-[54%] rounded-full bg-gradient-to-br from-amber-200 via-amber-300 to-amber-500 border-2 border-amber-800 shadow-md flex items-center justify-center pointer-events-none"
+            style={{ transform: `translate(-50%, -50%) rotate(${-rotationDeg}deg)` }}
+          >
+            <Crown className="w-4 h-4 sm:w-5 sm:h-5 text-amber-900" />
+          </div>
+          {/* Upright HOME seal facing viewer */}
+          <span
+            className="absolute left-1/2 bottom-[2%] text-[7px] font-black tracking-widest uppercase text-white drop-shadow pointer-events-none"
+            style={{ transform: `translateX(-50%) rotate(${-rotationDeg}deg)` }}
+          >
+            HOME
+          </span>
         </div>
 
         {/* Capture Impact Burst */}

@@ -2,6 +2,12 @@
 import express from 'express';
 import { AVATAR_RARITY_META, STARTER_AVATARS } from '../shared/avatarCatalog.js';
 import { DEFAULT_THEME_ID, THEME_RARITY_META, sanitizeThemeId, sanitizeThemeImageUrl } from '../shared/themeCatalog.js';
+import {
+  advanceRoundIfReady,
+  buildRoundMatches,
+  createTournamentRecord,
+  distributeTournamentRewards,
+} from './tournaments.js';
 import { hashPassword, verifyPassword } from './db.js';
 import {
   getClientIp,
@@ -96,6 +102,7 @@ export function createApiRouter({
   syncPlayerIdentityAcrossRooms,
   serializeRoom,
   emitToRoom,
+  refundChallengeStakes,
 }) {
   const router = express.Router();
 
@@ -893,21 +900,40 @@ export function createApiRouter({
     res.json({ ok: true, room: payload });
   });
 
-  router.get('/admin/matches', requireAdminAuth, requireSuperAdmin, (req, res) => {
+  router.get('/admin/matches', requireAdminAuth, requireAdminOrOwner, (req, res) => {
     const typeFilter = String(req.query?.type || 'all').trim().toLowerCase();
     let list = Array.isArray(db.state.completedMatches) ? db.state.completedMatches : [];
     if (typeFilter === 'video') {
       list = list.filter((m) => m.roomType === 'video');
+    } else if (typeFilter === 'snakes') {
+      list = list.filter((m) => m.gameType === 'snakes');
     } else if (typeFilter === 'online' || typeFilter === 'friends') {
       list = list.filter((m) => m.mode === typeFilter);
     }
     res.json({ ok: true, matches: list });
   });
 
+  router.delete('/admin/matches/:id', requireAdminAuth, requireAdminOrOwner, async (req, res) => {
+    const ok = await db.deleteCompletedMatch(String(req.params.id || ''));
+    if (!ok) return res.status(404).json({ ok: false, error: 'Match record not found.' });
+    await audit(req, 'DELETE_MATCH_HISTORY', req.params.id, 'Deleted completed match record');
+    res.json({ ok: true });
+  });
+
+  router.delete('/admin/matches', requireAdminAuth, requireAdminOrOwner, async (req, res) => {
+    const removed = await db.clearCompletedMatches();
+    await audit(req, 'CLEAR_MATCH_HISTORY', 'completedMatches', `Removed ${removed} completed match records`);
+    res.json({ ok: true, removed });
+  });
+
   router.post('/admin/rooms/:code/close', requireAdminAuth, requirePerm('closeRooms'), async (req, res) => {
     const code = String(req.params.code || '').trim().toUpperCase();
     const room = rooms.get(code);
     if (!room) return res.status(404).json({ ok: false, error: 'Room not found.' });
+
+    if (room.status !== 'finished') {
+      await refundChallengeStakes?.(room, 'Closed by moderator/admin');
+    }
 
     if (room.turnTimer) clearTimeout(room.turnTimer);
     if (room.botTimer) clearTimeout(room.botTimer);
@@ -2050,6 +2076,228 @@ export function createApiRouter({
     const keepCurrent = req.body?.keepCurrent !== false;
     await db.revokeAllSessions(keepCurrent ? req.adminSession.token : null);
     await audit(req, 'FORCE_LOGOUT_ALL', keepCurrent ? 'all_other_sessions' : 'all_sessions');
+    res.json({ ok: true });
+  });
+
+  /* ---------------- COMPETITIVE TOURNAMENTS (PLAYER HUB + ADMIN / SUPER ADMIN CONTROL) ---------------- */
+  router.get('/tournaments', (req, res) => {
+    const playerId = sanitizePlayerId(req.query?.playerId, '');
+    const list = Array.isArray(db.state.tournaments) ? db.state.tournaments : [];
+    const safeList = list.map((t) => ({
+      ...t,
+      inviteCode: t.format === 'friends' ? undefined : null,
+      hasInviteCode: t.format === 'friends',
+    }));
+    const player = playerId ? db.getPlayer(playerId) : null;
+    res.json({
+      ok: true,
+      tournaments: safeList,
+      live: safeList.filter((t) => t.status === 'live' || t.status === 'paused'),
+      upcoming: safeList.filter((t) => t.status === 'upcoming'),
+      myTournaments: playerId
+        ? safeList.filter((t) => (t.participants || []).some((p) => p.playerId === playerId))
+        : [],
+      history: safeList.filter((t) => t.status === 'completed' || t.status === 'cancelled'),
+      myTrophies: player
+        ? {
+            trophies: Number(player.trophies || 0),
+            badges: Array.isArray(player.badges) ? player.badges : [],
+            goldenDiceUnlocked: Boolean(player.goldenDiceUnlocked),
+            championTitleUntil: player.championTitleUntil ?? null,
+          }
+        : null,
+    });
+  });
+
+  router.post('/tournaments/:id/join', async (req, res) => {
+    const ip = getClientIp(req);
+    if (!rateLimiter.allow(`tour_join:${ip}`, 15, 60000)) {
+      return res.status(429).json({ ok: false, error: 'Too many requests. Please wait.' });
+    }
+    const playerId = sanitizePlayerId(req.body?.playerId, '');
+    const player = playerId ? db.getPlayer(playerId) : null;
+    if (!player || !player.identitySet) {
+      return res.status(400).json({ ok: false, error: 'Set your Player Identity before joining a tournament.' });
+    }
+    if (player.banned) {
+      return res.status(403).json({ ok: false, error: 'Banned players cannot enter tournaments.' });
+    }
+    const t = (db.state.tournaments || []).find((item) => item.id === req.params.id);
+    if (!t) return res.status(404).json({ ok: false, error: 'Tournament not found.' });
+    if (t.status !== 'upcoming') {
+      return res.status(400).json({ ok: false, error: 'Registration is closed for this tournament.' });
+    }
+    if ((t.participants || []).some((p) => p.playerId === playerId)) {
+      return res.json({ ok: true, tournament: t, player: decoratePlayerForClient(db, player) });
+    }
+    if ((t.participants || []).length >= t.maxPlayers) {
+      return res.status(400).json({ ok: false, error: 'Tournament is full.' });
+    }
+    if (t.format === 'friends' && t.inviteCode) {
+      const entered = String(req.body?.inviteCode || '').trim().toUpperCase();
+      if (entered !== String(t.inviteCode).toUpperCase()) {
+        return res.status(403).json({ ok: false, error: 'Valid Friends Tournament invite code required.' });
+      }
+    }
+    const fee = Math.max(0, Number(t.entryFee || 0));
+    if (fee > 0 && (player.coins || 0) < fee) {
+      return res.status(400).json({ ok: false, error: `Insufficient coins! Need ${fee.toLocaleString()} coins to enter.` });
+    }
+
+    let updatedPlayer = player;
+    if (fee > 0) {
+      updatedPlayer = await db.upsertPlayer(playerId, { coins: (player.coins || 0) - fee });
+      await db.addTransaction({
+        playerId,
+        amount: -fee,
+        reason: `Tournament Entry (${t.name})`,
+        actor: 'system',
+      });
+    }
+
+    t.participants.push({
+      playerId,
+      name: updatedPlayer.name,
+      avatar: updatedPlayer.avatar,
+      joinedAt: Date.now(),
+      disqualified: false,
+      paidFee: fee,
+    });
+    t.locked = true; // Lock rules & prizes once registration begins
+    await db.saveKey('tournaments');
+    res.json({ ok: true, tournament: t, coins: updatedPlayer.coins, player: decoratePlayerForClient(db, updatedPlayer) });
+  });
+
+  router.get('/admin/tournaments', requireAdminAuth, requireAdminOrOwner, (_req, res) => {
+    res.json({ ok: true, tournaments: db.state.tournaments || [] });
+  });
+
+  router.post('/admin/tournaments', requireAdminAuth, requireAdminOrOwner, async (req, res) => {
+    const tournament = await createTournamentRecord(db, req.body || {}, req.admin.username);
+    await audit(req, 'CREATE_TOURNAMENT', tournament.id, `${tournament.name} (${tournament.maxPlayers}P, ${tournament.gameType})`);
+    res.json({ ok: true, tournament });
+  });
+
+  router.post('/admin/tournaments/:id/action', requireAdminAuth, requireAdminOrOwner, async (req, res) => {
+    const t = (db.state.tournaments || []).find((item) => item.id === req.params.id);
+    if (!t) return res.status(404).json({ ok: false, error: 'Tournament not found.' });
+    const action = String(req.body?.action || '').trim();
+
+    if (action === 'start' || action === 'resume') {
+      if (t.status !== 'upcoming' && t.status !== 'paused') {
+        return res.status(400).json({ ok: false, error: 'Tournament cannot be started from its current state.' });
+      }
+      if (t.status === 'upcoming') {
+        const activeIds = (t.participants || []).filter((p) => !p.disqualified).map((p) => p.playerId);
+        if (activeIds.length < 2) {
+          return res.status(400).json({ ok: false, error: 'Need at least 2 registered players to start the bracket.' });
+        }
+        t.locked = true;
+        t.currentRound = 1;
+        t.matches = buildRoundMatches(activeIds, 1);
+      }
+      t.status = 'live';
+      t.startedAt = t.startedAt || Date.now();
+      await db.saveKey('tournaments');
+      await advanceRoundIfReady(db, t);
+      await audit(req, 'START_TOURNAMENT', t.id, t.name);
+      return res.json({ ok: true, tournament: t });
+    }
+
+    if (action === 'pause') {
+      if (t.status !== 'live') return res.status(400).json({ ok: false, error: 'Only live tournaments can be paused.' });
+      t.status = 'paused';
+      await db.saveKey('tournaments');
+      await audit(req, 'PAUSE_TOURNAMENT', t.id, t.name);
+      return res.json({ ok: true, tournament: t });
+    }
+
+    if (action === 'cancel') {
+      if (t.status === 'completed') return res.status(400).json({ ok: false, error: 'Already completed.' });
+      for (const p of t.participants || []) {
+        if (p.paidFee > 0 && !p.refunded) {
+          const rec = db.getPlayer(p.playerId);
+          if (rec) {
+            await db.upsertPlayer(p.playerId, { coins: (rec.coins || 0) + p.paidFee });
+            await db.addTransaction({
+              playerId: p.playerId,
+              amount: p.paidFee,
+              reason: `Tournament Cancelled Refund (${t.name})`,
+              actor: req.admin.username,
+            });
+          }
+          p.refunded = true;
+        }
+      }
+      t.status = 'cancelled';
+      t.notes.push({ at: Date.now(), actor: req.admin.username, note: String(req.body?.reason || 'Cancelled by admin') });
+      await db.saveKey('tournaments');
+      await audit(req, 'CANCEL_TOURNAMENT', t.id, String(req.body?.reason || t.name));
+      return res.json({ ok: true, tournament: t });
+    }
+
+    if (action === 'disqualify_player') {
+      const targetId = sanitizePlayerId(req.body?.playerId, '');
+      const reason = String(req.body?.reason || 'Rule violation / cheating').slice(0, 120);
+      const part = (t.participants || []).find((p) => p.playerId === targetId);
+      if (!part) return res.status(404).json({ ok: false, error: 'Participant not found.' });
+      part.disqualified = true;
+      for (const m of t.matches || []) {
+        if (m.status !== 'completed' && m.playerIds.includes(targetId)) {
+          const opp = m.playerIds.find((id) => id !== targetId) || null;
+          m.status = 'completed';
+          m.winnerId = opp;
+          m.verifiedBy = `${req.admin.username} (DQ: ${reason})`;
+          m.finishedAt = Date.now();
+        }
+      }
+      t.notes.push({ at: Date.now(), actor: req.admin.username, note: `Disqualified ${part.name}: ${reason}` });
+      await db.saveKey('tournaments');
+      await advanceRoundIfReady(db, t);
+      await audit(req, 'DISQUALIFY_TOURNAMENT_PLAYER', `${t.id}:${targetId}`, reason);
+      return res.json({ ok: true, tournament: t });
+    }
+
+    if (action === 'resolve_match') {
+      const matchId = String(req.body?.matchId || '');
+      const winnerId = sanitizePlayerId(req.body?.winnerId, '');
+      const reason = String(req.body?.reason || '').trim().slice(0, 160);
+      if (!reason) {
+        return res.status(400).json({ ok: false, error: 'A recorded reason is required to manually verify/resolve a match.' });
+      }
+      const m = (t.matches || []).find((item) => item.id === matchId);
+      if (!m || !m.playerIds.includes(winnerId)) {
+        return res.status(404).json({ ok: false, error: 'Match or participant not found.' });
+      }
+      m.status = 'completed';
+      m.winnerId = winnerId;
+      m.verifiedBy = `${req.admin.username}: ${reason}`;
+      m.finishedAt = Date.now();
+      t.notes.push({ at: Date.now(), actor: req.admin.username, note: `Match ${matchId} resolved -> ${winnerId} (${reason})` });
+      await db.saveKey('tournaments');
+      await advanceRoundIfReady(db, t);
+      await audit(req, 'RESOLVE_TOURNAMENT_MATCH', matchId, `${winnerId} (${reason})`);
+      return res.json({ ok: true, tournament: t });
+    }
+
+    if (action === 'distribute_rewards') {
+      if (t.status !== 'completed') {
+        return res.status(400).json({ ok: false, error: 'Tournament must be completed before distributing rewards.' });
+      }
+      await distributeTournamentRewards(db, t);
+      await audit(req, 'DISTRIBUTE_TOURNAMENT_REWARDS', t.id, t.name);
+      return res.json({ ok: true, tournament: t });
+    }
+
+    return res.status(400).json({ ok: false, error: 'Unknown tournament action.' });
+  });
+
+  router.delete('/admin/tournaments/:id', requireAdminAuth, requireAdminOrOwner, async (req, res) => {
+    const idx = (db.state.tournaments || []).findIndex((t) => t.id === req.params.id);
+    if (idx === -1) return res.status(404).json({ ok: false, error: 'Tournament not found.' });
+    const [removed] = db.state.tournaments.splice(idx, 1);
+    await db.saveKey('tournaments');
+    await audit(req, 'DELETE_TOURNAMENT', removed.id, removed.name);
     res.json({ ok: true });
   });
 

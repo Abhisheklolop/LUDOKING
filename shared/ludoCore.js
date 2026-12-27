@@ -4,7 +4,7 @@
  *   Top-Left = Red | Top-Right = Green | Bottom-Right = Yellow | Bottom-Left = Blue
  */
 
-export const COLORS = ['blue', 'red', 'green', 'yellow'];
+export const COLORS = ['blue', 'red', 'green', 'yellow', 'purple', 'orange', 'pink', 'cyan'];
 
 export const COLOR_META = {
   red: {
@@ -35,7 +35,74 @@ export const COLOR_META = {
     lightHex: '#bfdbfe',
     startTrackIndex: 39,
   },
+  purple: {
+    name: 'Purple',
+    hex: '#9333ea',
+    darkHex: '#6b21a8',
+    lightHex: '#e9d5ff',
+    startTrackIndex: 26,
+  },
+  orange: {
+    name: 'Orange',
+    hex: '#f97316',
+    darkHex: '#c2410c',
+    lightHex: '#fed7aa',
+    startTrackIndex: 65,
+  },
+  pink: {
+    name: 'Pink',
+    hex: '#ec4899',
+    darkHex: '#9d174d',
+    lightHex: '#fbcfe8',
+    startTrackIndex: 52,
+  },
+  cyan: {
+    name: 'Cyan',
+    hex: '#06b6d4',
+    darkHex: '#0e7490',
+    lightHex: '#a5f3fc',
+    startTrackIndex: 91,
+  },
 };
+
+export const ARM_ORDER_6 = ['red', 'purple', 'green', 'yellow', 'orange', 'blue'];
+export const ARM_ORDER_8 = ['red', 'purple', 'green', 'pink', 'yellow', 'orange', 'blue', 'cyan'];
+
+export function getBoardMetrics(activeColors) {
+  const list = Array.isArray(activeColors) ? activeColors : [];
+  const is8 = list.length > 6 || list.includes('pink') || list.includes('cyan');
+  const is6 = !is8 && (list.length > 4 || list.includes('purple') || list.includes('orange'));
+  if (!is6 && !is8) {
+    return {
+      armCount: 4,
+      armOrder: ['red', 'green', 'yellow', 'blue'],
+      trackLength: 52,
+      outerEnd: 50,
+      stretchStart: 51,
+      stretchEnd: 55,
+      homeProgress: 56,
+      safeTrackIndices: SAFE_TRACK_INDICES,
+    };
+  }
+  const armCount = is8 ? 8 : 6;
+  const armOrder = is8 ? ARM_ORDER_8 : ARM_ORDER_6;
+  const trackLength = armCount * 13;
+  const safeSet = new Set();
+  for (let arm = 0; arm < armCount; arm += 1) {
+    safeSet.add(arm * 13);
+    safeSet.add(arm * 13 + 8);
+  }
+  return {
+    armCount,
+    armOrder,
+    trackLength,
+    outerEnd: trackLength - 2,
+    stretchStart: trackLength - 1,
+    stretchEnd: trackLength + 3,
+    homeProgress: trackLength + 4,
+    safeTrackIndices: safeSet,
+  };
+}
 
 // 52 outer track cells [row, col] in 0..14 grid coordinates (clockwise from Red Start)
 export const OUTER_TRACK = [
@@ -112,13 +179,19 @@ export const TURN_DURATION_MS = 15000; // 15 seconds per player turn
 export function getActiveColorsForCount(playerCount) {
   if (playerCount === 2) return ['blue', 'green'];
   if (playerCount === 3) return ['blue', 'red', 'green'];
+  if (playerCount === 6) return ['blue', 'red', 'purple', 'green', 'yellow', 'orange'];
+  if (playerCount === 8) return ['blue', 'red', 'purple', 'green', 'pink', 'yellow', 'orange', 'cyan'];
   return ['blue', 'red', 'green', 'yellow'];
 }
 
-export function toOuterTrackIndex(color, progress) {
-  if (progress < 0 || progress > 50) return null;
-  const start = COLOR_META[color].startTrackIndex;
-  return (start + progress) % 52;
+export function toOuterTrackIndex(color, progress, activeColors) {
+  const metrics = getBoardMetrics(activeColors);
+  if (progress < 0 || progress > metrics.outerEnd) return null;
+  const start =
+    metrics.armCount === 4
+      ? COLOR_META[color]?.startTrackIndex ?? 0
+      : Math.max(0, metrics.armOrder.indexOf(color)) * 13;
+  return (start + progress) % metrics.trackLength;
 }
 
 export function getTokenGridPos(color, tokenIndex, progress) {
@@ -163,14 +236,15 @@ export function createInitialTokens(activeColors) {
   return tokens;
 }
 
-export function getMovableTokenIds(colorTokens, diceValue) {
+export function getMovableTokenIds(colorTokens, diceValue, activeColors) {
   if (!colorTokens || !diceValue) return [];
+  const { homeProgress } = getBoardMetrics(activeColors);
   const movable = [];
   for (let i = 0; i < colorTokens.length; i += 1) {
     const p = colorTokens[i];
     if (p === -1) {
       if (diceValue === 6) movable.push(i);
-    } else if (p < 56 && p + diceValue <= 56) {
+    } else if (p < homeProgress && p + diceValue <= homeProgress) {
       movable.push(i);
     }
   }
@@ -201,6 +275,7 @@ export function resolveMove({
   consecutiveSixes,
   rankings,
 }) {
+  const metrics = getBoardMetrics(activeColors);
   const nextTokens = {};
   for (const c of Object.keys(tokens)) {
     nextTokens[c] = [...tokens[c]];
@@ -213,15 +288,15 @@ export function resolveMove({
   nextTokens[color][tokenIndex] = toProgress;
 
   const captures = [];
-  if (toProgress >= 0 && toProgress <= 50) {
-    const landingTrackIdx = toOuterTrackIndex(color, toProgress);
-    if (!SAFE_TRACK_INDICES.has(landingTrackIdx)) {
+  if (toProgress >= 0 && toProgress <= metrics.outerEnd) {
+    const landingTrackIdx = toOuterTrackIndex(color, toProgress, activeColors);
+    if (!metrics.safeTrackIndices.has(landingTrackIdx)) {
       for (const oppColor of activeColors) {
         if (oppColor === color) continue;
         for (let i = 0; i < 4; i += 1) {
           const oppProg = nextTokens[oppColor][i];
-          if (oppProg >= 0 && oppProg <= 50) {
-            if (toOuterTrackIndex(oppColor, oppProg) === landingTrackIdx) {
+          if (oppProg >= 0 && oppProg <= metrics.outerEnd) {
+            if (toOuterTrackIndex(oppColor, oppProg, activeColors) === landingTrackIdx) {
               nextTokens[oppColor][i] = -1;
               captures.push({ color: oppColor, tokenIndex: i, trackIndex: landingTrackIdx });
             }
@@ -231,9 +306,9 @@ export function resolveMove({
     }
   }
 
-  const reachedHome = toProgress === 56;
+  const reachedHome = toProgress === metrics.homeProgress;
   const nextRankings = [...rankings];
-  const playerFinishedAll = nextTokens[color].every((p) => p === 56);
+  const playerFinishedAll = nextTokens[color].every((p) => p === metrics.homeProgress);
   if (playerFinishedAll && !nextRankings.includes(color)) {
     nextRankings.push(color);
   }
@@ -272,13 +347,14 @@ export function resolveMove({
 }
 
 /**
- * Smart Bot AI that plays like a real strategic Ludo player.
+ * Smart Bot AI that plays like a real strategic Ludo player (supports 2/3/4/6/8P).
  */
 export function chooseBestBotMove({ activeColors, tokens, color, diceValue }) {
-  const movable = getMovableTokenIds(tokens[color], diceValue);
+  const movable = getMovableTokenIds(tokens[color], diceValue, activeColors);
   if (movable.length === 0) return null;
   if (movable.length === 1) return movable[0];
 
+  const metrics = getBoardMetrics(activeColors);
   let bestIndex = movable[0];
   let bestScore = -Infinity;
 
@@ -287,45 +363,44 @@ export function chooseBestBotMove({ activeColors, tokens, color, diceValue }) {
     const toP = fromP === -1 ? 0 : fromP + diceValue;
     let score = 0;
 
-    // 1. Entering center home is top priority
-    if (toP === 56) score += 140;
-    // 2. Entering private home stretch safely
-    else if (fromP <= 50 && toP >= 51) score += 65;
+    if (toP === metrics.homeProgress) score += 140;
+    else if (fromP <= metrics.outerEnd && toP >= metrics.stretchStart) score += 65;
 
-    // 3. Leaving yard on 6
     if (fromP === -1 && toP === 0) score += 75;
 
-    // 4. Capturing an opponent
-    if (toP >= 0 && toP <= 50) {
-      const targetTrack = toOuterTrackIndex(color, toP);
-      if (!SAFE_TRACK_INDICES.has(targetTrack)) {
+    if (toP >= 0 && toP <= metrics.outerEnd) {
+      const targetTrack = toOuterTrackIndex(color, toP, activeColors);
+      if (!metrics.safeTrackIndices.has(targetTrack)) {
         for (const opp of activeColors) {
           if (opp === color) continue;
           const oppTokens = tokens[opp] || [];
           for (const op of oppTokens) {
-            if (op >= 0 && op <= 50 && toOuterTrackIndex(opp, op) === targetTrack) {
-              score += 120 + op * 0.6; // capturing advanced opponent is even sweeter
+            if (
+              op >= 0 &&
+              op <= metrics.outerEnd &&
+              toOuterTrackIndex(opp, op, activeColors) === targetTrack
+            ) {
+              score += 120 + op * 0.6;
             }
           }
         }
       } else {
-        score += 36; // safe star / start cell
+        score += 36;
       }
 
-      // Check if moving away from danger
-      if (fromP >= 0 && fromP <= 50) {
-        const fromTrack = toOuterTrackIndex(color, fromP);
-        if (SAFE_TRACK_INDICES.has(fromTrack)) {
-          score -= 18; // prefer keeping tokens on safe squares unless capturing/entering home
+      if (fromP >= 0 && fromP <= metrics.outerEnd) {
+        const fromTrack = toOuterTrackIndex(color, fromP, activeColors);
+        if (metrics.safeTrackIndices.has(fromTrack)) {
+          score -= 18;
         } else {
           for (const opp of activeColors) {
             if (opp === color) continue;
             for (const op of tokens[opp] || []) {
-              if (op >= 0 && op <= 50) {
-                const oppTrack = toOuterTrackIndex(opp, op);
-                const dist = (fromTrack - oppTrack + 52) % 52;
+              if (op >= 0 && op <= metrics.outerEnd) {
+                const oppTrack = toOuterTrackIndex(opp, op, activeColors);
+                const dist = (fromTrack - oppTrack + metrics.trackLength) % metrics.trackLength;
                 if (dist >= 1 && dist <= 6) {
-                  score += 30; // escape danger!
+                  score += 30;
                 }
               }
             }
@@ -334,7 +409,6 @@ export function chooseBestBotMove({ activeColors, tokens, color, diceValue }) {
       }
     }
 
-    // 5. General progress incentive
     score += toP * 0.45 + Math.random() * 2;
 
     if (score > bestScore) {

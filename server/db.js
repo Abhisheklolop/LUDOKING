@@ -77,6 +77,7 @@ export class DataStore {
       auditLogs: [],
       renameHistory: [],
       completedMatches: [],
+      tournaments: [],
       avatars: createDefaultAvatarCatalog(),
       themes: createDefaultThemeCatalog(),
       music: { home: null, game: null },
@@ -104,6 +105,7 @@ export class DataStore {
   normalizeLoadedState() {
     if (!Array.isArray(this.state.renameHistory)) this.state.renameHistory = [];
     if (!Array.isArray(this.state.completedMatches)) this.state.completedMatches = [];
+    if (!Array.isArray(this.state.tournaments)) this.state.tournaments = [];
     if (!Array.isArray(this.state.playerSessions)) this.state.playerSessions = [];
     if (!Array.isArray(this.state.feedbacks)) this.state.feedbacks = [];
     if (!Array.isArray(this.state.staffMessages)) this.state.staffMessages = [];
@@ -380,6 +382,10 @@ export class DataStore {
         sixesRolled: Number.isFinite(patch.sixesRolled) ? patch.sixesRolled : 0,
         winStreak: Number.isFinite(patch.winStreak) ? patch.winStreak : 0,
         bestStreak: Number.isFinite(patch.bestStreak) ? patch.bestStreak : 0,
+        trophies: Number.isFinite(patch.trophies) ? patch.trophies : 0,
+        badges: Array.isArray(patch.badges) ? patch.badges : [],
+        championTitleUntil: patch.championTitleUntil ?? null,
+        goldenDiceUnlocked: Boolean(patch.goldenDiceUnlocked),
         dailyClaimDay: Number.isFinite(patch.dailyClaimDay) ? patch.dailyClaimDay : 0,
         lastDailyClaimDate: patch.lastDailyClaimDate ?? null,
         lastSpinAt: patch.lastSpinAt ?? null,
@@ -526,6 +532,7 @@ export class DataStore {
   async addCompletedMatch({
     roomCode,
     mode,
+    gameType = 'ludo',
     roomType,
     themeId,
     maxPlayers,
@@ -536,11 +543,14 @@ export class DataStore {
     players,
     finalTokens,
     chatHistory,
+    totalPot = 0,
+    tournamentId = null,
   }) {
     const entry = {
       id: `mat_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
       roomCode: String(roomCode || ''),
       mode: String(mode || 'online'),
+      gameType: gameType === 'snakes' ? 'snakes' : 'ludo',
       roomType: String(roomType || 'standard'),
       themeId: String(themeId || DEFAULT_THEME_ID),
       maxPlayers: Number(maxPlayers || 4),
@@ -552,6 +562,8 @@ export class DataStore {
       players: Array.isArray(players) ? players : [],
       finalTokens: finalTokens || {},
       chatHistory: Array.isArray(chatHistory) ? chatHistory.slice(-25) : [],
+      totalPot: Number(totalPot || 0),
+      tournamentId: tournamentId || null,
     };
     this.state.completedMatches.unshift(entry);
     if (this.state.completedMatches.length > 150) {
@@ -559,6 +571,21 @@ export class DataStore {
     }
     await this.saveKey('completedMatches');
     return entry;
+  }
+
+  async deleteCompletedMatch(matchId) {
+    const before = (this.state.completedMatches || []).length;
+    this.state.completedMatches = (this.state.completedMatches || []).filter((m) => m.id !== matchId);
+    if (this.state.completedMatches.length === before) return false;
+    await this.saveKey('completedMatches');
+    return true;
+  }
+
+  async clearCompletedMatches() {
+    const count = (this.state.completedMatches || []).length;
+    this.state.completedMatches = [];
+    await this.saveKey('completedMatches');
+    return count;
   }
 
   async addFeedback({ playerId, playerName, category, message }) {

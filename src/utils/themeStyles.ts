@@ -17,7 +17,7 @@ export interface ArenaThemeVisuals {
   backdropUrl?: string;
   boardArtUrl?: string;
   boardInset?: { top: number; right: number; bottom: number; left: number };
-  yardSlots?: Record<PlayerColor, Array<[number, number]>>;
+  yardSlots?: Record<'red' | 'green' | 'yellow' | 'blue', Array<[number, number]>>;
   arenaBgClass: string;
   boardFrameClass: string;
   boardBorderColor: string;
@@ -34,7 +34,7 @@ export interface ArenaThemeVisuals {
   safeMarkerKind: 'star' | 'frost' | 'skull' | 'cyber' | 'alpine';
   pawnStyle: 'classic' | 'tiki' | 'frost' | 'crypt' | 'space' | 'alpine';
   centerEmblem: 'classic' | 'aztec' | 'aztec-frost' | 'crypt-skull' | 'cyber-skull' | 'alpine-crest';
-  yardColors: Record<PlayerColor, { bg: string; inner: string; pattern?: string; trackBg: string; accent: string }>;
+  yardColors: Record<'red' | 'green' | 'yellow' | 'blue', { bg: string; inner: string; pattern?: string; trackBg: string; accent: string }>;
 }
 
 const CLASSIC_YARDS: ArenaThemeVisuals['yardColors'] = {

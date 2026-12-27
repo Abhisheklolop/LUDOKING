@@ -9,6 +9,8 @@ import { getArenaThemeVisuals } from '../utils/themeStyles';
 interface WaitingRoomModalProps {
   room: RoomState;
   isHost: boolean;
+  myPlayerId?: string;
+  myCoins?: number;
   isMicOn: boolean;
   isCameraOn?: boolean;
   micError?: string | null;
@@ -16,6 +18,7 @@ interface WaitingRoomModalProps {
   localVideoStream?: MediaStream | null;
   onToggleMic: () => void;
   onToggleCamera?: () => void;
+  onUpdateStake?: (stakeCoins: number) => void;
   isStarting?: boolean;
   startingLabel?: string | null;
   onStartMatch: (fillWithBots: boolean) => void;
@@ -25,6 +28,8 @@ interface WaitingRoomModalProps {
 export const WaitingRoomModal: React.FC<WaitingRoomModalProps> = ({
   room,
   isHost,
+  myPlayerId,
+  myCoins = 0,
   isMicOn,
   isCameraOn = false,
   micError,
@@ -32,6 +37,7 @@ export const WaitingRoomModal: React.FC<WaitingRoomModalProps> = ({
   localVideoStream,
   onToggleMic,
   onToggleCamera,
+  onUpdateStake,
   isStarting = false,
   startingLabel = null,
   onStartMatch,
@@ -39,6 +45,8 @@ export const WaitingRoomModal: React.FC<WaitingRoomModalProps> = ({
 }) => {
   const [copiedCode, setCopiedCode] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
+  const mySeat = room.players.find((p) => p.playerId === myPlayerId);
+  const [stakeDraft, setStakeDraft] = useState<string>(String(mySeat?.stakeCoins ?? 1000));
   const previewVideoRef = useRef<HTMLVideoElement | null>(null);
 
   useEffect(() => {
@@ -95,12 +103,15 @@ export const WaitingRoomModal: React.FC<WaitingRoomModalProps> = ({
                     : 'Friends Room Lobby'}
               </h2>
               <div className="flex flex-wrap items-center gap-2 mt-0.5">
+                <span className="text-[11px] font-extrabold text-sky-200 bg-blue-950/80 border border-sky-400/35 px-2 py-0.5 rounded-full">
+                  {room.gameType === 'snakes' ? '🐍 Snakes & Ladders' : '👑 Classic Ludo'} • {room.maxPlayers}P
+                </span>
                 {room.roomType === 'video' && (
                   <span className="text-[11px] font-bold text-amber-300 flex items-center gap-1">
                     <Lock className="w-3 h-3" /> Passkey Protected
                   </span>
                 )}
-                {themeId !== 'classic' && (
+                {themeId !== 'classic' && room.gameType !== 'snakes' && (
                   <span className="text-[11px] font-extrabold text-amber-200 bg-black/35 border border-amber-300/40 px-2 py-0.5 rounded-full inline-flex items-center gap-1">
                     <Sparkles className="w-3 h-3 text-amber-300" />
                     {themeInfo.emblem} {themeInfo.name} Arena
@@ -148,31 +159,81 @@ export const WaitingRoomModal: React.FC<WaitingRoomModalProps> = ({
           </div>
         </div>
 
+        {/* Friends Coin Challenge Pot & Custom Stake */}
+        {room.challengeMode && (
+          <div className="rounded-2xl bg-amber-400/15 border border-amber-300/50 p-3.5 mb-4 space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-extrabold text-amber-300">
+                ⚔️ Friends Stake Challenge (Winner Takes All!)
+              </span>
+              <span className="px-2.5 py-0.5 rounded-full bg-amber-400 text-slate-950 font-extrabold text-xs">
+                Total Pot: 🪙 {(room.totalPot || 0).toLocaleString()}
+              </span>
+            </div>
+            {onUpdateStake && (
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  type="number"
+                  min={0}
+                  max={myCoins}
+                  value={stakeDraft}
+                  onChange={(e) => setStakeDraft(e.target.value)}
+                  className="w-28 px-2.5 py-1.5 rounded-xl bg-slate-950 border border-amber-300/50 text-white font-extrabold text-xs"
+                />
+                {[1000, 4000, 5000].map((amt) => (
+                  <button
+                    key={amt}
+                    type="button"
+                    disabled={myCoins < amt}
+                    onClick={() => {
+                      setStakeDraft(String(amt));
+                      onUpdateStake(amt);
+                    }}
+                    className="px-2.5 py-1 rounded-lg bg-blue-950 border border-amber-300/40 text-[11px] font-bold text-amber-200 disabled:opacity-40"
+                  >
+                    {amt.toLocaleString()}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  onClick={() => onUpdateStake(Math.max(0, Math.min(myCoins, Number(stakeDraft) || 0)))}
+                  className="px-3 py-1.5 rounded-xl bg-amber-400 text-slate-950 font-extrabold text-xs"
+                >
+                  Set My Stake
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+
         {/* Seats Grid */}
-        <div className="grid grid-cols-2 gap-3 mb-5">
+        <div className={`grid ${room.maxPlayers > 4 ? 'grid-cols-2 sm:grid-cols-3' : 'grid-cols-2'} gap-2.5 mb-5`}>
           {room.activeColors.map((color, idx) => {
             const p = room.players[idx];
             const meta = COLOR_META[color];
             return (
               <div
                 key={color}
-                className="rounded-2xl p-3 border-2 bg-blue-950/60 flex items-center gap-3"
+                className="rounded-2xl p-2.5 border-2 bg-blue-950/60 flex items-center gap-2.5"
                 style={{ borderColor: p ? meta.hex : 'rgba(148,163,184,0.25)' }}
               >
                 <div
-                  className="w-10 h-10 rounded-full flex items-center justify-center overflow-hidden border-2 shrink-0"
+                  className="w-9 h-9 rounded-full flex items-center justify-center overflow-hidden border-2 shrink-0"
                   style={{ borderColor: meta.hex, backgroundColor: '#0b2a6b' }}
                 >
-                  {p ? <AvatarDisplay avatar={p.avatar} alt={p.name} emojiClassName="text-xl" /> : <span className="text-xl">⏳</span>}
+                  {p ? <AvatarDisplay avatar={p.avatar} alt={p.name} emojiClassName="text-lg" /> : <span className="text-lg">⏳</span>}
                 </div>
                 <div className="min-w-0 flex-1">
-                  <div className="text-sm font-extrabold text-white truncate">
+                  <div className="text-xs sm:text-sm font-extrabold text-white truncate">
                     {p ? p.name : 'Waiting for friend...'}
                   </div>
-                  <div className="text-[11px] font-bold flex items-center gap-1.5" style={{ color: meta.lightHex }}>
+                  <div className="text-[10px] font-bold flex flex-wrap items-center gap-1" style={{ color: meta.lightHex }}>
                     <span>{meta.name}</span>
                     {p?.isHost && <span className="text-amber-300">• Host</span>}
                     {p?.isMicOn && <span className="text-emerald-300">• 🎙️</span>}
+                    {room.challengeMode && p && (
+                      <span className="text-amber-200">• ⚔️ 🪙{(p.stakeCoins || 0).toLocaleString()}</span>
+                    )}
                   </div>
                 </div>
               </div>
@@ -234,7 +295,7 @@ export const WaitingRoomModal: React.FC<WaitingRoomModalProps> = ({
           )}
 
           {isHost || room.mode === 'online' ? (
-            <div className="flex-1 flex gap-2">
+            <div className="flex-1 flex flex-col sm:flex-row gap-2">
               {room.players.length >= 2 && (
                 <button
                   type="button"
@@ -243,18 +304,26 @@ export const WaitingRoomModal: React.FC<WaitingRoomModalProps> = ({
                   className="flex-1 py-3 px-4 rounded-2xl bg-gradient-to-b from-amber-300 to-amber-500 disabled:opacity-65 border-2 border-yellow-100 text-slate-950 font-extrabold text-sm flex items-center justify-center gap-1.5 shadow-lg hover:brightness-105"
                 >
                   <Play className="w-4 h-4 fill-current" />
-                  {isStarting ? startingLabel || 'Starting...' : `Start (${room.players.length}P)`}
+                  {isStarting
+                    ? startingLabel || 'Starting...'
+                    : `Start Match (${room.players.length} Friends)`}
                 </button>
               )}
-              {room.players.length < room.maxPlayers && (
+              {room.players.length < room.maxPlayers && !room.challengeMode && (
                 <button
                   type="button"
                   disabled={isStarting}
                   onClick={() => onStartMatch(true)}
-                  className="flex-1 py-3 px-4 rounded-2xl bg-gradient-to-b from-emerald-400 to-emerald-600 disabled:opacity-65 border-2 border-amber-300 text-slate-950 font-extrabold text-sm flex items-center justify-center gap-1.5 shadow-lg hover:brightness-105"
+                  className={`${
+                    room.players.length >= 2 ? 'sm:w-auto px-3.5 bg-blue-950 border-emerald-400/50 text-emerald-200' : 'flex-1 bg-gradient-to-b from-emerald-400 to-emerald-600 border-amber-300 text-slate-950'
+                  } py-3 px-4 rounded-2xl disabled:opacity-65 border-2 font-extrabold text-xs sm:text-sm flex items-center justify-center gap-1.5 shadow-lg hover:brightness-105`}
                 >
                   <Play className="w-4 h-4 fill-current" />
-                  {isStarting ? startingLabel || 'Starting...' : 'Start + Bots'}
+                  {isStarting
+                    ? startingLabel || 'Starting...'
+                    : room.players.length >= 2
+                      ? 'Add Bots & Start'
+                      : 'Play Solo + Bots'}
                 </button>
               )}
             </div>

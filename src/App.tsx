@@ -10,13 +10,19 @@ import {
   getActiveColorsForCount,
   getMovableTokenIds,
   getNextTurnColor,
-  getStepPath,
   getTokenGridPos,
   resolveMove,
   rollDiceWithYardAssist,
 } from '../shared/ludoCore.js';
+import {
+  canSnakePlayerMove,
+  chooseBestSnakeBotMove,
+  createInitialSnakeTokens,
+  resolveSnakeMove,
+} from '../shared/snakesLaddersCore.js';
 import type {
   ChatMessage,
+  GameType,
   GiftEvent,
   PlayerColor,
   RoomState,
@@ -36,10 +42,12 @@ import { createDefaultThemeCatalog, DEFAULT_THEME_ID } from '../shared/themeCata
 import { soundEngine } from './utils/soundEngine';
 import { useVoiceChat } from './hooks/useVoiceChat';
 import { LobbyScreen } from './components/LobbyScreen';
+import { LoadingSplashScreen } from './components/LoadingSplashScreen';
 import { PlayerIdentityScreen } from './components/PlayerIdentityScreen';
 import { AvatarStoreModal } from './components/AvatarStoreModal';
 import { WaitingRoomModal } from './components/WaitingRoomModal';
 import { GameArena } from './components/GameArena';
+import { TournamentsModal } from './components/TournamentsModal';
 import {
   DailyRewardModal,
   FeedbackModal,
@@ -104,24 +112,27 @@ export function App() {
   const [room, setRoom] = useState<RoomState | null>(null);
   const [isRolling, setIsRolling] = useState(false);
   const [stepAnim, setStepAnim] = useState<StepAnimationState | null>(null);
-  const [activeGifts, setActiveGifts] = useState<Record<PlayerColor, GiftEvent | null>>({
-    blue: null,
-    red: null,
-    green: null,
-    yellow: null,
-  });
-  const [speechBubbles, setSpeechBubbles] = useState<Record<PlayerColor, string | null>>({
-    blue: null,
-    red: null,
-    green: null,
-    yellow: null,
-  });
+  const [activeGifts, setActiveGifts] = useState<Partial<Record<PlayerColor, GiftEvent | null>>>({});
+  const [speechBubbles, setSpeechBubbles] = useState<Partial<Record<PlayerColor, string | null>>>({});
   const [bannerToast, setBannerToast] = useState<string | null>(null);
   const [captureFlashCell, setCaptureFlashCell] = useState<{ row: number; col: number; key: number } | null>(null);
   const [connectionError, setConnectionError] = useState<string | null>(null);
   const [pendingMatchLabel, setPendingMatchLabel] = useState<string | null>(null);
 
-  const [modal, setModal] = useState<'none' | 'daily' | 'shop' | 'avatars' | 'stats' | 'settings' | 'feedback'>('none');
+  const [showSplash, setShowSplash] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    const p = window.location.pathname.toLowerCase();
+    const h = window.location.hash.toLowerCase();
+    const q = new URLSearchParams(window.location.search);
+    const isAdmin = p === '/admin' || p.endsWith('/admin') || h.startsWith('#/admin') || q.get('admin') === '1';
+    return !isAdmin;
+  });
+  const [splashStatus, setSplashStatus] = useState('Connecting to Royal Arena...');
+  const [splashServerReady, setSplashServerReady] = useState(false);
+
+  const [modal, setModal] = useState<
+    'none' | 'daily' | 'shop' | 'avatars' | 'stats' | 'settings' | 'feedback' | 'tournaments'
+  >('none');
   const [verifiedVideoPasskey, setVerifiedVideoPasskey] = useState<string | null>(null);
   const [passkeyPrompt, setPasskeyPrompt] = useState<{ code: string; error?: string } | null>(null);
   const [passkeyModalInput, setPasskeyModalInput] = useState('');
@@ -134,6 +145,7 @@ export function App() {
   const localYardDryRollsRef = useRef<Record<string, number>>({});
   const stepIntervalRef = useRef<number | null>(null);
   const stepTimeoutRef = useRef<number | null>(null);
+  const stepAnimRef = useRef<boolean>(false);
   const diceRollTimerRef = useRef<number | null>(null);
   const roomRef = useRef<RoomState | null>(null);
   const matchRewardRecordedRef = useRef(false);
@@ -190,15 +202,21 @@ export function App() {
 
   // Sync player profile, identity, avatars & live config with backend server when configured
   useEffect(() => {
-    if (isAdminRoute || !hasBackendServer()) return;
+    if (isAdminRoute) return;
+    if (!hasBackendServer()) {
+      setSplashStatus('Preparing offline & peer mode...');
+      setSplashServerReady(true);
+      return;
+    }
     const base = getConfiguredBackendUrl();
-    fetch(`${base}/api/public-config`)
+    setSplashStatus('Waking multiplayer server...');
+    const p1 = fetch(`${base}/api/public-config`)
       .then((r) => r.json())
       .then((pub) => {
         if (pub?.ok && pub.config) setServerConfig(pub.config);
       })
       .catch(() => {});
-    fetch(`${base}/api/player/sync`, {
+    const p2 = fetch(`${base}/api/player/sync`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -208,6 +226,7 @@ export function App() {
     })
       .then((r) => r.json())
       .then((res) => {
+        setSplashStatus('Syncing player profile & rewards...');
         if (typeof res?.serverNow === 'number') {
           setServerOffsetMs(res.serverNow - Date.now());
         }
@@ -242,6 +261,10 @@ export function App() {
               xp: Number.isFinite(res.player.xp) ? res.player.xp : prev.xp,
               wins: Number.isFinite(res.player.wins) ? res.player.wins : prev.wins,
               matchesPlayed: Number.isFinite(res.player.matchesPlayed) ? res.player.matchesPlayed : prev.matchesPlayed,
+              trophies: Number.isFinite(res.player.trophies) ? res.player.trophies : prev.trophies || 0,
+              badges: Array.isArray(res.player.badges) ? res.player.badges : prev.badges || [],
+              championTitleUntil: res.player.championTitleUntil ?? prev.championTitleUntil ?? null,
+              goldenDiceUnlocked: Boolean(res.player.goldenDiceUnlocked ?? prev.goldenDiceUnlocked),
               dailyClaimDay: Number.isFinite(res.player.dailyClaimDay) ? res.player.dailyClaimDay : prev.dailyClaimDay,
               lastDailyClaimDate: res.player.lastDailyClaimDate ?? prev.lastDailyClaimDate,
               lastSpinAt: res.player.lastSpinAt ?? prev.lastSpinAt,
@@ -255,6 +278,11 @@ export function App() {
         }
       })
       .catch(() => {});
+
+    Promise.allSettled([p1, p2]).then(() => {
+      setSplashStatus('Arena ready!');
+      setSplashServerReady(true);
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isAdminRoute]);
 
@@ -322,17 +350,20 @@ export function App() {
         stepTimeoutRef.current = null;
       }
       if (!stepPath || stepPath.length === 0) {
+        stepAnimRef.current = false;
         onComplete?.();
         return;
       }
 
       let idx = 0;
+      stepAnimRef.current = true;
       setStepAnim({ color, tokenIndex, stepPath, currentStepIdx: 0 });
       soundEngine.playStepHop(0);
 
       if (stepPath.length === 1) {
         stepTimeoutRef.current = window.setTimeout(() => {
           stepTimeoutRef.current = null;
+          stepAnimRef.current = false;
           onComplete?.();
           setStepAnim(null);
         }, Math.max(185, STEP_MS));
@@ -346,6 +377,7 @@ export function App() {
             window.clearInterval(stepIntervalRef.current);
             stepIntervalRef.current = null;
           }
+          stepAnimRef.current = false;
           onComplete?.();
           setStepAnim(null);
           return;
@@ -401,8 +433,31 @@ export function App() {
         pendingTimerRef.current = null;
       }
       setPendingMatchLabel(null);
-      setRoom(serverRoom);
+      setRoom((curr) => {
+        if (
+          curr &&
+          serverRoom &&
+          curr.code === serverRoom.code &&
+          (stepAnimRef.current || serverRoom.phase === 'ANIMATING')
+        ) {
+          return { ...serverRoom, tokens: curr.tokens };
+        }
+        return serverRoom;
+      });
     });
+
+    socket.on(
+      'player_economy_sync',
+      (data: { coins?: number; trophies?: number; badges?: string[]; goldenDiceUnlocked?: boolean }) => {
+        updateProfile((prev) => ({
+          ...prev,
+          ...(typeof data.coins === 'number' && Number.isFinite(data.coins) ? { coins: data.coins } : {}),
+          ...(typeof data.trophies === 'number' && Number.isFinite(data.trophies) ? { trophies: data.trophies } : {}),
+          ...(Array.isArray(data.badges) ? { badges: data.badges } : {}),
+          ...(typeof data.goldenDiceUnlocked === 'boolean' ? { goldenDiceUnlocked: data.goldenDiceUnlocked } : {}),
+        }));
+      }
+    );
 
     socket.on('dice_rolled', () => {
       if (diceRollTimerRef.current) {
@@ -419,10 +474,14 @@ export function App() {
     socket.on(
       'token_moved',
       (evt: {
+        gameType?: GameType;
         color: PlayerColor;
         tokenIndex: number;
         stepPath: number[];
         captures: Array<{ color: PlayerColor; tokenIndex: number; trackIndex: number }>;
+        jumpType?: 'ladder' | 'snake' | null;
+        jumpFrom?: number | null;
+        jumpTo?: number | null;
         reachedHome: boolean;
         toProgress: number;
       }) => {
@@ -431,7 +490,8 @@ export function App() {
           setRoom((curr) => {
             if (!curr) return curr;
             const nextTokens: Record<PlayerColor, number[]> = { ...curr.tokens };
-            const actorArr = [...(nextTokens[evt.color] || [-1, -1, -1, -1])];
+            const defaultArr = curr.gameType === 'snakes' ? [1] : [-1, -1, -1, -1];
+            const actorArr = [...(nextTokens[evt.color] || defaultArr)];
             actorArr[evt.tokenIndex] = evt.toProgress;
             nextTokens[evt.color] = actorArr;
             if (evt.captures && evt.captures.length > 0) {
@@ -444,14 +504,22 @@ export function App() {
             return { ...curr, tokens: nextTokens };
           });
 
-          if (evt.captures && evt.captures.length > 0) {
+          if (evt.jumpType === 'ladder') {
+            soundEngine.playLadderClimb();
+            showToast(`🪜 Ladder Boost! ${evt.jumpFrom} → ${evt.jumpTo}`, 2200);
+          } else if (evt.jumpType === 'snake') {
+            soundEngine.playSnakeSlide();
+            showToast(`🐍 Oops! Snake Bite ${evt.jumpFrom} → ${evt.jumpTo}`, 2200);
+          } else if (evt.captures && evt.captures.length > 0) {
             soundEngine.playCapture();
-            const pos = getTokenGridPos(evt.color, evt.tokenIndex, evt.toProgress);
-            triggerCaptureFlash(pos.row, pos.col);
+            if (evt.gameType !== 'snakes') {
+              const pos = getTokenGridPos(evt.color, evt.tokenIndex, evt.toProgress);
+              triggerCaptureFlash(pos.row, pos.col);
+            }
             showToast('CUT! Bonus Roll! 💥');
           } else if (evt.reachedHome) {
             soundEngine.playHomeReached();
-            showToast('HOME! Bonus Roll! 👑');
+            showToast(evt.gameType === 'snakes' ? '🏆 100! Victory!' : 'HOME! Bonus Roll! 👑');
           }
         });
       }
@@ -579,9 +647,9 @@ export function App() {
     return socket;
   }, [runStepAnimation, showToast, triggerCaptureFlash, triggerGiftPop, triggerSpeechBubble, updateProfile]);
 
-  // Auto-join room from ?room=CODE invite URL once on mount
+  // Auto-join room from ?room=CODE invite URL once identity is set and startup splash completes
   useEffect(() => {
-    if (hasAutoJoinedRef.current) return;
+    if (hasAutoJoinedRef.current || showSplash || !profile.identitySet) return;
     const params = new URLSearchParams(window.location.search);
     const inviteCode = params.get('room');
     if (inviteCode) {
@@ -610,7 +678,7 @@ export function App() {
         }
       );
     }
-  }, [ensureSocket, profile.avatar, profile.coins, profile.country, profile.name, profile.playerId]);
+  }, [ensureSocket, profile.avatar, profile.coins, profile.country, profile.identitySet, profile.name, profile.playerId, showSplash]);
 
   const isOnlineRoom = Boolean(room && (room.mode === 'online' || room.mode === 'friends'));
   const isVideoRoom = Boolean(room && room.roomType === 'video');
@@ -727,12 +795,15 @@ export function App() {
           if (curr.phase === 'ROLL') {
             handleLocalRoll();
           } else if (curr.phase === 'MOVE' && curr.diceValue) {
-            const best = chooseBestBotMove({
-              activeColors: curr.activeColors,
-              tokens: curr.tokens,
-              color: activeP.color,
-              diceValue: curr.diceValue,
-            });
+            const best =
+              curr.gameType === 'snakes'
+                ? chooseBestSnakeBotMove({ tokens: curr.tokens, color: activeP.color, diceValue: curr.diceValue })
+                : chooseBestBotMove({
+                    activeColors: curr.activeColors,
+                    tokens: curr.tokens,
+                    color: activeP.color,
+                    diceValue: curr.diceValue,
+                  });
             if (best !== null) handleLocalMove(best);
           }
         }, 780);
@@ -746,20 +817,33 @@ export function App() {
     (tokenIndex: number) => {
       const curr = roomRef.current;
       if (!curr || curr.status !== 'playing' || curr.phase !== 'MOVE' || !curr.diceValue) return;
-      const movable = getMovableTokenIds(curr.tokens[curr.turnColor], curr.diceValue);
+      const isSnakes = curr.gameType === 'snakes';
+      const movable = isSnakes
+        ? canSnakePlayerMove(curr.tokens[curr.turnColor], curr.diceValue)
+          ? [0]
+          : []
+        : getMovableTokenIds(curr.tokens[curr.turnColor], curr.diceValue);
       if (!movable.includes(tokenIndex)) return;
 
       clearLocalTimers();
 
-      const transition = resolveMove({
-        activeColors: curr.activeColors,
-        tokens: curr.tokens,
-        color: curr.turnColor,
-        tokenIndex,
-        diceValue: curr.diceValue,
-        consecutiveSixes: curr.consecutiveSixes,
-        rankings: curr.rankings,
-      });
+      const transition: any = isSnakes
+        ? resolveSnakeMove({
+            activeColors: curr.activeColors,
+            tokens: curr.tokens,
+            color: curr.turnColor,
+            diceValue: curr.diceValue,
+            rankings: curr.rankings,
+          })
+        : resolveMove({
+            activeColors: curr.activeColors,
+            tokens: curr.tokens,
+            color: curr.turnColor,
+            tokenIndex,
+            diceValue: curr.diceValue,
+            consecutiveSixes: curr.consecutiveSixes,
+            rankings: curr.rankings,
+          });
 
       const animatingState: RoomState = {
         ...curr,
@@ -767,18 +851,26 @@ export function App() {
       };
       setRoom(animatingState);
 
-      runStepAnimation(curr.turnColor, tokenIndex, transition.stepPath, () => {
-        if (transition.captures.length > 0) {
+      runStepAnimation(curr.turnColor, isSnakes ? 0 : tokenIndex, transition.stepPath, () => {
+        if (transition.jumpType === 'ladder') {
+          soundEngine.playLadderClimb();
+          showToast(`🪜 Ladder Boost! ${transition.jumpFrom} → ${transition.jumpTo}`, 2200);
+        } else if (transition.jumpType === 'snake') {
+          soundEngine.playSnakeSlide();
+          showToast(`🐍 Snake Bite! ${transition.jumpFrom} → ${transition.jumpTo}`, 2200);
+        } else if (transition.captures && transition.captures.length > 0) {
           soundEngine.playCapture();
-          const pos = getTokenGridPos(curr.turnColor, tokenIndex, transition.toProgress);
-          triggerCaptureFlash(pos.row, pos.col);
+          if (!isSnakes) {
+            const pos = getTokenGridPos(curr.turnColor, tokenIndex, transition.toProgress);
+            triggerCaptureFlash(pos.row, pos.col);
+          }
           showToast('CUT! Bonus Roll! 💥');
           if (curr.players.find((p) => p.color === curr.turnColor)?.playerId === profile.playerId) {
             updateProfile({ captures: loadProfile().captures + transition.captures.length });
           }
         } else if (transition.reachedHome) {
           soundEngine.playHomeReached();
-          showToast('HOME! Bonus Roll! 👑');
+          showToast(isSnakes ? '🏆 Reached 100!' : 'HOME! Bonus Roll! 👑');
         }
 
         const nextState: RoomState = {
@@ -810,20 +902,21 @@ export function App() {
     setIsRolling(true);
     soundEngine.playDiceRoll();
 
+    const isSnakes = curr.gameType === 'snakes';
     const { roll, nextDryRolls } = rollDiceWithYardAssist({
       colorTokens: curr.tokens[curr.turnColor],
       dryRolls: localYardDryRollsRef.current[curr.turnColor] || 0,
       consecutiveSixes: curr.consecutiveSixes,
     });
     localYardDryRollsRef.current[curr.turnColor] = nextDryRolls;
-    const nextSixes = roll === 6 ? curr.consecutiveSixes + 1 : 0;
+    const nextSixes = !isSnakes && roll === 6 ? curr.consecutiveSixes + 1 : 0;
 
     localRollTimerRef.current = window.setTimeout(() => {
       setIsRolling(false);
       const latest = roomRef.current;
       if (!latest || latest.status !== 'playing') return;
 
-      if (nextSixes >= 3) {
+      if (!isSnakes && nextSixes >= 3) {
         showToast('Triple 6! Turn forfeited 😅', 1800);
         const nextColor = getNextTurnColor(latest.activeColors, latest.turnColor, latest.rankings);
         const after: RoomState = {
@@ -840,7 +933,11 @@ export function App() {
         return;
       }
 
-      const movable = getMovableTokenIds(latest.tokens[latest.turnColor], roll);
+      const movable = isSnakes
+        ? canSnakePlayerMove(latest.tokens[latest.turnColor], roll)
+          ? [0]
+          : []
+        : getMovableTokenIds(latest.tokens[latest.turnColor], roll);
       if (movable.length === 0) {
         const nextColor = getNextTurnColor(latest.activeColors, latest.turnColor, latest.rankings);
         const after: RoomState = {
@@ -887,7 +984,12 @@ export function App() {
   }, [clearLocalTimers, handleLocalMove, profile.autoMoveSingle, showToast, startLocalTurnTimer, updateProfile]);
 
   /* ---------------- MODE LAUNCHERS ---------------- */
-  const startLocalMode = (mode: 'computer' | 'passplay', count: 2 | 3 | 4, requestedThemeId?: string) => {
+  const startLocalMode = (
+    mode: 'computer' | 'passplay',
+    count: 2 | 3 | 4 | 6 | 8,
+    requestedThemeId?: string,
+    gameType: GameType = 'ludo'
+  ) => {
     clearLocalTimers();
     localYardDryRollsRef.current = {};
     const candidateTheme = requestedThemeId || profile.boardTheme || DEFAULT_THEME_ID;
@@ -896,8 +998,8 @@ export function App() {
         ? candidateTheme
         : DEFAULT_THEME_ID;
     const activeColors = getActiveColorsForCount(count) as PlayerColor[];
-    const botNames = ['Arjun Bot', 'Priya Bot', 'Kabir Bot'];
-    const botAvatars = ['🦁', '🦊', '🐼'];
+    const botNames = ['Arjun Bot', 'Priya Bot', 'Kabir Bot', 'Maya Bot', 'Rohan Bot', 'Zoya Bot', 'Vikram Bot'];
+    const botAvatars = ['🦁', '🦊', '🐼', '🐯', '🦅', '🐺', '🐲'];
 
     const players = activeColors.map((color, idx) => {
       if (idx === 0) {
@@ -921,7 +1023,7 @@ export function App() {
         playerId: `local_${idx}`,
         socketId: null,
         name: isBot ? botNames[(idx - 1) % botNames.length] : `Friend ${idx + 1}`,
-        avatar: isBot ? botAvatars[(idx - 1) % botAvatars.length] : ['😄', '😎', '🌟'][idx % 3],
+        avatar: isBot ? botAvatars[(idx - 1) % botAvatars.length] : ['😄', '😎', '🌟', '🎮', '🔥', '👑', '⚡'][idx % 7],
         country: 'IN',
         coins: 2400 + idx * 800,
         color,
@@ -936,13 +1038,18 @@ export function App() {
     const newRoom: RoomState = {
       code: mode === 'computer' ? 'VS-BOT' : 'PASSPLAY',
       mode,
+      gameType,
       themeId: activeTheme,
       themeConfig: themeCatalog.find((t) => t.id === activeTheme) || null,
       maxPlayers: count,
       status: 'playing',
       activeColors,
       players,
-      tokens: createInitialTokens(activeColors) as unknown as Record<PlayerColor, number[]>,
+      tokens: (
+        gameType === 'snakes'
+          ? createInitialSnakeTokens(activeColors)
+          : createInitialTokens(activeColors)
+      ) as unknown as Record<PlayerColor, number[]>,
       turnColor: activeColors[0],
       phase: 'ROLL',
       diceValue: null,
@@ -956,8 +1063,8 @@ export function App() {
           system: true,
           text:
             mode === 'computer'
-              ? 'Match started vs Smart Bots! 15s turn timer is active.'
-              : 'Pass N Play started! Hand the device on each turn.',
+              ? `${gameType === 'snakes' ? 'Snakes & Ladders' : 'Ludo'} (${count}P) vs Bots started!`
+              : `Pass N Play ${gameType === 'snakes' ? 'Snakes & Ladders' : 'Ludo'} (${count}P) started!`,
           timestamp: Date.now(),
         },
       ],
@@ -992,10 +1099,10 @@ export function App() {
     ensureSocket();
   }, [ensureSocket, isAdminRoute, profile.identitySet]);
 
-  const handlePlayOnline = (playerCount: 2 | 4, themeId?: string) => {
+  const handlePlayOnline = (playerCount: 2 | 4 | 6 | 8, themeId?: string, gameType: GameType = 'ludo') => {
     const s = ensureSocket();
     setConnectionError(null);
-    beginPendingMatch('Joining online match...');
+    beginPendingMatch(`Joining ${playerCount}P ${gameType === 'snakes' ? 'Snakes & Ladders' : 'Ludo'} match...`);
     s.emit(
       'find_online_match',
       {
@@ -1005,6 +1112,7 @@ export function App() {
         country: profile.country,
         coins: profile.coins,
         maxPlayers: playerCount,
+        gameType,
         themeId: themeId || profile.boardTheme || DEFAULT_THEME_ID,
       },
       (res: { ok: boolean; room?: RoomState; seatToken?: string; error?: string }) => {
@@ -1018,10 +1126,13 @@ export function App() {
   };
 
   const handleCreateFriendRoom = (
-    playerCount: 2 | 3 | 4,
+    playerCount: 2 | 3 | 4 | 6 | 8,
     roomType: 'standard' | 'video' = 'standard',
     passkey?: string,
-    themeId?: string
+    themeId?: string,
+    gameType: GameType = 'ludo',
+    challengeMode = false,
+    stakeCoins = 0
   ) => {
     const s = ensureSocket();
     setConnectionError(null);
@@ -1036,8 +1147,11 @@ export function App() {
         coins: profile.coins,
         maxPlayers: playerCount,
         mode: 'friends',
+        gameType,
         roomType,
         passkey,
+        challengeMode,
+        stakeCoins,
         themeId: themeId || profile.boardTheme || DEFAULT_THEME_ID,
       },
       (res: { ok: boolean; room?: RoomState; seatToken?: string; error?: string }) => {
@@ -1046,6 +1160,40 @@ export function App() {
           storeSeatToken(res.room.code, res.seatToken);
           setRoom(res.room);
         } else if (res?.error) setConnectionError(res.error);
+      }
+    );
+  };
+
+  const handleUpdateStake = (code: string, stakeCoins: number) => {
+    socketRef.current?.emit(
+      'update_stake',
+      { code, stakeCoins },
+      (res?: { ok: boolean; error?: string }) => {
+        if (res && !res.ok && res.error) {
+          showToast(res.error, 2600);
+        } else {
+          showToast(`Stake updated to 🪙 ${stakeCoins.toLocaleString()}!`, 1800);
+        }
+      }
+    );
+  };
+
+  const handleJoinTournamentMatch = (tournamentId: string, matchId: string) => {
+    const s = ensureSocket();
+    setConnectionError(null);
+    beginPendingMatch('Joining tournament table...');
+    s.emit(
+      'join_tournament_match',
+      { tournamentId, matchId, playerId: profile.playerId },
+      (res: { ok: boolean; room?: RoomState; seatToken?: string; error?: string }) => {
+        clearPendingMatch();
+        if (res?.ok && res.room) {
+          storeSeatToken(res.room.code, res.seatToken);
+          setModal('none');
+          setRoom(res.room);
+        } else if (res?.error) {
+          showToast(res.error, 2600);
+        }
       }
     );
   };
@@ -1404,6 +1552,16 @@ export function App() {
     );
   }
 
+  if (showSplash) {
+    return (
+      <LoadingSplashScreen
+        statusLabel={splashStatus}
+        serverReady={splashServerReady}
+        onFinish={() => setShowSplash(false)}
+      />
+    );
+  }
+
   if (!profile.identitySet) {
     return (
       <PlayerIdentityScreen
@@ -1420,6 +1578,8 @@ export function App() {
       <WaitingRoomModal
         room={room}
         isHost={Boolean(me?.isHost)}
+        myPlayerId={profile.playerId}
+        myCoins={profile.coins}
         isMicOn={voice.isMicOn}
         isCameraOn={voice.isCameraOn}
         micError={voice.micError}
@@ -1427,6 +1587,7 @@ export function App() {
         localVideoStream={voice.localVideoStream}
         onToggleMic={voice.toggleMic}
         onToggleCamera={voice.toggleCamera}
+        onUpdateStake={(stakeCoins) => handleUpdateStake(room.code, stakeCoins)}
         isStarting={Boolean(pendingMatchLabel)}
         startingLabel={pendingMatchLabel}
         onStartMatch={(fillWithBots) => {
@@ -1519,8 +1680,9 @@ export function App() {
             } else {
               startLocalMode(
                 room.mode === 'computer' ? 'computer' : 'passplay',
-                room.maxPlayers as 2 | 3 | 4,
-                room.themeId
+                room.maxPlayers as 2 | 3 | 4 | 6 | 8,
+                room.themeId,
+                room.gameType || 'ludo'
               );
             }
           }}
@@ -1609,9 +1771,10 @@ export function App() {
         onPlayOnline={handlePlayOnline}
         onCreateFriendRoom={handleCreateFriendRoom}
         onJoinFriendRoom={handleJoinFriendRoom}
-        onStartComputer={(cnt, tId) => startLocalMode('computer', cnt, tId)}
-        onStartPassPlay={(cnt, tId) => startLocalMode('passplay', cnt, tId)}
+        onStartComputer={(cnt, tId, gType) => startLocalMode('computer', cnt, tId, gType)}
+        onStartPassPlay={(cnt, tId, gType) => startLocalMode('passplay', cnt, tId, gType)}
         onOpenDailyModal={() => setModal('daily')}
+        onOpenTournamentsModal={() => setModal('tournaments')}
         onOpenShopModal={() => {
           if (hasBackendServer()) {
             fetch(`${getConfiguredBackendUrl()}/api/themes`)
@@ -1753,6 +1916,16 @@ export function App() {
         <FeedbackModal
           profile={profile}
           onSubmitFeedback={handleSubmitFeedback}
+          onClose={() => setModal('none')}
+        />
+      )}
+
+      {modal === 'tournaments' && (
+        <TournamentsModal
+          profile={profile}
+          backendUrl={hasBackendServer() ? getConfiguredBackendUrl() : undefined}
+          onCoinsUpdated={(coins) => updateProfile({ coins })}
+          onJoinMatch={handleJoinTournamentMatch}
           onClose={() => setModal('none')}
         />
       )}

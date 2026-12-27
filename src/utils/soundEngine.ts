@@ -566,6 +566,17 @@ class SoundEngine {
       }
     }
   }
+
+  playLadderClimb() {
+    [392, 493.88, 587.33, 783.99, 987.77].forEach((f, i) => {
+      this.tone(f, 0.14, 'triangle', 0.11, i * 0.06);
+    });
+  }
+
+  playSnakeSlide() {
+    this.sweepTone(620, 170, 0.34, 'sawtooth', 0.075, 0);
+    this.sweepTone(460, 140, 0.28, 'sine', 0.07, 0.06);
+  }
 }
 
 export const soundEngine = new SoundEngine();
