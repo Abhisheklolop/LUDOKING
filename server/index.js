@@ -366,6 +366,29 @@ function serializeRoom(room) {
   };
 }
 
+function clearEmptyGraceTimer(room) {
+  if (room?.emptyGraceTimer) {
+    clearTimeout(room.emptyGraceTimer);
+    room.emptyGraceTimer = null;
+  }
+}
+
+function scheduleEmptyRoomCleanup(room, reason = 'All players disconnected') {
+  clearEmptyGraceTimer(room);
+  // Keep an in-progress match alive for 2 minutes so players who hit Home/Back or refreshed can rejoin!
+  room.emptyGraceTimer = setTimeout(async () => {
+    room.emptyGraceTimer = null;
+    if (!rooms.has(room.code)) return;
+    const activeHumans = room.players.filter((p) => !p.isBot && p.connected);
+    if (activeHumans.length > 0) return;
+    if (room.status !== 'finished') {
+      await refundChallengeStakes(room, reason);
+    }
+    clearRoomTimers(room);
+    rooms.delete(room.code);
+  }, 2 * 60 * 1000);
+}
+
 function clearRoomTimers(room) {
   if (room.turnTimer) {
     clearTimeout(room.turnTimer);
@@ -1120,10 +1143,15 @@ io.on('connection', (socket) => {
 
     const existing = playerId ? room.players.find((p) => p.playerId === playerId && !p.isBot) : null;
     if (existing) {
+      if (existing.leftPermanently) {
+        if (ack) ack({ ok: false, notFound: true, error: 'You already left this match.' });
+        return;
+      }
       if (!existing.seatToken || !safeEqual(providedSeatToken, existing.seatToken)) {
         if (ack) ack({ ok: false, error: 'Unauthorized reconnection: invalid seat token.' });
         return;
       }
+      clearEmptyGraceTimer(room);
       existing.socketId = socket.id;
       existing.connected = true;
       bindSocketIdentity(socket, playerId);
@@ -1369,10 +1397,15 @@ io.on('connection', (socket) => {
     let seatToken;
     const existing = targetRoom.players.find((p) => p.playerId === cleanPlayerId);
     if (existing) {
+      if (existing.leftPermanently) {
+        if (ack) ack({ ok: false, error: 'You already left this match.' });
+        return;
+      }
       if (!safeEqual(String(payload?.seatToken || ''), existing.seatToken)) {
         if (ack) ack({ ok: false, error: 'Unauthorized seat access.' });
         return;
       }
+      clearEmptyGraceTimer(targetRoom);
       existing.socketId = socket.id;
       existing.connected = true;
       seatToken = existing.seatToken;
@@ -1898,7 +1931,63 @@ io.on('connection', (socket) => {
     }
   });
 
-  socket.on('leave_room', async ({ code } = {}) => {
+  socket.on('rejoin_room', async (payload = {}, ack) => {
+    const playerId = sanitizePlayerId(payload?.playerId, '');
+    if (!playerId) {
+      if (ack) ack({ ok: false, notFound: true, error: 'Player ID required.' });
+      return;
+    }
+    const requestedCode = sanitizeRoomCode(payload?.code || '');
+    const tokenMap = payload?.seatTokens && typeof payload.seatTokens === 'object' ? payload.seatTokens : {};
+
+    let targetRoom = requestedCode ? rooms.get(requestedCode) : null;
+    let existing = targetRoom
+      ? targetRoom.players.find((p) => p.playerId === playerId && !p.isBot && !p.leftPermanently)
+      : null;
+
+    if (!targetRoom || !existing) {
+      for (const candidate of rooms.values()) {
+        if (candidate.status === 'finished') continue;
+        const found = candidate.players.find((p) => p.playerId === playerId && !p.isBot && !p.leftPermanently);
+        if (found) {
+          targetRoom = candidate;
+          existing = found;
+          break;
+        }
+      }
+    }
+
+    if (!targetRoom || !existing || targetRoom.status === 'finished') {
+      if (ack) ack({ ok: false, notFound: true, error: 'No active match found to rejoin.' });
+      return;
+    }
+
+    const providedToken = String(payload?.seatToken || tokenMap[targetRoom.code] || '');
+    if (!existing.seatToken || !safeEqual(providedToken, existing.seatToken)) {
+      if (ack) ack({ ok: false, error: 'Unauthorized seat token for rejoin.' });
+      return;
+    }
+
+    const restriction = checkPlayerRestriction(playerId);
+    if (restriction) {
+      if (ack) ack({ ok: false, error: restriction });
+      return;
+    }
+
+    clearEmptyGraceTimer(targetRoom);
+    existing.socketId = socket.id;
+    existing.connected = true;
+    bindSocketIdentity(socket, playerId);
+    const stored = await db.upsertPlayer(playerId, { lastIp: clientIp });
+    existing.name = stored.name;
+    existing.avatar = stored.avatar;
+    existing.coins = stored.coins;
+    socket.join(targetRoom.code);
+    broadcastRoom(targetRoom);
+    if (ack) ack({ ok: true, room: serializeRoom(targetRoom), seatToken: existing.seatToken });
+  });
+
+  socket.on('leave_room', async ({ code, permanent = true } = {}) => {
     const room = rooms.get(sanitizeRoomCode(code));
     if (!room) return;
     socket.leave(room.code);
@@ -1906,22 +1995,40 @@ io.on('connection', (socket) => {
     if (idx !== -1) {
       const leaving = room.players[idx];
       if (room.status === 'waiting') {
-        room.players.splice(idx, 1);
-        if (leaving.isHost && room.players.length > 0) {
-          room.players[0].isHost = true;
+        if (permanent) {
+          room.players.splice(idx, 1);
+          if (leaving.isHost && room.players.length > 0) {
+            room.players[0].isHost = true;
+          }
+        } else {
+          leaving.connected = false;
         }
       } else {
         leaving.connected = false;
         leaving.isMicOn = false;
         leaving.isSpeaking = false;
         leaving.isCameraOn = false;
-      }
-      if (room.players.filter((p) => !p.isBot && p.connected).length === 0) {
-        if (room.status !== 'finished') {
-          await refundChallengeStakes(room, 'All players left the match');
+        if (permanent) {
+          leaving.leftPermanently = true;
+          leaving.seatToken = null;
         }
-        clearRoomTimers(room);
-        rooms.delete(room.code);
+      }
+
+      const activeHumans = room.players.filter((p) => !p.isBot && p.connected);
+      const anyRecoverableHumans = room.players.some((p) => !p.isBot && !p.leftPermanently);
+
+      if (activeHumans.length === 0) {
+        if (room.status === 'playing' && anyRecoverableHumans) {
+          scheduleEmptyRoomCleanup(room, 'Match timed out after all players left');
+          broadcastRoom(room);
+        } else {
+          clearEmptyGraceTimer(room);
+          if (room.status !== 'finished') {
+            await refundChallengeStakes(room, 'All players left the match');
+          }
+          clearRoomTimers(room);
+          rooms.delete(room.code);
+        }
       } else {
         broadcastRoom(room);
       }
@@ -1953,11 +2060,17 @@ io.on('connection', (socket) => {
 
     const activeHumans = room.players.filter((p) => !p.isBot && p.connected);
     if (activeHumans.length === 0) {
-      if (room.status !== 'finished') {
-        await refundChallengeStakes(room, 'All players disconnected');
+      if (room.status === 'playing') {
+        scheduleEmptyRoomCleanup(room, 'All players disconnected');
+        broadcastRoom(room);
+      } else {
+        clearEmptyGraceTimer(room);
+        if (room.status !== 'finished') {
+          await refundChallengeStakes(room, 'All players disconnected');
+        }
+        clearRoomTimers(room);
+        rooms.delete(room.code);
       }
-      clearRoomTimers(room);
-      rooms.delete(room.code);
     } else {
       broadcastRoom(room);
     }

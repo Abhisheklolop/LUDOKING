@@ -71,6 +71,12 @@ interface LobbyScreenProps {
   pendingMatchLabel?: string | null;
   announcement?: string;
   maintenanceMode?: boolean;
+  activeSavedMatch?: {
+    summary: string;
+    code?: string;
+  } | null;
+  onRejoinSavedMatch?: () => void;
+  onAbandonSavedMatch?: () => void;
   features?: {
     onlineMode?: boolean;
     friendsMode?: boolean;
@@ -113,6 +119,9 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
   pendingMatchLabel,
   announcement,
   maintenanceMode,
+  activeSavedMatch,
+  onRejoinSavedMatch,
+  onAbandonSavedMatch,
   features,
 }) => {
   const [activeSheet, setActiveSheet] = useState<'none' | 'online' | 'friends' | 'computer' | 'passplay'>('none');
@@ -396,6 +405,40 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
       {(connectionError || disabledToast) && (
         <div className="relative z-20 max-w-lg mx-auto mt-3 px-4 py-2 rounded-xl bg-red-600/90 border border-red-300 text-xs sm:text-sm font-bold text-center shadow-lg">
           {disabledToast || connectionError}
+        </div>
+      )}
+
+      {activeSavedMatch && onRejoinSavedMatch && (
+        <div className="relative z-20 max-w-xl w-[92%] mx-auto mt-2.5 px-3.5 py-2.5 rounded-2xl bg-emerald-950/90 border-2 border-emerald-400/80 shadow-xl flex flex-wrap items-center justify-between gap-2.5">
+          <div className="min-w-0">
+            <div className="text-xs sm:text-sm font-extrabold text-emerald-300 flex items-center gap-1.5">
+              <span>🎮 Active Match in Progress</span>
+              {activeSavedMatch.code && (
+                <span className="px-1.5 py-0.5 rounded bg-emerald-400/20 text-emerald-200 text-[10px] font-mono">
+                  {activeSavedMatch.code}
+                </span>
+              )}
+            </div>
+            <div className="text-[11px] text-emerald-100/90 truncate">{activeSavedMatch.summary}</div>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={onRejoinSavedMatch}
+              className="px-3.5 py-1.5 rounded-xl bg-gradient-to-b from-emerald-400 to-emerald-600 border border-yellow-200 text-slate-950 font-extrabold text-xs shadow hover:brightness-105"
+            >
+              Rejoin Old Game →
+            </button>
+            {onAbandonSavedMatch && (
+              <button
+                type="button"
+                onClick={onAbandonSavedMatch}
+                className="px-2.5 py-1.5 rounded-xl bg-red-600/25 hover:bg-red-600/40 border border-red-400/50 text-red-200 font-bold text-[11px]"
+              >
+                Leave
+              </button>
+            )}
+          </div>
         </div>
       )}
 

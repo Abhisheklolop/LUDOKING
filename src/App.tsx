@@ -61,27 +61,92 @@ import {
 
 const STEP_MS = 145;
 const SEAT_TOKENS_KEY = 'ludo_seat_tokens_v1';
+const ACTIVE_MATCH_KEY = 'ludo_active_match_v1';
+
+interface SavedActiveMatch {
+  type: 'online' | 'local';
+  code?: string;
+  playerId: string;
+  minimized: boolean;
+  summary: string;
+  savedAt: number;
+  room?: RoomState;
+}
+
+function getAllStoredSeatTokens(): Record<string, string> {
+  try {
+    const localRaw = localStorage.getItem(SEAT_TOKENS_KEY);
+    const sessRaw = sessionStorage.getItem(SEAT_TOKENS_KEY);
+    return {
+      ...(sessRaw ? JSON.parse(sessRaw) : {}),
+      ...(localRaw ? JSON.parse(localRaw) : {}),
+    };
+  } catch {
+    return {};
+  }
+}
 
 function getStoredSeatToken(code: string): string | undefined {
-  try {
-    const raw = sessionStorage.getItem(SEAT_TOKENS_KEY);
-    if (!raw) return undefined;
-    const map = JSON.parse(raw);
-    return map[code.toUpperCase()];
-  } catch {
-    return undefined;
-  }
+  return getAllStoredSeatTokens()[code.toUpperCase()];
 }
 
 function storeSeatToken(code: string, seatToken?: string) {
   if (!seatToken) return;
   try {
-    const raw = sessionStorage.getItem(SEAT_TOKENS_KEY);
-    const map = raw ? JSON.parse(raw) : {};
+    const map = getAllStoredSeatTokens();
     map[code.toUpperCase()] = seatToken;
-    sessionStorage.setItem(SEAT_TOKENS_KEY, JSON.stringify(map));
+    const raw = JSON.stringify(map);
+    localStorage.setItem(SEAT_TOKENS_KEY, raw);
+    sessionStorage.setItem(SEAT_TOKENS_KEY, raw);
   } catch {
     // ignore storage errors
+  }
+}
+
+function removeStoredSeatToken(code?: string) {
+  if (!code) return;
+  try {
+    const map = getAllStoredSeatTokens();
+    delete map[code.toUpperCase()];
+    const raw = JSON.stringify(map);
+    localStorage.setItem(SEAT_TOKENS_KEY, raw);
+    sessionStorage.setItem(SEAT_TOKENS_KEY, raw);
+  } catch {
+    // ignore
+  }
+}
+
+function loadSavedActiveMatch(playerId?: string): SavedActiveMatch | null {
+  try {
+    const raw = localStorage.getItem(ACTIVE_MATCH_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as SavedActiveMatch;
+    if (!parsed || !parsed.type) return null;
+    if (playerId && parsed.playerId && parsed.playerId !== playerId) return null;
+    // Online room grace expiry / stale local save guard (2 hours max)
+    if (Date.now() - Number(parsed.savedAt || 0) > 2 * 60 * 60 * 1000) {
+      localStorage.removeItem(ACTIVE_MATCH_KEY);
+      return null;
+    }
+    if (parsed.type === 'local' && (!parsed.room || parsed.room.status !== 'playing')) {
+      localStorage.removeItem(ACTIVE_MATCH_KEY);
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function writeSavedActiveMatch(entry: SavedActiveMatch | null) {
+  try {
+    if (!entry) {
+      localStorage.removeItem(ACTIVE_MATCH_KEY);
+    } else {
+      localStorage.setItem(ACTIVE_MATCH_KEY, JSON.stringify(entry));
+    }
+  } catch {
+    // ignore quota errors
   }
 }
 
@@ -131,6 +196,8 @@ export function App() {
   const [captureFlashCell, setCaptureFlashCell] = useState<{ row: number; col: number; key: number } | null>(null);
   const [connectionError, setConnectionError] = useState<string | null>(null);
   const [pendingMatchLabel, setPendingMatchLabel] = useState<string | null>(null);
+  const [savedMatch, setSavedMatch] = useState<SavedActiveMatch | null>(() => loadSavedActiveMatch(profile.playerId));
+  const [leaveSignal, setLeaveSignal] = useState(0);
 
   const [modal, setModal] = useState<
     'none' | 'daily' | 'store' | 'stats' | 'settings' | 'feedback' | 'tournaments'
@@ -153,6 +220,7 @@ export function App() {
   const roomRef = useRef<RoomState | null>(null);
   const matchRewardRecordedRef = useRef(false);
   const hasAutoJoinedRef = useRef(false);
+  const hasAttemptedRejoinRef = useRef(false);
 
   roomRef.current = room;
 
@@ -640,11 +708,15 @@ export function App() {
         setConnectionError(mod.message);
       }
       if (mod?.kicked) {
+        writeSavedActiveMatch(null);
+        setSavedMatch(null);
         setRoom(null);
       }
     });
 
     socket.on('room_closed_by_admin', (info: { reason?: string }) => {
+      writeSavedActiveMatch(null);
+      setSavedMatch(null);
       setRoom(null);
       setConnectionError(info?.reason || 'Room was closed by an administrator.');
     });
@@ -1255,7 +1327,111 @@ export function App() {
       });
     });
 
-  const handleLeaveRoom = () => {
+  // Persist active match so accidental phone Back / Home / refresh never loses the game
+  useEffect(() => {
+    if (!room) return;
+    if (room.status === 'finished') {
+      writeSavedActiveMatch(null);
+      setSavedMatch(null);
+      return;
+    }
+    const label = `${room.gameType === 'snakes' ? 'Snakes & Ladders' : 'Classic Ludo'} • ${room.maxPlayers}P`;
+    const isOnline = room.mode === 'online' || room.mode === 'friends';
+    const nextSaved: SavedActiveMatch = isOnline
+      ? {
+          type: 'online',
+          code: room.code,
+          playerId: profile.playerId,
+          minimized: false,
+          summary: `${label} (${room.mode === 'friends' ? 'Friends' : 'Online'})`,
+          savedAt: Date.now(),
+        }
+      : {
+          type: 'local',
+          playerId: profile.playerId,
+          minimized: false,
+          summary: `${label} (${room.mode === 'computer' ? 'VS Computer' : 'Pass N Play'})`,
+          savedAt: Date.now(),
+          room,
+        };
+    writeSavedActiveMatch(nextSaved);
+    setSavedMatch(nextSaved);
+  }, [profile.playerId, room]);
+
+  // Hardware / Phone Back Button Guard: prevents accidental exit during a match
+  useEffect(() => {
+    if (isAdminRoute || !room || (room.status !== 'playing' && room.status !== 'waiting')) return;
+    try {
+      if (window.history.state?.ludoInMatch !== room.code) {
+        window.history.pushState({ ludoInMatch: room.code }, '');
+      }
+    } catch {
+      // ignore history errors
+    }
+
+    const onPopState = () => {
+      const current = roomRef.current;
+      if (!current || (current.status !== 'playing' && current.status !== 'waiting')) return;
+      try {
+        window.history.pushState({ ludoInMatch: current.code }, '');
+      } catch {
+        // ignore
+      }
+      if (current.status === 'playing') {
+        setLeaveSignal((n) => n + 1);
+      } else {
+        showToast('Press Leave Room button to exit the waiting room.', 2200);
+      }
+    };
+
+    window.addEventListener('popstate', onPopState);
+    return () => {
+      window.removeEventListener('popstate', onPopState);
+    };
+  }, [isAdminRoute, room?.code, room?.status, showToast]);
+
+  // Auto-rejoin active match after accidental close / phone Back / page reload
+  useEffect(() => {
+    if (isAdminRoute || hasAttemptedRejoinRef.current || !profile.identitySet || room) return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('room')) return;
+
+    hasAttemptedRejoinRef.current = true;
+    const saved = loadSavedActiveMatch(profile.playerId);
+    if (saved && saved.minimized) return;
+
+    if (saved?.type === 'local' && saved.room && saved.room.status === 'playing') {
+      setRoom(saved.room);
+      startLocalTurnTimer(saved.room);
+      showToast('🔄 Restored your running match!', 2200);
+      return;
+    }
+
+    if (hasBackendServer() && (saved?.type === 'online' || Object.keys(getAllStoredSeatTokens()).length > 0)) {
+      const s = ensureSocket();
+      s.emit(
+        'rejoin_room',
+        {
+          code: saved?.code,
+          playerId: profile.playerId,
+          seatToken: saved?.code ? getStoredSeatToken(saved.code) : undefined,
+          seatTokens: getAllStoredSeatTokens(),
+        },
+        (res: { ok: boolean; room?: RoomState; seatToken?: string; notFound?: boolean }) => {
+          if (res?.ok && res.room) {
+            storeSeatToken(res.room.code, res.seatToken);
+            setRoom(res.room);
+            showToast('🔄 Rejoined your running match!', 2200);
+          } else if (res?.notFound && saved?.type === 'online') {
+            writeSavedActiveMatch(null);
+            setSavedMatch(null);
+          }
+        }
+      );
+    }
+  }, [ensureSocket, isAdminRoute, profile.identitySet, profile.playerId, room, showToast]);
+
+  const handleLeaveRoom = (exitMode: 'minimize' | 'leave' = 'leave') => {
     clearPendingMatch();
     clearLocalTimers();
     if (stepIntervalRef.current) {
@@ -1278,10 +1454,98 @@ export function App() {
     setIsRolling(false);
     setStepAnim(null);
     voice.stopMic();
-    if (isOnlineRoom && room && socketRef.current) {
-      socketRef.current.emit('leave_room', { code: room.code });
+
+    const active = roomRef.current;
+    const permanent = exitMode !== 'minimize' || !active || active.status !== 'playing';
+    if (active && !permanent) {
+      const label = `${active.gameType === 'snakes' ? 'Snakes & Ladders' : 'Classic Ludo'} • ${active.maxPlayers}P`;
+      const isOnline = active.mode === 'online' || active.mode === 'friends';
+      const minimizedSave: SavedActiveMatch = isOnline
+        ? {
+            type: 'online',
+            code: active.code,
+            playerId: profile.playerId,
+            minimized: true,
+            summary: `${label} (${active.mode === 'friends' ? 'Friends' : 'Online'})`,
+            savedAt: Date.now(),
+          }
+        : {
+            type: 'local',
+            playerId: profile.playerId,
+            minimized: true,
+            summary: `${label} (${active.mode === 'computer' ? 'VS Computer' : 'Pass N Play'})`,
+            savedAt: Date.now(),
+            room: active,
+          };
+      writeSavedActiveMatch(minimizedSave);
+      setSavedMatch(minimizedSave);
+      if (isOnline && socketRef.current) {
+        socketRef.current.emit('leave_room', { code: active.code, permanent: false });
+      }
+      showToast('Match paused in background — tap Rejoin anytime!', 2400);
+    } else {
+      writeSavedActiveMatch(null);
+      setSavedMatch(null);
+      if (active?.code) removeStoredSeatToken(active.code);
+      if (isOnlineRoom && active && socketRef.current) {
+        socketRef.current.emit('leave_room', { code: active.code, permanent: true });
+      }
     }
     setRoom(null);
+  };
+
+  const handleRejoinSavedMatch = () => {
+    const saved = loadSavedActiveMatch(profile.playerId) || savedMatch;
+    if (!saved) {
+      setSavedMatch(null);
+      return;
+    }
+    if (saved.type === 'local' && saved.room) {
+      const resumed = { ...saved.room, turnDeadline: Date.now() + TURN_DURATION_MS, serverNow: Date.now() };
+      writeSavedActiveMatch({ ...saved, minimized: false, savedAt: Date.now() });
+      setRoom(resumed);
+      startLocalTurnTimer(resumed);
+      return;
+    }
+    if (saved.type === 'online' && saved.code) {
+      const s = ensureSocket();
+      beginPendingMatch(`Rejoining ${saved.code}...`);
+      s.emit(
+        'rejoin_room',
+        {
+          code: saved.code,
+          playerId: profile.playerId,
+          seatToken: getStoredSeatToken(saved.code),
+          seatTokens: getAllStoredSeatTokens(),
+        },
+        (res: { ok: boolean; room?: RoomState; seatToken?: string; error?: string; notFound?: boolean }) => {
+          clearPendingMatch();
+          if (res?.ok && res.room) {
+            storeSeatToken(res.room.code, res.seatToken);
+            setRoom(res.room);
+          } else {
+            if (res?.notFound) {
+              writeSavedActiveMatch(null);
+              removeStoredSeatToken(saved.code);
+              setSavedMatch(null);
+            }
+            setConnectionError(res?.error || 'Could not rejoin that match (it may have ended).');
+          }
+        }
+      );
+    }
+  };
+
+  const handleAbandonSavedMatch = () => {
+    const saved = loadSavedActiveMatch(profile.playerId) || savedMatch;
+    if (saved?.type === 'online' && saved.code) {
+      if (hasBackendServer() && socketRef.current) {
+        socketRef.current.emit('leave_room', { code: saved.code, permanent: true });
+      }
+      removeStoredSeatToken(saved.code);
+    }
+    writeSavedActiveMatch(null);
+    setSavedMatch(null);
   };
 
   const handleRegisterIdentity = async (
@@ -1610,7 +1874,7 @@ export function App() {
             }
           );
         }}
-        onLeave={handleLeaveRoom}
+        onLeave={() => handleLeaveRoom('leave')}
       />
     );
   }
@@ -1695,7 +1959,8 @@ export function App() {
               );
             }
           }}
-          onExit={handleLeaveRoom}
+          onExit={(m) => handleLeaveRoom(m || 'leave')}
+          externalLeaveSignal={leaveSignal}
           isMicOn={voice.isMicOn}
           isCameraOn={voice.isCameraOn}
           isSpeakerMuted={voice.isSpeakerMuted}
@@ -1803,6 +2068,9 @@ export function App() {
         pendingMatchLabel={pendingMatchLabel}
         announcement={serverConfig?.announcement}
         maintenanceMode={serverConfig?.maintenanceMode}
+        activeSavedMatch={savedMatch ? { summary: savedMatch.summary, code: savedMatch.code } : null}
+        onRejoinSavedMatch={handleRejoinSavedMatch}
+        onAbandonSavedMatch={handleAbandonSavedMatch}
         features={serverConfig?.features}
       />
 

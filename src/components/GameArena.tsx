@@ -61,7 +61,8 @@ interface GameArenaProps {
   onSendChat: (text: string, quickChat?: boolean) => void;
   onSendGift: (toColor: PlayerColor, emoji: string, label: string) => void;
   onRematch: () => void;
-  onExit: () => void;
+  onExit: (mode?: 'minimize' | 'leave') => void;
+  externalLeaveSignal?: number;
   isMicOn: boolean;
   isCameraOn?: boolean;
   isSpeakerMuted: boolean;
@@ -100,6 +101,7 @@ export const GameArena: React.FC<GameArenaProps> = ({
   onSendGift,
   onRematch,
   onExit,
+  externalLeaveSignal = 0,
   isMicOn,
   isCameraOn = false,
   isSpeakerMuted,
@@ -127,7 +129,14 @@ export const GameArena: React.FC<GameArenaProps> = ({
   const [giftTargetColor, setGiftTargetColor] = useState<PlayerColor | null>(null);
   const [quickChatOpen, setQuickChatOpen] = useState(false);
   const [copiedCode, setCopiedCode] = useState(false);
+  const [leaveConfirmOpen, setLeaveConfirmOpen] = useState(false);
   const prevMsgCountRef = useRef(room.chatHistory.length);
+
+  useEffect(() => {
+    if (externalLeaveSignal > 0 && room.status === 'playing') {
+      setLeaveConfirmOpen(true);
+    }
+  }, [externalLeaveSignal, room.status]);
 
   // Sync clock offset between server & client for accurate 15s countdown without re-rendering GameArena every 100ms
   const clockOffsetMs = useMemo(
@@ -376,8 +385,14 @@ export const GameArena: React.FC<GameArenaProps> = ({
         <div className="flex items-center gap-2">
           <button
             type="button"
-            onClick={onExit}
-            title="Back to Lobby"
+            onClick={() => {
+              if (room.status === 'playing') {
+                setLeaveConfirmOpen(true);
+              } else {
+                onExit('leave');
+              }
+            }}
+            title="Back / Leave Match"
             className={`w-9 h-9 rounded-xl ${visuals.hudBtnClass} flex items-center justify-center hover:brightness-110`}
           >
             <ArrowLeft className="w-4 h-4" />
@@ -753,13 +768,56 @@ export const GameArena: React.FC<GameArenaProps> = ({
         voiceSupported={voiceSupported}
       />
 
+      {/* Accidental Exit Guard Modal */}
+      {leaveConfirmOpen && (
+        <div className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className={`w-full max-w-sm rounded-3xl ${visuals.podFrameClass} p-5 border-2 border-amber-400/70 shadow-2xl space-y-3`}>
+            <h3 className="font-display text-xl font-extrabold text-amber-300 text-center">
+              Match Still Running!
+            </h3>
+            <p className="text-xs text-blue-100/90 text-center leading-relaxed">
+              Galti se Home/Back dab gaya kya? Aap <strong>Continue</strong> kar sakte hain, ya Lobby jaakar baad mein apna <strong>purana match wapas join</strong> kar sakte hain.
+            </p>
+            <div className="space-y-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setLeaveConfirmOpen(false)}
+                className="w-full py-3 rounded-2xl bg-gradient-to-b from-emerald-400 to-emerald-600 border-2 border-emerald-200 text-slate-950 font-extrabold text-sm shadow-lg hover:brightness-105"
+              >
+                Continue Playing
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setLeaveConfirmOpen(false);
+                  onExit('minimize');
+                }}
+                className="w-full py-2.5 rounded-2xl bg-sky-500/20 hover:bg-sky-500/30 border border-sky-300/60 text-sky-100 font-extrabold text-xs"
+              >
+                Go to Home (Rejoin Old Game Anytime)
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setLeaveConfirmOpen(false);
+                  onExit('leave');
+                }}
+                className="w-full py-2.5 rounded-2xl bg-red-600/25 hover:bg-red-600/40 border border-red-400/60 text-red-200 font-extrabold text-xs"
+              >
+                Leave Match Permanently
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Match Podium / Rematch Modal */}
       {room.status === 'finished' && (
         <PodiumModal
           rankings={room.rankings}
           players={room.players}
           onRematch={onRematch}
-          onExit={onExit}
+          onExit={() => onExit('leave')}
         />
       )}
     </div>
