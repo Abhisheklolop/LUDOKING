@@ -205,9 +205,6 @@ export function createApiRouter({
   serializeRoom,
   emitToRoom,
   refundChallengeStakes,
-  onPlayerOnline,
-  getTelegramStatus,
-  sendSuperAdminTestAlert,
 }) {
   const router = express.Router();
 
@@ -459,10 +456,6 @@ export function createApiRouter({
       await db.deletePlayer(existing.playerId);
     }
 
-    if (onPlayerOnline) {
-      onPlayerOnline(migrated, 'register');
-    }
-
     res.json({
       ok: true,
       player: decoratePlayerForClient(db, migrated),
@@ -507,9 +500,6 @@ export function createApiRouter({
       country: sanitizeCountry(req.body?.country || existing.country),
       lastIp: getClientIp(req),
     });
-    if (onPlayerOnline) {
-      onPlayerOnline(player, 'sync');
-    }
     res.json({
       ok: true,
       needsIdentity: false,
@@ -2756,73 +2746,6 @@ export function createApiRouter({
     await db.saveKey('tournaments');
     await audit(req, 'DELETE_TOURNAMENT', removed.id, removed.name);
     res.json({ ok: true });
-  });
-
-  // Super Admin ONLY: Online player notifications & Telegram phone message alerts
-  router.get('/admin/superadmin-alerts', requireAdminAuth, requireSuperAdmin, (_req, res) => {
-    const alerts = Array.isArray(db.state.superAdminAlerts) ? db.state.superAdminAlerts : [];
-    const unreadCount = alerts.filter((a) => !a.read).length;
-    res.json({
-      ok: true,
-      alerts,
-      unreadCount,
-      telegram: getTelegramStatus
-        ? getTelegramStatus()
-        : { configured: false, enabled: true, fromEnv: false, chatId: '', botTokenMasked: '' },
-    });
-  });
-
-  router.post('/admin/superadmin-alerts/read', requireAdminAuth, requireSuperAdmin, async (req, res) => {
-    const list = await db.markSuperAdminAlertsRead(req.body?.id || null);
-    res.json({
-      ok: true,
-      unreadCount: list.filter((a) => !a.read).length,
-    });
-  });
-
-  router.delete('/admin/superadmin-alerts', requireAdminAuth, requireSuperAdmin, async (req, res) => {
-    await db.clearSuperAdminAlerts();
-    await audit(req, 'CLEAR_SUPERADMIN_ALERTS', 'alerts', 'Cleared online player alerts');
-    res.json({ ok: true });
-  });
-
-  router.post('/admin/superadmin-alerts/telegram', requireAdminAuth, requireSuperAdmin, async (req, res) => {
-    const botToken = typeof req.body?.telegramBotToken === 'string' ? req.body.telegramBotToken.trim() : undefined;
-    const chatId = typeof req.body?.telegramChatId === 'string' ? req.body.telegramChatId.trim() : undefined;
-    const clearToken = req.body?.clearToken === true;
-    const enabled = typeof req.body?.enabled === 'boolean' ? req.body.enabled : undefined;
-
-    if (botToken && !/^\d{6,}:[A-Za-z0-9_-]{20,}$/.test(botToken)) {
-      return res.status(400).json({ ok: false, error: 'Invalid Telegram Bot Token format.' });
-    }
-    if (chatId && !/^-?\d{4,20}$/.test(chatId)) {
-      return res.status(400).json({ ok: false, error: 'Invalid Telegram Chat ID (expected numeric ID).' });
-    }
-
-    await db.setSuperAdminNotify({
-      telegramBotToken: botToken,
-      telegramChatId: chatId,
-      clearToken,
-      enabled,
-    });
-    await audit(req, 'UPDATE_TELEGRAM_ALERTS', 'telegram', enabled === false ? 'Paused' : 'Updated');
-    res.json({
-      ok: true,
-      telegram: getTelegramStatus
-        ? getTelegramStatus()
-        : { configured: false, enabled: true, fromEnv: false, chatId: '', botTokenMasked: '' },
-    });
-  });
-
-  router.post('/admin/superadmin-alerts/test', requireAdminAuth, requireSuperAdmin, async (req, res) => {
-    const result = sendSuperAdminTestAlert
-      ? await sendSuperAdminTestAlert(req.admin?.username || 'Owner')
-      : null;
-    res.json({
-      ok: true,
-      alert: result?.alert || null,
-      telegramResult: result?.telegramResult || { ok: false, skipped: true, reason: 'Unavailable' },
-    });
   });
 
   return router;

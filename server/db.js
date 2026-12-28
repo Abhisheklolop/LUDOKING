@@ -92,8 +92,6 @@ export class DataStore {
       themes: createDefaultThemeCatalog(),
       music: { home: null, game: null },
       musicLibrary: [],
-      superAdminAlerts: [],
-      superAdminNotify: { telegramBotToken: '', telegramChatId: '', enabled: true },
       meta: { nextPlayerSeq: 1 },
       config: defaultServerConfig(initialVideoPasskey),
     };
@@ -127,18 +125,6 @@ export class DataStore {
     }
     if (!Array.isArray(this.state.musicLibrary)) {
       this.state.musicLibrary = [];
-    }
-    if (!Array.isArray(this.state.superAdminAlerts)) {
-      this.state.superAdminAlerts = [];
-    }
-    if (!this.state.superAdminNotify || typeof this.state.superAdminNotify !== 'object') {
-      this.state.superAdminNotify = { telegramBotToken: '', telegramChatId: '', enabled: true };
-    } else {
-      this.state.superAdminNotify = {
-        telegramBotToken: String(this.state.superAdminNotify.telegramBotToken || '').trim(),
-        telegramChatId: String(this.state.superAdminNotify.telegramChatId || '').trim(),
-        enabled: this.state.superAdminNotify.enabled !== false,
-      };
     }
     if (!this.state.config || typeof this.state.config !== 'object') {
       this.state.config = defaultServerConfig();
@@ -821,63 +807,5 @@ export class DataStore {
     };
     const nextList = [entry, ...(Array.isArray(pl.loginActivity) ? pl.loginActivity : [])].slice(0, 20);
     await this.upsertPlayer(playerId, { loginActivity: nextList, lastIp: entry.ip });
-  }
-
-  async addSuperAdminAlert({ playerId, playerName, avatar = '👑', country = 'IN', source = 'online' }) {
-    const entry = {
-      id: `sa_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
-      playerId: String(playerId || '').slice(0, 24),
-      playerName: String(playerName || 'Player').slice(0, 24),
-      avatar: String(avatar || '👑').slice(0, 16),
-      country: String(country || 'IN').slice(0, 8),
-      source: String(source || 'online').slice(0, 24),
-      read: false,
-      createdAt: Date.now(),
-    };
-    this.state.superAdminAlerts = [entry, ...(this.state.superAdminAlerts || [])].slice(0, 100);
-    await this.saveKey('superAdminAlerts');
-    return entry;
-  }
-
-  async markSuperAdminAlertsRead(alertId = null) {
-    const list = this.state.superAdminAlerts || [];
-    let changed = false;
-    for (const item of list) {
-      if (!alertId || item.id === alertId) {
-        if (!item.read) {
-          item.read = true;
-          changed = true;
-        }
-      }
-    }
-    if (changed) {
-      await this.saveKey('superAdminAlerts');
-    }
-    return list;
-  }
-
-  async clearSuperAdminAlerts() {
-    this.state.superAdminAlerts = [];
-    await this.saveKey('superAdminAlerts');
-  }
-
-  async setSuperAdminNotify(patch = {}) {
-    const cur = this.state.superAdminNotify || { telegramBotToken: '', telegramChatId: '', enabled: true };
-    const next = {
-      telegramBotToken:
-        patch.clearToken === true
-          ? ''
-          : typeof patch.telegramBotToken === 'string' && patch.telegramBotToken.trim()
-            ? patch.telegramBotToken.trim()
-            : cur.telegramBotToken || '',
-      telegramChatId:
-        typeof patch.telegramChatId === 'string'
-          ? patch.telegramChatId.trim()
-          : cur.telegramChatId || '',
-      enabled: typeof patch.enabled === 'boolean' ? patch.enabled : cur.enabled !== false,
-    };
-    this.state.superAdminNotify = next;
-    await this.saveKey('superAdminNotify');
-    return next;
   }
 }
