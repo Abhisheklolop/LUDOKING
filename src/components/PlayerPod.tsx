@@ -178,7 +178,7 @@ const PlayerPodComponent: React.FC<PlayerPodProps> = ({
         className={`${
           compact
             ? 'flex-1 min-w-[78px] max-w-[140px] h-[64px] sm:h-[70px] text-[10px]'
-            : 'w-[48.5%] max-w-[202px] h-[90px] sm:h-[94px] text-xs'
+            : 'w-[49%] max-w-[260px] h-[90px] sm:h-[94px] text-xs'
         } flex items-center justify-center font-semibold ${visuals.emptySeatClass}`}
       >
         Empty Seat
@@ -341,7 +341,7 @@ const PlayerPodComponent: React.FC<PlayerPodProps> = ({
       className={`relative ${
         compact
           ? 'flex-1 min-w-[78px] max-w-[140px] h-[64px] sm:h-[70px] rounded-xl p-1'
-          : 'w-[48.5%] max-w-[202px] h-[90px] sm:h-[94px] rounded-2xl p-1.5 sm:p-2'
+          : 'w-[49%] max-w-[260px] h-[90px] sm:h-[94px] rounded-2xl p-1.5 sm:p-2'
       } ${visuals.podFrameClass} transition-transform duration-200 ${
         isTurn ? `${visuals.podActiveClass} scale-[1.03] z-20` : 'opacity-95'
       }`}

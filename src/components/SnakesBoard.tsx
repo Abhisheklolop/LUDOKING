@@ -359,7 +359,7 @@ const SnakesBoardComponent: React.FC<SnakesBoardProps> = ({
       }`}
       style={{
         borderColor: visuals.boardBorderColor,
-        maxWidth: boardMaxWidth || 'min(90vw, 440px, calc(100dvh - 265px))',
+        maxWidth: boardMaxWidth || 'min(96vw, 640px, calc(100dvh - 245px))',
       }}
     >
       <div

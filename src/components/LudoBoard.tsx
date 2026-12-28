@@ -486,7 +486,7 @@ const LudoBoardComponent: React.FC<LudoBoardProps> = ({
     });
   }, [activeColors, canSelectToken, isRadialMulti, movableTokenIds, stepAnim, tokens, turnColor, visuals.boardArtUrl, visuals.yardSlots]);
 
-  const resolvedMaxWidth = boardMaxWidth || 'min(90vw, 440px, calc(100dvh - 265px))';
+  const resolvedMaxWidth = boardMaxWidth || 'min(96vw, 640px, calc(100dvh - 245px))';
 
   // Radial 6-Player & 8-Player Ludo Star Board
   if (isRadialMulti) {

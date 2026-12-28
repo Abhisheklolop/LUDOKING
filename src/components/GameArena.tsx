@@ -367,7 +367,7 @@ export const GameArena: React.FC<GameArenaProps> = ({
   }, [activeThemeId, profile.boardTheme]);
 
   return (
-    <div className={`relative h-[100dvh] max-h-[100dvh] w-full ${visuals.arenaBgClass} flex flex-col items-center justify-between py-1.5 sm:py-2.5 px-1.5 sm:px-4 overflow-hidden touch-manipulation`}>
+    <div className={`relative h-[100dvh] max-h-[100dvh] w-full ${visuals.arenaBgClass} flex flex-col items-center justify-between py-1 sm:py-2 px-1 sm:px-4 overflow-hidden touch-manipulation`}>
       {visuals.backdropUrl && (
         <>
           <img
@@ -381,7 +381,7 @@ export const GameArena: React.FC<GameArenaProps> = ({
         </>
       )}
       {/* Top HUD Bar */}
-      <header className="relative w-full max-w-[520px] flex items-center justify-between gap-2 z-20">
+      <header className="relative w-full max-w-[680px] flex items-center justify-between gap-2 z-20">
         <div className="flex items-center gap-2">
           <button
             type="button"
@@ -481,7 +481,7 @@ export const GameArena: React.FC<GameArenaProps> = ({
       </header>
 
       {/* Main Arena Column (fitted cleanly with fixed board body) */}
-      <main className="relative z-10 w-full max-w-[540px] flex-1 min-h-0 flex flex-col items-center justify-center gap-1.5 sm:gap-2 my-0.5">
+      <main className="relative z-10 w-full max-w-[700px] flex-1 min-h-0 flex flex-col items-center justify-center gap-1 sm:gap-1.5 my-0">
         {/* Toast Banner (Captures, Home, Timeouts, Triple 6, Mic/Cam warnings) */}
         {(bannerToast || cameraError || micError) && (
           <div className="absolute top-12 z-40 px-4 py-1.5 rounded-full bg-slate-950/90 border-2 border-amber-300 text-amber-300 font-extrabold text-xs sm:text-sm shadow-2xl animate-bounce pointer-events-none">
@@ -497,7 +497,7 @@ export const GameArena: React.FC<GameArenaProps> = ({
             )}
           </div>
         ) : (
-          <div className="w-full max-w-[490px] flex items-center justify-between gap-2 px-0.5">
+          <div className="w-full max-w-[650px] flex items-center justify-between gap-2 px-0.5">
             {renderPod(perspective.topLeft, 'left')}
             {renderPod(perspective.topRight, 'right')}
           </div>
@@ -515,7 +515,7 @@ export const GameArena: React.FC<GameArenaProps> = ({
             stepAnim={stepAnim}
             themeId={activeThemeId}
             themeConfig={activeThemeConfig}
-            boardMaxWidth={isMultiSeat ? 'min(88vw, 405px, calc(100dvh - 235px))' : undefined}
+            boardMaxWidth={isMultiSeat ? 'min(96vw, 600px, calc(100dvh - 210px))' : undefined}
           />
         ) : (
           <LudoBoard
@@ -530,7 +530,7 @@ export const GameArena: React.FC<GameArenaProps> = ({
             themeId={activeThemeId}
             themeConfig={activeThemeConfig}
             rotationDeg={perspective.rotationDeg}
-            boardMaxWidth={isMultiSeat ? 'min(88vw, 405px, calc(100dvh - 235px))' : undefined}
+            boardMaxWidth={isMultiSeat ? 'min(96vw, 600px, calc(100dvh - 210px))' : undefined}
           />
         )}
 
@@ -542,7 +542,7 @@ export const GameArena: React.FC<GameArenaProps> = ({
             )}
           </div>
         ) : (
-          <div className="w-full max-w-[490px] flex items-center justify-between gap-2 px-0.5">
+          <div className="w-full max-w-[650px] flex items-center justify-between gap-2 px-0.5">
             {renderPod(perspective.bottomLeft, 'left')}
             {renderPod(perspective.bottomRight, 'right')}
           </div>
@@ -550,7 +550,7 @@ export const GameArena: React.FC<GameArenaProps> = ({
       </main>
 
       {/* Bottom Action Bar: Chat + Quick Chat + Mic (moved down as requested) + Turn Status */}
-      <footer className="w-full max-w-[520px] flex items-center justify-between gap-2 z-20 pt-0.5">
+      <footer className="w-full max-w-[680px] flex items-center justify-between gap-2 z-20 pt-0.5">
         <div className="flex items-center gap-1.5">
           <button
             type="button"
