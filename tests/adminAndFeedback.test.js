@@ -824,6 +824,122 @@ test('Normal Admin strict RBAC, Player Feedback workflow, and Super Admin Image 
     assert.equal(forwardedOffer.isSpectator, true);
     assert.equal(forwardedOffer.fromSocketId, spectateSock.id);
 
+    // 9b. Super Admin-only "Player Came Online" Alerts & Telegram Config RBAC
+    const adminAlertsBlocked = await fetch(`${SERVER_URL}/api/admin/superadmin-alerts`, {
+      headers: { Authorization: `Bearer ${adminToken}` },
+    });
+    assert.equal(adminAlertsBlocked.status, 403);
+
+    const modAlertsBlocked = await fetch(`${SERVER_URL}/api/admin/superadmin-alerts`, {
+      headers: { Authorization: `Bearer ${modLogin.token}` },
+    });
+    assert.equal(modAlertsBlocked.status, 403);
+
+    const adminSubBlocked = await new Promise((res) => {
+      spectateSock.emit('admin_subscribe_alerts', { token: adminToken }, res);
+    });
+    assert.equal(adminSubBlocked.ok, false);
+
+    const ownerSubOk = await new Promise((res) => {
+      spectateSock.emit('admin_subscribe_alerts', { token: ownerToken }, res);
+    });
+    assert.equal(ownerSubOk.ok, true);
+
+    const saveTgRes = await (
+      await fetch(`${SERVER_URL}/api/admin/superadmin-alerts/telegram`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${ownerToken}`,
+        },
+        body: JSON.stringify({
+          telegramBotToken: '123456789:ABCDEFGHIJKLMNOPQRSTUVWXYZ7890',
+          telegramChatId: '987654321',
+          enabled: false, // paused during offline unit test so no external HTTP call fires
+        }),
+      })
+    ).json();
+    assert.equal(saveTgRes.ok, true);
+    assert.equal(saveTgRes.telegram.configured, true);
+    assert.equal(saveTgRes.telegram.enabled, false);
+    assert.equal(saveTgRes.telegram.botTokenMasked, '***7890');
+    assert.equal(JSON.stringify(saveTgRes).includes('ABCDEFGHIJKLMNOPQRSTUVWXYZ'), false);
+
+    const alertPushPromise = new Promise((resolve, reject) => {
+      const t = setTimeout(() => reject(new Error('Super Admin did not receive live player online alert')), 3000);
+      spectateSock.on('superadmin_player_online', (evt) => {
+        if (evt?.alert?.playerId === 'TEST00') {
+          clearTimeout(t);
+          resolve(evt.alert);
+        }
+      });
+    });
+
+    // Repeat sync for rahulId within 2 min cooldown should NOT duplicate alert
+    const beforeCountRes = await (
+      await fetch(`${SERVER_URL}/api/admin/superadmin-alerts`, {
+        headers: { Authorization: `Bearer ${ownerToken}` },
+      })
+    ).json();
+    const rahulBeforeCount = (beforeCountRes.alerts || []).filter((a) => a.playerId === rahulId).length;
+    assert.equal(rahulBeforeCount, 1);
+
+    const syncRes = await (
+      await fetch(`${SERVER_URL}/api/player/sync`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ playerId: rahulId, country: 'IN' }),
+      })
+    ).json();
+    assert.equal(syncRes.ok, true);
+
+    const testPushRes = await (
+      await fetch(`${SERVER_URL}/api/admin/superadmin-alerts/test`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${ownerToken}`,
+        },
+        body: JSON.stringify({}),
+      })
+    ).json();
+    assert.equal(testPushRes.ok, true);
+    assert.equal(testPushRes.telegramResult.skipped, true);
+
+    const pushedAlert = await alertPushPromise;
+    assert.equal(pushedAlert.playerId, 'TEST00');
+
+    const ownerAlertsList = await (
+      await fetch(`${SERVER_URL}/api/admin/superadmin-alerts`, {
+        headers: { Authorization: `Bearer ${ownerToken}` },
+      })
+    ).json();
+    assert.equal(ownerAlertsList.ok, true);
+    assert.equal(ownerAlertsList.alerts.filter((a) => a.playerId === rahulId).length, 1);
+    assert.ok(ownerAlertsList.alerts.some((a) => a.playerId === 'TEST00'));
+    assert.ok(ownerAlertsList.unreadCount >= 1);
+
+    const markReadRes = await (
+      await fetch(`${SERVER_URL}/api/admin/superadmin-alerts/read`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${ownerToken}`,
+        },
+        body: JSON.stringify({}),
+      })
+    ).json();
+    assert.equal(markReadRes.ok, true);
+    assert.equal(markReadRes.unreadCount, 0);
+
+    const clearAlertsRes = await (
+      await fetch(`${SERVER_URL}/api/admin/superadmin-alerts`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${ownerToken}` },
+      })
+    ).json();
+    assert.equal(clearAlertsRes.ok, true);
+
     // 10. Super Admin can delete access of BOTH Normal Admin and Moderator immediately
     const delAdmin = await (
       await fetch(`${SERVER_URL}/api/admin/security/moderators/${createNormalAdmin.moderator.id}`, {

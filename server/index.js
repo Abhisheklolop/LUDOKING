@@ -215,6 +215,107 @@ function syncPlayerIdentityAcrossRooms(player, reason = 'sync') {
   }
 }
 
+const recentOnlineAlerts = new Map();
+const ONLINE_ALERT_COOLDOWN_MS = 2 * 60 * 1000;
+
+function resolveTelegramConfig() {
+  const envToken = String(process.env.TELEGRAM_BOT_TOKEN || '').trim();
+  const envChatId = String(process.env.TELEGRAM_CHAT_ID || '').trim();
+  const stored = db.state.superAdminNotify || {};
+  const botToken = envToken || String(stored.telegramBotToken || '').trim();
+  const chatId = envChatId || String(stored.telegramChatId || '').trim();
+  const enabled = envToken && envChatId ? true : stored.enabled !== false;
+  return {
+    botToken,
+    chatId,
+    enabled,
+    configured: Boolean(botToken && chatId),
+    fromEnv: Boolean(envToken && envChatId),
+  };
+}
+
+function getTelegramPublicStatus() {
+  const cfg = resolveTelegramConfig();
+  return {
+    configured: cfg.configured,
+    enabled: cfg.enabled,
+    fromEnv: cfg.fromEnv,
+    chatId: cfg.chatId || '',
+    botTokenMasked: cfg.botToken ? `***${cfg.botToken.slice(-4)}` : '',
+  };
+}
+
+async function sendTelegramSuperAdminMessage(text) {
+  const cfg = resolveTelegramConfig();
+  if (!cfg.configured || !cfg.enabled) {
+    return { ok: false, skipped: true, reason: cfg.configured ? 'Phone alerts paused.' : 'Telegram not configured.' };
+  }
+  try {
+    const res = await fetch(`https://api.telegram.org/bot${cfg.botToken}/sendMessage`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        chat_id: cfg.chatId,
+        text: String(text || '').slice(0, 1000),
+      }),
+      signal: AbortSignal.timeout(8000),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || data.ok === false) {
+      return { ok: false, error: data.description || `Telegram HTTP ${res.status}` };
+    }
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: err?.message || 'Telegram network request failed.' };
+  }
+}
+
+async function notifySuperAdminPlayerOnline(player, source = 'online', { force = false } = {}) {
+  if (!player || !player.playerId || !player.identitySet || player.isBot) return null;
+  const now = Date.now();
+  if (!force) {
+    const lastAt = recentOnlineAlerts.get(player.playerId) || 0;
+    if (now - lastAt < ONLINE_ALERT_COOLDOWN_MS) return null;
+    recentOnlineAlerts.set(player.playerId, now);
+    if (recentOnlineAlerts.size > 2000) {
+      for (const [pid, ts] of recentOnlineAlerts.entries()) {
+        if (now - ts >= ONLINE_ALERT_COOLDOWN_MS) recentOnlineAlerts.delete(pid);
+      }
+    }
+  }
+  const alert = await db.addSuperAdminAlert({
+    playerId: player.playerId,
+    playerName: player.name || 'Player',
+    avatar: player.avatar || '👑',
+    country: player.country || 'IN',
+    source,
+  });
+  io.to('superadmin_alerts').emit('superadmin_player_online', { alert });
+  const timeStr = new Date(alert.createdAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' });
+  const msgText =
+    `👑 LUDO KING ROYALE\n` +
+    `🟢 Player Came Online: ${alert.playerName} (${alert.playerId})\n` +
+    `📍 Country: ${alert.country} • Via: ${source}\n` +
+    `🕒 ${timeStr}`;
+  const telegramResult = await sendTelegramSuperAdminMessage(msgText);
+  return { alert, telegramResult };
+}
+
+async function sendSuperAdminTestAlert(adminUsername = 'Owner') {
+  const result = await notifySuperAdminPlayerOnline(
+    {
+      playerId: 'TEST00',
+      name: `Test Alert (${adminUsername})`,
+      avatar: '🔔',
+      country: 'IN',
+      identitySet: true,
+    },
+    'test_ping',
+    { force: true }
+  );
+  return result;
+}
+
 async function resolveAuthorizedIdentity(socket, payload, clientIp) {
   const candidateId = sanitizePlayerId(payload?.playerId, '');
   const existing = candidateId ? db.getPlayer(candidateId) : null;
@@ -224,6 +325,7 @@ async function resolveAuthorizedIdentity(socket, payload, clientIp) {
       country: sanitizeCountry(payload?.country || existing.country),
       lastIp: clientIp,
     });
+    notifySuperAdminPlayerOnline(updated, 'room_join').catch(() => {});
     return { ok: true, playerId: updated.playerId, storedPlayer: updated };
   }
 
@@ -267,6 +369,9 @@ app.use(
     serializeRoom: (room) => serializeRoom(room),
     emitToRoom: (roomCode, event, payload) => emitToRoom(roomCode, event, payload),
     refundChallengeStakes,
+    onPlayerOnline: (player, source) => notifySuperAdminPlayerOnline(player, source).catch(() => {}),
+    getTelegramStatus: getTelegramPublicStatus,
+    sendSuperAdminTestAlert,
   })
 );
 
@@ -942,6 +1047,7 @@ io.on('connection', (socket) => {
     const pl = cleanId ? db.getPlayer(cleanId) : null;
     if (!pl || !pl.identitySet) return;
     bindSocketIdentity(socket, cleanId);
+    notifySuperAdminPlayerOnline(pl, 'socket_connect').catch(() => {});
     socket.emit('player_identity_sync', {
       player: sanitizePlayerForSocket(pl),
       reason: 'connect',
@@ -1934,6 +2040,20 @@ io.on('connection', (socket) => {
     room.lastEvent = { type: 'REMATCH_STARTED', at: Date.now() };
     scheduleTurnLifecycle(room);
     if (ack) ack({ ok: true });
+  });
+
+  socket.on('admin_subscribe_alerts', ({ token } = {}, ack) => {
+    const found = db.getSession(String(token || '').trim());
+    if (!found || found.admin?.role !== 'super_admin') {
+      if (ack) ack({ ok: false, error: 'Forbidden: Super Admin access required.' });
+      return;
+    }
+    socket.join('superadmin_alerts');
+    if (ack) ack({ ok: true });
+  });
+
+  socket.on('admin_unsubscribe_alerts', () => {
+    socket.leave('superadmin_alerts');
   });
 
   socket.on('admin_spectate_room', ({ token, code } = {}, ack) => {

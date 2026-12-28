@@ -5,6 +5,7 @@ import {
   AlertTriangle,
   ArrowLeft,
   Ban,
+  Bell,
   CheckCircle2,
   Coins,
   Crown,
@@ -317,6 +318,26 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
   const [credNewUser, setCredNewUser] = useState('');
   const [credNewPw, setCredNewPw] = useState('');
 
+  // Super Admin ONLY: Online player notifications & Telegram phone message alerts
+  const [superAlerts, setSuperAlerts] = useState<any[]>([]);
+  const [unreadAlertsCount, setUnreadAlertsCount] = useState(0);
+  const [alertsDrawerOpen, setAlertsDrawerOpen] = useState(false);
+  const [liveAlertToast, setLiveAlertToast] = useState<any | null>(null);
+  const [telegramInfo, setTelegramInfo] = useState<{
+    configured: boolean;
+    enabled: boolean;
+    fromEnv: boolean;
+    chatId: string;
+    botTokenMasked: string;
+  }>({ configured: false, enabled: true, fromEnv: false, chatId: '', botTokenMasked: '' });
+  const [tgBotTokenInput, setTgBotTokenInput] = useState('');
+  const [tgChatIdInput, setTgChatIdInput] = useState('');
+  const [tgSaving, setTgSaving] = useState(false);
+  const [tgTesting, setTgTesting] = useState(false);
+  const [browserNotifPerm, setBrowserNotifPerm] = useState<string>(() =>
+    typeof window !== 'undefined' && 'Notification' in window ? Notification.permission : 'unsupported'
+  );
+
   const apiBase = backendUrl.trim().replace(/\/+$/, '');
 
   const checkServerHealth = useCallback(async (targetBase = apiBase) => {
@@ -382,6 +403,165 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
       }
     });
   }, [apiFetch, token]);
+
+  // Super Admin ONLY: Subscribe to real-time "player came online" alerts
+  useEffect(() => {
+    if (!token || !admin || admin.role !== 'super_admin') {
+      setSuperAlerts([]);
+      setUnreadAlertsCount(0);
+      setAlertsDrawerOpen(false);
+      return;
+    }
+
+    let cancelled = false;
+    apiFetch('/api/admin/superadmin-alerts').then((res) => {
+      if (cancelled || !res.ok) return;
+      setSuperAlerts(res.alerts || []);
+      setUnreadAlertsCount(Number(res.unreadCount || 0));
+      if (res.telegram) {
+        setTelegramInfo(res.telegram);
+        if (res.telegram.chatId) {
+          setTgChatIdInput((prev) => prev || res.telegram.chatId);
+        }
+      }
+    });
+
+    const sock = io(apiBase || undefined, {
+      transports: ['websocket', 'polling'],
+      timeout: 20000,
+    });
+
+    sock.on('connect', () => {
+      if (!cancelled) {
+        sock.emit('admin_subscribe_alerts', { token });
+      }
+    });
+
+    sock.on('superadmin_player_online', ({ alert }: { alert: any }) => {
+      if (cancelled || !alert) return;
+      setSuperAlerts((prev) => [alert, ...prev.filter((a) => a.id !== alert.id)].slice(0, 100));
+      setUnreadAlertsCount((c) => c + 1);
+      setLiveAlertToast(alert);
+      window.setTimeout(() => {
+        setLiveAlertToast((curr: any) => (curr?.id === alert.id ? null : curr));
+      }, 6500);
+      try {
+        soundEngine.enabled = true;
+        soundEngine.playChatPing();
+      } catch {
+        // ignore audio lock before user gesture
+      }
+      if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
+        try {
+          new Notification('LUDO KING ROYALE — Player Online', {
+            body: `${alert.playerName} (${alert.playerId}) is now online`,
+            tag: `sa-online-${alert.playerId}`,
+          });
+        } catch {
+          // ignore notification restriction
+        }
+      }
+    });
+
+    return () => {
+      cancelled = true;
+      sock.emit('admin_unsubscribe_alerts');
+      sock.disconnect();
+    };
+  }, [admin, apiBase, apiFetch, token]);
+
+  const markAllAlertsRead = async () => {
+    const res = await apiFetch('/api/admin/superadmin-alerts/read', {
+      method: 'POST',
+      body: JSON.stringify({}),
+    });
+    if (res.ok) {
+      setSuperAlerts((prev) => prev.map((a) => ({ ...a, read: true })));
+      setUnreadAlertsCount(0);
+    }
+  };
+
+  const clearAllAlerts = async () => {
+    const res = await apiFetch('/api/admin/superadmin-alerts', { method: 'DELETE' });
+    if (res.ok) {
+      setSuperAlerts([]);
+      setUnreadAlertsCount(0);
+      showNotice('Online alert inbox cleared.');
+    }
+  };
+
+  const requestBrowserNotifPermission = async () => {
+    if (typeof window === 'undefined' || !('Notification' in window)) {
+      showNotice('Browser notifications not supported here — use Telegram Phone Alerts below.');
+      return;
+    }
+    const perm = await Notification.requestPermission();
+    setBrowserNotifPerm(perm);
+    showNotice(perm === 'granted' ? 'Browser/Phone popup alerts enabled!' : `Notification status: ${perm}`);
+  };
+
+  const saveTelegramConfig = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setTgSaving(true);
+    try {
+      const payload: any = {
+        telegramChatId: tgChatIdInput.trim(),
+        enabled: true,
+      };
+      if (tgBotTokenInput.trim()) {
+        payload.telegramBotToken = tgBotTokenInput.trim();
+      }
+      const res = await apiFetch('/api/admin/superadmin-alerts/telegram', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+      if (res.ok) {
+        if (res.telegram) setTelegramInfo(res.telegram);
+        setTgBotTokenInput('');
+        showNotice('Telegram phone alert settings saved!');
+      } else {
+        showNotice(res.error || 'Could not save Telegram settings.');
+      }
+    } finally {
+      setTgSaving(false);
+    }
+  };
+
+  const toggleTelegramPaused = async () => {
+    const nextEnabled = !telegramInfo.enabled;
+    const res = await apiFetch('/api/admin/superadmin-alerts/telegram', {
+      method: 'POST',
+      body: JSON.stringify({ enabled: nextEnabled }),
+    });
+    if (res.ok && res.telegram) {
+      setTelegramInfo(res.telegram);
+      showNotice(nextEnabled ? 'Phone alerts resumed.' : 'Phone alerts paused.');
+    }
+  };
+
+  const sendTestPhoneAlert = async () => {
+    setTgTesting(true);
+    try {
+      const res = await apiFetch('/api/admin/superadmin-alerts/test', {
+        method: 'POST',
+        body: JSON.stringify({}),
+      });
+      if (res.ok) {
+        const tg = res.telegramResult;
+        if (tg?.ok) {
+          showNotice('Test message sent to your phone (Telegram) & inbox!');
+        } else if (tg?.skipped) {
+          showNotice('Test alert added to Account Inbox. Add Telegram Bot Token + Chat ID below for phone messages.');
+        } else {
+          showNotice(`Inbox updated, Telegram error: ${tg?.error || 'Check Bot Token & Chat ID'}`);
+        }
+      } else {
+        showNotice(res.error || 'Test alert failed.');
+      }
+    } finally {
+      setTgTesting(false);
+    }
+  };
 
   const loadTabData = useCallback(async () => {
     if (!token || !admin) return;
@@ -1241,6 +1421,28 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
                 {statusMsg}
               </span>
             )}
+            {isOwner && (
+              <button
+                type="button"
+                onClick={() => {
+                  const next = !alertsDrawerOpen;
+                  setAlertsDrawerOpen(next);
+                  if (next && unreadAlertsCount > 0) {
+                    markAllAlertsRead();
+                  }
+                }}
+                className="relative px-3 py-1.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/45 text-xs font-bold text-amber-200 flex items-center gap-1.5"
+                title="Super Admin Online Player Notifications & Phone Alerts"
+              >
+                <Bell className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Alerts</span>
+                {unreadAlertsCount > 0 && (
+                  <span className="ml-0.5 px-1.5 py-0.2 rounded-full bg-red-500 text-white text-[10px] font-black">
+                    {unreadAlertsCount > 99 ? '99+' : unreadAlertsCount}
+                  </span>
+                )}
+              </button>
+            )}
             <button
               type="button"
               onClick={loadTabData}
@@ -1250,6 +1452,191 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
             </button>
           </div>
         </header>
+
+        {/* Super Admin ONLY: Live Toast & Online Alerts / Phone Message Drawer */}
+        {isOwner && liveAlertToast && (
+          <div className="fixed top-16 right-4 z-50 max-w-xs rounded-2xl bg-[#111528] border border-emerald-400/60 shadow-2xl p-3 flex items-center gap-3 animate-bounce">
+            <div className="w-9 h-9 rounded-xl bg-emerald-500/20 border border-emerald-400/40 flex items-center justify-center text-lg">
+              {liveAlertToast.avatar || '👑'}
+            </div>
+            <div className="min-w-0 flex-1">
+              <div className="text-[10px] font-extrabold uppercase tracking-wider text-emerald-300">
+                Player Came Online
+              </div>
+              <div className="text-xs font-extrabold text-white truncate">
+                {liveAlertToast.playerName} ({liveAlertToast.playerId})
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setLiveAlertToast(null)}
+              className="text-slate-400 hover:text-white p-1"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
+
+        {isOwner && alertsDrawerOpen && (
+          <div className="mx-4 sm:mx-6 mt-4 rounded-2xl bg-[#0c0e1a] border border-amber-400/40 shadow-2xl p-4 sm:p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-3">
+              <div>
+                <h3 className="font-display text-sm sm:text-base font-extrabold text-amber-300 flex items-center gap-2">
+                  <Bell className="w-4 h-4" /> Super Admin Alerts — Player Online Notifications
+                </h3>
+                <p className="text-[11px] text-slate-400">
+                  Private to your Super Admin account only. Hidden from Normal Admins & Moderators.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {browserNotifPerm !== 'granted' && browserNotifPerm !== 'unsupported' && (
+                  <button
+                    type="button"
+                    onClick={requestBrowserNotifPermission}
+                    className="px-2.5 py-1.5 rounded-lg bg-sky-600/30 hover:bg-sky-600/45 border border-sky-400/40 text-[11px] font-bold text-sky-200"
+                  >
+                    Enable Browser Popups
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={markAllAlertsRead}
+                  className="px-2.5 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-[11px] font-bold text-slate-200"
+                >
+                  Mark Read
+                </button>
+                <button
+                  type="button"
+                  onClick={clearAllAlerts}
+                  className="px-2.5 py-1.5 rounded-lg bg-red-500/15 hover:bg-red-500/25 border border-red-500/30 text-[11px] font-bold text-red-300"
+                >
+                  Clear All
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAlertsDrawerOpen(false)}
+                  className="p-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-slate-300"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            {/* Phone Message (Telegram) Setup */}
+            <div className="rounded-xl bg-black/35 border border-purple-500/30 p-3.5 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div className="text-xs font-extrabold text-white flex items-center gap-2">
+                    📱 Direct Phone Message Alerts (Telegram — 100% Free)
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold ${
+                        telegramInfo.configured && telegramInfo.enabled
+                          ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/40'
+                          : 'bg-slate-700/60 text-slate-300'
+                      }`}
+                    >
+                      {telegramInfo.configured
+                        ? telegramInfo.enabled
+                          ? 'Active on Phone'
+                          : 'Paused'
+                        : 'Not Connected Yet'}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-slate-400 mt-0.5">
+                    Get an instant message on your phone even when Admin Panel is closed: in Telegram, message{' '}
+                    <span className="text-sky-300 font-bold">@BotFather</span> (<code className="text-amber-300">/newbot</code>) for Bot Token, message{' '}
+                    <span className="text-sky-300 font-bold">@userinfobot</span> for your Chat ID, then send <code className="text-amber-300">/start</code> to your new bot.
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  {telegramInfo.configured && !telegramInfo.fromEnv && (
+                    <button
+                      type="button"
+                      onClick={toggleTelegramPaused}
+                      className="px-2.5 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-[11px] font-bold text-slate-200"
+                    >
+                      {telegramInfo.enabled ? 'Pause Phone Alerts' : 'Resume Phone Alerts'}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    disabled={tgTesting}
+                    onClick={sendTestPhoneAlert}
+                    className="px-3 py-1.5 rounded-lg bg-emerald-600/30 hover:bg-emerald-600/45 border border-emerald-400/50 text-[11px] font-extrabold text-emerald-200 disabled:opacity-50"
+                  >
+                    {tgTesting ? 'Sending...' : 'Send Test Phone Message'}
+                  </button>
+                </div>
+              </div>
+
+              {telegramInfo.fromEnv ? (
+                <div className="text-[11px] text-emerald-300 font-bold">
+                  Configured securely via server environment variables (Chat ID: {telegramInfo.chatId}).
+                </div>
+              ) : (
+                <form onSubmit={saveTelegramConfig} className="grid sm:grid-cols-3 gap-2">
+                  <input
+                    type="password"
+                    value={tgBotTokenInput}
+                    onChange={(e) => setTgBotTokenInput(e.target.value)}
+                    placeholder={
+                      telegramInfo.botTokenMasked
+                        ? `Bot Token saved (${telegramInfo.botTokenMasked})`
+                        : 'Telegram Bot Token (from @BotFather)'
+                    }
+                    className="px-3 py-2 rounded-lg bg-[#080a12] border border-purple-500/30 text-xs text-white placeholder:text-slate-500"
+                  />
+                  <input
+                    type="text"
+                    value={tgChatIdInput}
+                    onChange={(e) => setTgChatIdInput(e.target.value)}
+                    placeholder="Your Telegram Chat ID (e.g. 123456789)"
+                    className="px-3 py-2 rounded-lg bg-[#080a12] border border-purple-500/30 text-xs text-white placeholder:text-slate-500"
+                  />
+                  <button
+                    type="submit"
+                    disabled={tgSaving}
+                    className="px-3 py-2 rounded-lg bg-purple-600 hover:bg-purple-500 text-xs font-extrabold text-white disabled:opacity-50"
+                  >
+                    {tgSaving ? 'Saving...' : 'Save Phone Alert Config'}
+                  </button>
+                </form>
+              )}
+            </div>
+
+            {/* Online Player Alert History */}
+            <div className="max-h-60 overflow-y-auto space-y-1.5 pr-1">
+              {superAlerts.length === 0 ? (
+                <div className="text-xs text-slate-400 py-4 text-center">
+                  No player online notifications yet. Whenever a registered player opens the game, it will appear here in real time.
+                </div>
+              ) : (
+                superAlerts.map((a) => (
+                  <div
+                    key={a.id}
+                    className="flex items-center justify-between gap-3 px-3 py-2 rounded-xl bg-white/5 border border-white/10 text-xs"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span className="text-base">{a.avatar || '👑'}</span>
+                      <div className="min-w-0">
+                        <div className="font-extrabold text-white truncate">
+                          🟢 {a.playerName}{' '}
+                          <span className="text-sky-300 font-bold">({a.playerId})</span> came online
+                        </div>
+                        <div className="text-[10px] text-slate-400">
+                          Country: {a.country || 'IN'} • Via: {a.source || 'online'}
+                        </div>
+                      </div>
+                    </div>
+                    <div className="text-[10px] text-slate-400 whitespace-nowrap">
+                      {new Date(a.createdAt).toLocaleString()}
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        )}
 
         <main className="p-4 sm:p-6 space-y-6 max-w-6xl w-full mx-auto">
           {/* ---------------- DASHBOARD ---------------- */}
