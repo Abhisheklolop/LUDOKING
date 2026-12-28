@@ -283,9 +283,24 @@ export class DataStore {
     if (!fs.existsSync(dir)) {
       fs.mkdirSync(dir, { recursive: true });
     }
+    const payload = JSON.stringify(this.state, null, 2);
     const tmp = `${this.dataFilePath}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(this.state, null, 2), 'utf8');
-    fs.renameSync(tmp, this.dataFilePath);
+    try {
+      fs.writeFileSync(tmp, payload, 'utf8');
+      fs.renameSync(tmp, this.dataFilePath);
+    } catch (err) {
+      // Windows / OneDrive sync can hold brief locks that fail renameSync with EPERM/EBUSY
+      try {
+        if (fs.existsSync(tmp)) fs.unlinkSync(tmp);
+      } catch {
+        // ignore temp cleanup error
+      }
+      if (err && (err.code === 'EPERM' || err.code === 'EBUSY' || err.code === 'EACCES')) {
+        fs.writeFileSync(this.dataFilePath, payload, 'utf8');
+      } else {
+        throw err;
+      }
+    }
   }
 
   async ensureSuperAdmin(username, password) {
