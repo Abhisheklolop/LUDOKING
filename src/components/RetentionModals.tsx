@@ -709,6 +709,8 @@ export const SettingsModal: React.FC<{
   onClose: () => void;
   onOpenFeedback?: () => void;
   inMatch?: boolean;
+  videoPasskeyRequired?: boolean;
+  videoEntryCoins?: number;
   verifiedVideoPasskey?: string | null;
   onVerifyVideoPasskey?: (passkey: string) => Promise<{ ok: boolean; error?: string }>;
   onLockVideoPasskey?: () => void;
@@ -720,6 +722,8 @@ export const SettingsModal: React.FC<{
   onClose,
   onOpenFeedback,
   inMatch = false,
+  videoPasskeyRequired = true,
+  videoEntryCoins = 0,
   verifiedVideoPasskey = null,
   onVerifyVideoPasskey,
   onLockVideoPasskey,
@@ -846,19 +850,30 @@ export const SettingsModal: React.FC<{
           {/* Passkey-Protected Separate Video Call Room Section (Lobby Only - hidden during active match) */}
           {!inMatch && (onCreateVideoRoom || onJoinVideoRoom) && (
             <div className="rounded-2xl p-4 bg-blue-950/85 border-2 border-amber-400/45 space-y-3 mt-2">
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-2">
                 <span className="font-display text-base font-extrabold text-amber-300 flex items-center gap-1.5">
                   <Lock className="w-4 h-4" />
-                  Video Call Room (Private)
+                  {videoPasskeyRequired ? 'Video Call Room (Private)' : 'Video Call Room (Direct Access)'}
                 </span>
-                {verifiedVideoPasskey && (
-                  <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/50 text-[10px] font-extrabold text-emerald-300">
-                    Unlocked
-                  </span>
-                )}
+                <div className="flex items-center gap-1.5">
+                  {videoEntryCoins > 0 ? (
+                    <span className="px-2 py-0.5 rounded-full bg-amber-500/20 border border-amber-400/50 text-[10px] font-extrabold text-amber-300">
+                      🪙 {videoEntryCoins.toLocaleString()} Entry
+                    </span>
+                  ) : (
+                    <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/50 text-[10px] font-extrabold text-emerald-300">
+                      Free to Play
+                    </span>
+                  )}
+                  {(verifiedVideoPasskey || !videoPasskeyRequired) && (
+                    <span className="px-2 py-0.5 rounded-full bg-sky-500/20 border border-sky-400/50 text-[10px] font-extrabold text-sky-300">
+                      {videoPasskeyRequired ? 'Unlocked' : 'No Passkey'}
+                    </span>
+                  )}
+                </div>
               </div>
 
-              {!verifiedVideoPasskey ? (
+              {videoPasskeyRequired && !verifiedVideoPasskey ? (
                 <form onSubmit={handleUnlockVideo} className="space-y-2">
                   <p className="text-[11px] text-blue-100/80">
                     Enter the secret passkey to create or join a live Video Call Ludo room.
@@ -907,7 +922,7 @@ export const SettingsModal: React.FC<{
                     <button
                       type="button"
                       onClick={() => {
-                        onCreateVideoRoom(verifiedVideoPasskey, videoPlayers);
+                        onCreateVideoRoom(verifiedVideoPasskey || '', videoPlayers);
                         onClose();
                       }}
                       className="w-full py-2.5 rounded-xl bg-gradient-to-b from-sky-400 to-blue-600 border border-sky-200 text-white font-extrabold text-xs flex items-center justify-center gap-1.5 shadow"
@@ -930,7 +945,7 @@ export const SettingsModal: React.FC<{
                         type="button"
                         disabled={roomCodeInput.trim().length < 4}
                         onClick={() => {
-                          onJoinVideoRoom(roomCodeInput.trim(), verifiedVideoPasskey);
+                          onJoinVideoRoom(roomCodeInput.trim(), verifiedVideoPasskey || '');
                           onClose();
                         }}
                         className="px-3.5 py-2 rounded-xl bg-emerald-400 disabled:opacity-40 text-slate-950 font-extrabold text-xs"
@@ -940,7 +955,7 @@ export const SettingsModal: React.FC<{
                     </div>
                   )}
 
-                  {onLockVideoPasskey && (
+                  {videoPasskeyRequired && onLockVideoPasskey && (
                     <button
                       type="button"
                       onClick={() => {

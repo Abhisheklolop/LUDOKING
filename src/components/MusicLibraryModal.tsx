@@ -34,9 +34,13 @@ export const MusicLibraryModal: React.FC<{
   loading: boolean;
   error: string | null;
   musicEnabled: boolean;
+  musicDisabledByAdmin?: boolean;
+  coins: number;
+  ownedSongs: string[];
   selectedTrackId: string | null;
   onToggleMusicEnabled: () => void;
   onSelectTrack: (trackId: string | null) => void;
+  onBuyTrack: (track: LibraryTrack) => Promise<{ ok: boolean; error?: string }>;
   onChangeVolume: (vol: number) => void;
   onRefresh: () => void;
   onClose: () => void;
@@ -45,18 +49,30 @@ export const MusicLibraryModal: React.FC<{
   loading,
   error,
   musicEnabled,
+  musicDisabledByAdmin = false,
+  coins,
+  ownedSongs,
   selectedTrackId,
   onToggleMusicEnabled,
   onSelectTrack,
+  onBuyTrack,
   onChangeVolume,
   onRefresh,
   onClose,
 }) => {
   const [search, setSearch] = useState('');
   const [activeCategory, setActiveCategory] = useState('All');
+  const [confirmTrack, setConfirmTrack] = useState<LibraryTrack | null>(null);
+  const [buyBusyId, setBuyBusyId] = useState<string | null>(null);
+  const [buyFeedback, setBuyFeedback] = useState<{ ok: boolean; text: string } | null>(null);
   const [playerSnap, setPlayerSnap] = useState<LibraryPlayerSnapshot>(() =>
     soundEngine.getLibrarySnapshot()
   );
+
+  const isTrackUnlocked = (t: LibraryTrack) => {
+    const p = Math.max(0, Number(t.price || 0));
+    return p === 0 || ownedSongs.includes(t.id);
+  };
 
   useEffect(() => {
     return soundEngine.subscribeLibrary(setPlayerSnap);
@@ -111,16 +127,20 @@ export const MusicLibraryModal: React.FC<{
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            <span className="px-2.5 py-1 rounded-xl bg-amber-500/15 border border-amber-400/40 text-xs font-extrabold text-amber-300">
+              🪙 {coins.toLocaleString()}
+            </span>
             <button
               type="button"
+              disabled={musicDisabledByAdmin}
               onClick={onToggleMusicEnabled}
-              className={`px-3 py-1.5 rounded-xl text-xs font-extrabold border transition ${
-                musicEnabled
+              className={`px-3 py-1.5 rounded-xl text-xs font-extrabold border transition disabled:opacity-50 ${
+                musicEnabled && !musicDisabledByAdmin
                   ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-300'
                   : 'bg-red-500/20 border-red-400/50 text-red-300'
               }`}
             >
-              {musicEnabled ? '🎵 Music ON' : '🔇 Music OFF'}
+              {musicDisabledByAdmin ? '🔇 Admin Disabled' : musicEnabled ? '🎵 Music ON' : '🔇 Music OFF'}
             </button>
             <button
               type="button"
@@ -304,12 +324,63 @@ export const MusicLibraryModal: React.FC<{
             </div>
           </div>
 
-          {(error || playerSnap.errorMessage) && (
-            <div className="px-3 py-2 rounded-xl bg-red-500/20 border border-red-400/40 text-xs text-red-200 flex items-center justify-between gap-2">
-              <span>{error || playerSnap.errorMessage}</span>
-              <button type="button" onClick={onRefresh} className="underline font-bold shrink-0">
-                Retry
-              </button>
+          {(error || playerSnap.errorMessage || buyFeedback) && (
+            <div
+              className={`px-3 py-2 rounded-xl border text-xs flex items-center justify-between gap-2 ${
+                buyFeedback?.ok
+                  ? 'bg-emerald-500/20 border-emerald-400/40 text-emerald-200'
+                  : 'bg-red-500/20 border-red-400/40 text-red-200'
+              }`}
+            >
+              <span>{buyFeedback?.text || error || playerSnap.errorMessage}</span>
+              {!buyFeedback && (
+                <button type="button" onClick={onRefresh} className="underline font-bold shrink-0">
+                  Retry
+                </button>
+              )}
+            </div>
+          )}
+
+          {confirmTrack && (
+            <div className="p-3 rounded-2xl bg-purple-950/70 border border-amber-400/50 flex flex-wrap items-center justify-between gap-2">
+              <div className="text-xs text-slate-200">
+                Unlock <strong className="text-white">{confirmTrack.title}</strong> for{' '}
+                <strong className="text-amber-300">🪙 {Number(confirmTrack.price || 0).toLocaleString()}</strong>?
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={Boolean(buyBusyId) || coins < Number(confirmTrack.price || 0)}
+                  onClick={async () => {
+                    setBuyBusyId(confirmTrack.id);
+                    setBuyFeedback(null);
+                    const res = await onBuyTrack(confirmTrack);
+                    setBuyBusyId(null);
+                    if (res.ok) {
+                      setBuyFeedback({ ok: true, text: `Unlocked & playing "${confirmTrack.title}"!` });
+                      onSelectTrack(confirmTrack.id);
+                      soundEngine.playLibraryTrack(confirmTrack.id, true);
+                      setConfirmTrack(null);
+                    } else {
+                      setBuyFeedback({ ok: false, text: res.error || 'Could not purchase song.' });
+                    }
+                  }}
+                  className="px-3 py-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 disabled:opacity-45 text-slate-950 font-extrabold text-xs"
+                >
+                  {buyBusyId === confirmTrack.id
+                    ? 'Buying...'
+                    : coins < Number(confirmTrack.price || 0)
+                      ? 'Low Coins'
+                      : 'Buy & Play'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmTrack(null)}
+                  className="px-2.5 py-1.5 rounded-xl bg-white/10 text-slate-300 text-xs font-bold"
+                >
+                  Cancel
+                </button>
+              </div>
             </div>
           )}
         </div>
@@ -367,6 +438,8 @@ export const MusicLibraryModal: React.FC<{
             </div>
           ) : (
             filteredTracks.map((track) => {
+              const unlocked = isTrackUnlocked(track);
+              const price = Math.max(0, Number(track.price || 0));
               const isSelected = (playerSnap.currentTrackId || selectedTrackId) === track.id;
               const isActivePlaying = isSelected && playerSnap.isPlaying;
               return (
@@ -374,6 +447,15 @@ export const MusicLibraryModal: React.FC<{
                   key={track.id}
                   type="button"
                   onClick={() => {
+                    if (musicDisabledByAdmin) {
+                      setBuyFeedback({ ok: false, text: 'Music is temporarily disabled by Admin.' });
+                      return;
+                    }
+                    if (!unlocked) {
+                      setConfirmTrack(track);
+                      setBuyFeedback(null);
+                      return;
+                    }
                     onSelectTrack(track.id);
                     if (isSelected) {
                       soundEngine.toggleLibraryPlayPause();
@@ -412,13 +494,17 @@ export const MusicLibraryModal: React.FC<{
                   </div>
 
                   <div className="text-right shrink-0">
-                    {isSelected ? (
+                    {!unlocked ? (
+                      <span className="px-2.5 py-1 rounded-xl bg-amber-400/20 border border-amber-400/50 text-[11px] font-extrabold text-amber-300">
+                        🔒 🪙 {price.toLocaleString()}
+                      </span>
+                    ) : isSelected ? (
                       <span className="px-2 py-0.5 rounded-full bg-sky-500/25 border border-sky-400/50 text-[10px] font-extrabold text-sky-200">
                         {isActivePlaying ? 'Playing' : 'Selected'}
                       </span>
                     ) : (
                       <span className="px-2.5 py-1 rounded-xl bg-purple-600/30 border border-purple-400/35 text-[10px] font-bold text-purple-200">
-                        Play
+                        {price === 0 ? 'Free • Play' : 'Owned • Play'}
                       </span>
                     )}
                   </div>

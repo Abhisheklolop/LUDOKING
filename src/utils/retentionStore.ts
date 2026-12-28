@@ -14,6 +14,7 @@ export interface PlayerProfile {
   avatar: string;
   equippedAvatarId: string | null;
   ownedAvatars: string[];
+  ownedSongs?: string[];
   country: string;
   coins: number;
   gems: number;
@@ -172,6 +173,7 @@ export function loadProfile(): PlayerProfile {
         avatar: parsed.avatar || '👑',
         equippedAvatarId: parsed.equippedAvatarId || null,
         ownedAvatars: Array.isArray(parsed.ownedAvatars) ? parsed.ownedAvatars : [],
+        ownedSongs: Array.isArray(parsed.ownedSongs) ? parsed.ownedSongs : [],
         country: parsed.country || 'IN',
         coins: Number.isFinite(parsed.coins) ? parsed.coins : 2500,
         gems: Number.isFinite(parsed.gems) ? parsed.gems : 50,
@@ -224,6 +226,7 @@ export function loadProfile(): PlayerProfile {
     avatar: '👑',
     equippedAvatarId: null,
     ownedAvatars: [],
+    ownedSongs: [],
     country: 'IN',
     coins: 2500,
     gems: 50,

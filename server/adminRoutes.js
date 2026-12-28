@@ -54,6 +54,8 @@ function formatAdminProfile(admin) {
 export function getPublicConfig(config) {
   return {
     videoEnabled: Boolean(config.videoEnabled),
+    videoPasskeyRequired: config.videoPasskeyRequired !== false,
+    videoEntryCoins: Math.max(0, Math.trunc(Number(config.videoEntryCoins || 0))),
     voiceEnabled: Boolean(config.voiceEnabled),
     callPermission: config.callPermission || 'everyone',
     turnDurationSec: Number(config.turnDurationSec || 15),
@@ -119,6 +121,7 @@ function toPublicLibraryTrack(track) {
     artist: String(track.artist || 'Royal Artist'),
     category: String(track.category || 'Royal'),
     coverImage: track.coverImage || '',
+    price: Math.max(0, Math.trunc(Number(track.price || 0))),
     audioUrl: isExternal
       ? track.externalUrl
       : `/api/music/track/${encodeURIComponent(track.id)}/audio?v=${track.updatedAt || track.createdAt || 1}`,
@@ -340,6 +343,9 @@ export function createApiRouter({
   });
 
   router.get('/music/track/:id/audio', (req, res) => {
+    if (db.getConfig().features?.musicStore === false) {
+      return res.status(403).json({ ok: false, error: 'Music is temporarily disabled by Admin.' });
+    }
     const id = String(req.params.id || '').trim();
     const track = (db.state.musicLibrary || []).find((t) => t.id === id);
     if (!track || track.enabled === false) {
@@ -349,6 +355,9 @@ export function createApiRouter({
   });
 
   router.get('/music/:slot', (req, res) => {
+    if (db.getConfig().features?.musicStore === false) {
+      return res.status(403).json({ ok: false, error: 'Music is temporarily disabled by Admin.' });
+    }
     const slot = req.params.slot === 'home' ? 'home' : req.params.slot === 'game' ? 'game' : null;
     if (!slot) return res.status(404).json({ ok: false, error: 'Invalid music slot.' });
     const entry = db.state.music?.[slot];
@@ -419,6 +428,7 @@ export function createApiRouter({
       avatar: chosenStarter,
       equippedAvatarId: null,
       ownedAvatars: Array.isArray(existing?.ownedAvatars) ? existing.ownedAvatars : [],
+      ownedSongs: Array.isArray(existing?.ownedSongs) ? existing.ownedSongs : [],
       boardTheme: sanitizeThemeId(existing?.boardTheme || DEFAULT_THEME_ID),
       unlockedThemes: Array.isArray(existing?.unlockedThemes) ? existing.unlockedThemes : [DEFAULT_THEME_ID],
       country: sanitizeCountry(req.body?.country || existing?.country),
@@ -669,6 +679,71 @@ export function createApiRouter({
     });
   });
 
+  router.post('/player/music/buy', async (req, res) => {
+    const ip = getClientIp(req);
+    if (!rateLimiter.allow(`buy_song:${ip}`, 25, 60000)) {
+      return res.status(429).json({ ok: false, error: 'Too many requests. Please slow down.' });
+    }
+    if (db.getConfig().features?.musicStore === false) {
+      return res.status(403).json({ ok: false, error: 'Royal Music Store is currently disabled by Admin.' });
+    }
+    const playerId = sanitizePlayerId(req.body?.playerId, '');
+    const trackId = String(req.body?.trackId || '').trim();
+    if (!playerId || !trackId) {
+      return res.status(400).json({ ok: false, error: 'Valid playerId and trackId required.' });
+    }
+    const player = db.getPlayer(playerId);
+    if (!player || !player.identitySet) {
+      return res.status(404).json({ ok: false, error: 'Register your Player Identity first.' });
+    }
+    if (player.banned) {
+      return res.status(403).json({ ok: false, error: 'Banned players cannot make purchases.' });
+    }
+    const track = (db.state.musicLibrary || []).find((t) => t.id === trackId && t.enabled !== false);
+    if (!track) {
+      return res.status(404).json({ ok: false, error: 'Song is unavailable or disabled.' });
+    }
+
+    const ownedSongs = Array.isArray(player.ownedSongs) ? player.ownedSongs : [];
+    const price = Math.max(0, Math.trunc(Number(track.price || 0)));
+    if (price === 0 || ownedSongs.includes(trackId)) {
+      return res.json({
+        ok: true,
+        alreadyOwned: true,
+        track: toPublicLibraryTrack(track),
+        player: decoratePlayerForClient(db, player),
+      });
+    }
+
+    if ((player.coins || 0) < price) {
+      return res.status(400).json({
+        ok: false,
+        error: `Insufficient coins! Need ${price.toLocaleString()} coins (you have ${(player.coins || 0).toLocaleString()}).`,
+      });
+    }
+
+    const nextCoins = Math.max(0, (player.coins || 0) - price);
+    const updated = await db.upsertPlayer(playerId, {
+      coins: nextCoins,
+      ownedSongs: [...ownedSongs, trackId],
+      lastIp: ip,
+    });
+
+    await db.addTransaction({
+      playerId,
+      amount: -price,
+      reason: `Music Store: ${track.title} — ${track.artist}`,
+      actor: 'music_store',
+    });
+
+    syncPlayerIdentityAcrossRooms?.(updated, 'music_purchase');
+    res.json({
+      ok: true,
+      track: toPublicLibraryTrack(track),
+      player: decoratePlayerForClient(db, updated),
+    });
+  });
+
   router.post('/player/themes/buy', async (req, res) => {
     const ip = getClientIp(req);
     if (!rateLimiter.allow(`theme_buy:${ip}`, 15, 60000)) {
@@ -767,6 +842,71 @@ export function createApiRouter({
 
     res.json({
       ok: true,
+      player: decoratePlayerForClient(db, updated),
+    });
+  });
+
+  router.post('/player/music/buy', async (req, res) => {
+    const ip = getClientIp(req);
+    if (!rateLimiter.allow(`buy_song:${ip}`, 25, 60000)) {
+      return res.status(429).json({ ok: false, error: 'Too many requests. Please slow down.' });
+    }
+    if (db.getConfig().features?.musicStore === false) {
+      return res.status(403).json({ ok: false, error: 'Royal Music Store is currently disabled by Admin.' });
+    }
+    const playerId = sanitizePlayerId(req.body?.playerId, '');
+    const trackId = String(req.body?.trackId || '').trim();
+    if (!playerId || !trackId) {
+      return res.status(400).json({ ok: false, error: 'Valid playerId and trackId required.' });
+    }
+    const player = db.getPlayer(playerId);
+    if (!player || !player.identitySet) {
+      return res.status(404).json({ ok: false, error: 'Register your Player Identity first.' });
+    }
+    if (player.banned) {
+      return res.status(403).json({ ok: false, error: 'Banned players cannot make purchases.' });
+    }
+    const track = (db.state.musicLibrary || []).find((t) => t.id === trackId && t.enabled !== false);
+    if (!track) {
+      return res.status(404).json({ ok: false, error: 'Song is unavailable or disabled.' });
+    }
+
+    const ownedSongs = Array.isArray(player.ownedSongs) ? player.ownedSongs : [];
+    const price = Math.max(0, Math.trunc(Number(track.price || 0)));
+    if (price === 0 || ownedSongs.includes(trackId)) {
+      return res.json({
+        ok: true,
+        alreadyOwned: true,
+        track: toPublicLibraryTrack(track),
+        player: decoratePlayerForClient(db, player),
+      });
+    }
+
+    if ((player.coins || 0) < price) {
+      return res.status(400).json({
+        ok: false,
+        error: `Insufficient coins! Need ${price.toLocaleString()} coins (you have ${(player.coins || 0).toLocaleString()}).`,
+      });
+    }
+
+    const nextCoins = Math.max(0, (player.coins || 0) - price);
+    const updated = await db.upsertPlayer(playerId, {
+      coins: nextCoins,
+      ownedSongs: [...ownedSongs, trackId],
+      lastIp: ip,
+    });
+
+    await db.addTransaction({
+      playerId,
+      amount: -price,
+      reason: `Music Store: ${track.title} — ${track.artist}`,
+      actor: 'music_store',
+    });
+
+    syncPlayerIdentityAcrossRooms?.(updated, 'music_purchase');
+    res.json({
+      ok: true,
+      track: toPublicLibraryTrack(track),
       player: decoratePlayerForClient(db, updated),
     });
   });
@@ -1436,6 +1576,12 @@ export function createApiRouter({
       patch.videoPasskey = req.body.newPasskey.trim().slice(0, 16);
     }
     if (typeof req.body?.videoEnabled === 'boolean') patch.videoEnabled = req.body.videoEnabled;
+    if (typeof req.body?.videoPasskeyRequired === 'boolean') {
+      patch.videoPasskeyRequired = req.body.videoPasskeyRequired;
+    }
+    if (req.body?.videoEntryCoins !== undefined) {
+      patch.videoEntryCoins = Math.max(0, Math.min(100000, Math.trunc(Number(req.body.videoEntryCoins) || 0)));
+    }
     if (typeof req.body?.voiceEnabled === 'boolean') patch.voiceEnabled = req.body.voiceEnabled;
     if (['everyone', 'hosts_only', 'disabled'].includes(req.body?.callPermission)) {
       patch.callPermission = req.body.callPermission;
@@ -1447,7 +1593,7 @@ export function createApiRouter({
       req,
       'UPDATE_VIDEO_VOICE',
       'server_config',
-      `video=${updated.videoEnabled}, voice=${updated.voiceEnabled}, perm=${updated.callPermission}${patch.videoPasskey ? ', passkey=CHANGED' : ''}`
+      `video=${updated.videoEnabled}, passkeyRequired=${updated.videoPasskeyRequired !== false}, entryCoins=${updated.videoEntryCoins || 0}, voice=${updated.voiceEnabled}, perm=${updated.callPermission}${patch.videoPasskey ? ', passkey=CHANGED' : ''}`
     );
     res.json({ ok: true, config: getPublicConfig(updated) });
   });
@@ -2149,6 +2295,7 @@ export function createApiRouter({
     const artist = String(req.body?.artist || 'Royal Artist').trim().slice(0, 48) || 'Royal Artist';
     const category = String(req.body?.category || 'Royal').trim().slice(0, 28) || 'Royal';
     const coverImage = sanitizeMusicCoverImage(req.body?.coverImage);
+    const price = Math.max(0, Math.min(100000, Math.trunc(Number(req.body?.price || 0) || 0)));
     const durationSec = Math.max(0, Math.min(3600, Math.round(Number(req.body?.durationSec || 0))));
     const rawDataUrl = typeof req.body?.dataUrl === 'string' ? req.body.dataUrl.trim() : '';
     const rawExternalUrl = typeof req.body?.externalUrl === 'string' ? req.body.externalUrl.trim() : '';
@@ -2184,6 +2331,7 @@ export function createApiRouter({
         artist,
         category,
         coverImage,
+        price,
         mimeType,
         sizeBytes: buf.length,
         durationSec,
@@ -2204,6 +2352,7 @@ export function createApiRouter({
         artist,
         category,
         coverImage,
+        price,
         mimeType: 'audio/mpeg',
         sizeBytes: 0,
         durationSec,
@@ -2244,6 +2393,13 @@ export function createApiRouter({
     }
     if (req.body?.coverImage !== undefined) {
       track.coverImage = sanitizeMusicCoverImage(req.body.coverImage);
+    }
+    if (req.body?.price !== undefined) {
+      const p = Math.trunc(Number(req.body.price));
+      if (!Number.isFinite(p) || p < 0 || p > 100000) {
+        return res.status(400).json({ ok: false, error: 'Song price must be between 0 (Free) and 100,000 coins.' });
+      }
+      track.price = p;
     }
     if (typeof req.body?.enabled === 'boolean') {
       track.enabled = req.body.enabled;

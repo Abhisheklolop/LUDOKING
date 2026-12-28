@@ -165,11 +165,14 @@ export function App() {
     announcement?: string;
     maintenanceMode?: boolean;
     turnDurationSec?: number;
+    videoPasskeyRequired?: boolean;
+    videoEntryCoins?: number;
     features?: {
       onlineMode?: boolean;
       friendsMode?: boolean;
       snakesMode?: boolean;
       tournamentsMode?: boolean;
+      musicStore?: boolean;
       videoRooms?: boolean;
       voiceChat?: boolean;
       gifts?: boolean;
@@ -232,9 +235,11 @@ export function App() {
     soundEngine.enabled = profile.soundEnabled;
   }, [profile.soundEnabled]);
 
+  const isMusicDisabledByAdmin = serverConfig?.features?.musicStore === false;
+
   useEffect(() => {
-    soundEngine.setMusicEnabled(profile.musicEnabled);
-  }, [profile.musicEnabled]);
+    soundEngine.setMusicEnabled(profile.musicEnabled && !isMusicDisabledByAdmin);
+  }, [profile.musicEnabled, isMusicDisabledByAdmin]);
 
   useEffect(() => {
     soundEngine.setMusicVolume(profile.musicVolume ?? 0.45);
@@ -289,12 +294,12 @@ export function App() {
   }, [profile.boardTheme, room?.themeId]);
 
   useEffect(() => {
-    if (isAdminRoute) {
+    if (isAdminRoute || isMusicDisabledByAdmin) {
       soundEngine.stopMusic();
       return;
     }
     soundEngine.startMusic(room && room.status !== 'waiting' ? 'game' : 'home');
-  }, [isAdminRoute, room?.code, room?.status, profile.musicEnabled]);
+  }, [isAdminRoute, isMusicDisabledByAdmin, room?.code, room?.status, profile.musicEnabled]);
 
   useEffect(() => {
     if (typeof document === 'undefined') return;
@@ -372,6 +377,7 @@ export function App() {
               avatar: res.player.avatar || prev.avatar,
               equippedAvatarId: res.player.equippedAvatarId ?? null,
               ownedAvatars: Array.isArray(res.player.ownedAvatars) ? res.player.ownedAvatars : prev.ownedAvatars,
+              ownedSongs: Array.isArray(res.player.ownedSongs) ? res.player.ownedSongs : prev.ownedSongs || [],
               boardTheme: res.player.boardTheme || prev.boardTheme || DEFAULT_THEME_ID,
               snakesTheme: res.player.snakesTheme || prev.snakesTheme || DEFAULT_SNAKES_THEME_ID,
               unlockedThemes: Array.isArray(res.player.unlockedThemes) ? res.player.unlockedThemes : prev.unlockedThemes,
@@ -1769,6 +1775,39 @@ export function App() {
     }
   };
 
+  const handleBuyTrack = async (track: LibraryTrack): Promise<{ ok: boolean; error?: string }> => {
+    const price = Math.max(0, Number(track.price || 0));
+    if (!hasBackendServer()) {
+      const owned = profile.ownedSongs || [];
+      if (price === 0 || owned.includes(track.id)) return { ok: true };
+      if (profile.coins < price) return { ok: false, error: 'Insufficient coins!' };
+      updateProfile((prev) => ({
+        ...prev,
+        coins: prev.coins - price,
+        ownedSongs: [...(prev.ownedSongs || []), track.id],
+      }));
+      return { ok: true };
+    }
+    try {
+      const res = await fetch(`${getConfiguredBackendUrl()}/api/player/music/buy`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ playerId: profile.playerId, trackId: track.id }),
+      }).then((r) => r.json());
+      if (!res?.ok || !res.player) {
+        return { ok: false, error: res?.error || 'Could not purchase song.' };
+      }
+      updateProfile((prev) => ({
+        ...prev,
+        coins: res.player.coins,
+        ownedSongs: Array.isArray(res.player.ownedSongs) ? res.player.ownedSongs : prev.ownedSongs || [],
+      }));
+      return { ok: true };
+    } catch {
+      return { ok: false, error: 'Network error while purchasing song.' };
+    }
+  };
+
   const handleBuyTheme = async (themeId: string): Promise<{ ok: boolean; error?: string }> => {
     if (!hasBackendServer()) {
       const item = themeCatalog.find((t) => t.id === themeId);
@@ -2026,8 +2065,14 @@ export function App() {
           voiceSupported={isOnlineRoom}
           soundEnabled={profile.soundEnabled}
           onToggleSound={() => updateProfile({ soundEnabled: !profile.soundEnabled })}
-          musicEnabled={profile.musicEnabled}
-          onToggleMusic={() => updateProfile({ musicEnabled: !profile.musicEnabled })}
+          musicEnabled={profile.musicEnabled && !isMusicDisabledByAdmin}
+          onToggleMusic={() => {
+            if (isMusicDisabledByAdmin) {
+              showToast('Music is temporarily disabled by Admin.', 2200);
+              return;
+            }
+            updateProfile({ musicEnabled: !profile.musicEnabled });
+          }}
           nightMode={Boolean(profile.nightMode)}
           onToggleNightMode={() => updateProfile({ nightMode: !profile.nightMode })}
           themeCatalog={themeCatalog}
@@ -2128,6 +2173,8 @@ export function App() {
         onRejoinSavedMatch={handleRejoinSavedMatch}
         onAbandonSavedMatch={handleAbandonSavedMatch}
         features={serverConfig?.features}
+        videoPasskeyRequired={serverConfig?.videoPasskeyRequired !== false}
+        videoEntryCoins={serverConfig?.videoEntryCoins || 0}
       />
 
       {modal === 'daily' && (
@@ -2222,9 +2269,13 @@ export function App() {
           loading={musicLibraryLoading}
           error={musicLibraryError}
           musicEnabled={profile.musicEnabled}
+          musicDisabledByAdmin={isMusicDisabledByAdmin}
+          coins={profile.coins}
+          ownedSongs={profile.ownedSongs || []}
           selectedTrackId={profile.selectedTrackId ?? null}
           onToggleMusicEnabled={() => updateProfile({ musicEnabled: !profile.musicEnabled })}
           onSelectTrack={(trackId) => updateProfile({ selectedTrackId: trackId })}
+          onBuyTrack={handleBuyTrack}
           onChangeVolume={(vol) => updateProfile({ musicVolume: vol })}
           onRefresh={fetchMusicLibrary}
           onClose={() => setModal('none')}
@@ -2244,6 +2295,8 @@ export function App() {
           profile={profile}
           onUpdateProfile={updateProfile}
           onOpenFeedback={() => setModal('feedback')}
+          videoPasskeyRequired={serverConfig?.videoPasskeyRequired !== false}
+          videoEntryCoins={serverConfig?.videoEntryCoins || 0}
           verifiedVideoPasskey={verifiedVideoPasskey}
           onVerifyVideoPasskey={handleVerifyVideoPasskey}
           onLockVideoPasskey={() => setVerifiedVideoPasskey(null)}

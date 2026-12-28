@@ -952,6 +952,10 @@ io.on('connection', (socket) => {
       if (ack) ack({ ok: false, error: 'Video calling is currently disabled by Admin.' });
       return;
     }
+    if (cfg.videoPasskeyRequired === false) {
+      if (ack) ack({ ok: true, freeAccess: true });
+      return;
+    }
     if (rateLimiter.isLimited(`passkey_fail:${clientIp}`, 8, 300000)) {
       if (ack) ack({ ok: false, error: 'Too many passkey attempts. Please wait a few minutes.' });
       return;
@@ -993,14 +997,16 @@ io.on('connection', (socket) => {
         if (ack) ack({ ok: false, error: 'Video Call Rooms are currently disabled by Admin.' });
         return;
       }
-      if (rateLimiter.isLimited(`passkey_fail:${clientIp}`, 8, 300000)) {
-        if (ack) ack({ ok: false, requiresPasskey: true, error: 'Too many passkey attempts. Please wait.' });
-        return;
-      }
-      if (!isPasskeyValid(payload?.passkey)) {
-        rateLimiter.recordFailure(`passkey_fail:${clientIp}`, 300000);
-        if (ack) ack({ ok: false, requiresPasskey: true, error: 'Invalid passkey for Video Call Room.' });
-        return;
+      if (cfg.videoPasskeyRequired !== false) {
+        if (rateLimiter.isLimited(`passkey_fail:${clientIp}`, 8, 300000)) {
+          if (ack) ack({ ok: false, requiresPasskey: true, error: 'Too many passkey attempts. Please wait.' });
+          return;
+        }
+        if (!isPasskeyValid(payload?.passkey)) {
+          rateLimiter.recordFailure(`passkey_fail:${clientIp}`, 300000);
+          if (ack) ack({ ok: false, requiresPasskey: true, error: 'Invalid passkey for Video Call Room.' });
+          return;
+        }
       }
     }
 
@@ -1026,6 +1032,30 @@ io.on('connection', (socket) => {
       return;
     }
     const { playerId, storedPlayer } = resolved;
+
+    const videoEntryFee =
+      roomType === 'video' ? Math.max(0, Math.trunc(Number(cfg.videoEntryCoins || 0))) : 0;
+    if (videoEntryFee > 0 && (storedPlayer.coins || 0) < videoEntryFee) {
+      if (ack) {
+        ack({
+          ok: false,
+          error: `Insufficient coins! Video Call entry costs ${videoEntryFee.toLocaleString()} coins.`,
+        });
+      }
+      return;
+    }
+    let hostPlayerRecord = storedPlayer;
+    if (videoEntryFee > 0) {
+      const nextCoins = Math.max(0, (storedPlayer.coins || 0) - videoEntryFee);
+      hostPlayerRecord = await db.upsertPlayer(playerId, { coins: nextCoins });
+      await db.addTransaction({
+        playerId,
+        amount: -videoEntryFee,
+        reason: 'Video Call Room Entry Fee',
+        actor: 'video_entry',
+      });
+      socket.emit('player_economy_sync', { coins: nextCoins });
+    }
 
     const gameType = payload?.gameType === 'snakes' ? 'snakes' : 'ludo';
     if (gameType === 'snakes' && cfg.features?.snakesMode === false) {
@@ -1071,10 +1101,10 @@ io.on('connection', (socket) => {
           playerId,
           seatToken,
           socketId: socket.id,
-          name: storedPlayer.name,
-          avatar: storedPlayer.avatar,
-          country: storedPlayer.country,
-          coins: storedPlayer.coins,
+          name: hostPlayerRecord.name,
+          avatar: hostPlayerRecord.avatar,
+          country: hostPlayerRecord.country,
+          coins: hostPlayerRecord.coins,
           color: activeColors[0],
           isBot: false,
           isHost: true,
@@ -1101,7 +1131,9 @@ io.on('connection', (socket) => {
           system: true,
           text:
             roomType === 'video'
-              ? `Video Call Room ${code} created! Friends need passkey to join.`
+              ? cfg.videoPasskeyRequired !== false
+                ? `Video Call Room ${code} created! Friends need passkey to join.`
+                : `Free Video Call Room ${code} created! Share code with friends.`
               : `Room ${code} created! Share the code with your friends.`,
           timestamp: Date.now(),
         },
@@ -1171,7 +1203,7 @@ io.on('connection', (socket) => {
       return;
     }
 
-    if (room.roomType === 'video') {
+    if (room.roomType === 'video' && cfg.videoPasskeyRequired !== false) {
       const entered = String(payload?.passkey || '').trim();
       if (!entered) {
         if (ack) ack({ ok: false, requiresPasskey: true, error: 'This Video Call Room is passkey protected.' });
@@ -1212,6 +1244,30 @@ io.on('connection', (socket) => {
     }
     const { playerId: finalPlayerId, storedPlayer } = resolved;
 
+    const videoJoinFee =
+      room.roomType === 'video' ? Math.max(0, Math.trunc(Number(cfg.videoEntryCoins || 0))) : 0;
+    if (videoJoinFee > 0 && (storedPlayer.coins || 0) < videoJoinFee) {
+      if (ack) {
+        ack({
+          ok: false,
+          error: `Insufficient coins! Video Call entry costs ${videoJoinFee.toLocaleString()} coins.`,
+        });
+      }
+      return;
+    }
+    let joinPlayerRecord = storedPlayer;
+    if (videoJoinFee > 0) {
+      const nextCoins = Math.max(0, (storedPlayer.coins || 0) - videoJoinFee);
+      joinPlayerRecord = await db.upsertPlayer(finalPlayerId, { coins: nextCoins });
+      await db.addTransaction({
+        playerId: finalPlayerId,
+        amount: -videoJoinFee,
+        reason: `Video Call Room Entry Fee (${room.code})`,
+        actor: 'video_entry',
+      });
+      socket.emit('player_economy_sync', { coins: nextCoins });
+    }
+
     const seatColor = room.activeColors[room.players.length];
     const newSeatToken = generateSeatToken();
     const joinStake = room.challengeMode
@@ -1226,10 +1282,10 @@ io.on('connection', (socket) => {
       playerId: finalPlayerId,
       seatToken: newSeatToken,
       socketId: socket.id,
-      name: storedPlayer.name,
-      avatar: storedPlayer.avatar,
-      country: storedPlayer.country,
-      coins: storedPlayer.coins,
+      name: joinPlayerRecord.name,
+      avatar: joinPlayerRecord.avatar,
+      country: joinPlayerRecord.country,
+      coins: joinPlayerRecord.coins,
       color: seatColor,
       isBot: false,
       isHost: false,

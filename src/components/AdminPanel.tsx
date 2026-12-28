@@ -273,6 +273,7 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
   const [trackTitle, setTrackTitle] = useState('');
   const [trackArtist, setTrackArtist] = useState('');
   const [trackCategory, setTrackCategory] = useState('Royal');
+  const [trackPrice, setTrackPrice] = useState<number>(0);
   const [trackCover, setTrackCover] = useState('');
   const [trackExternalUrl, setTrackExternalUrl] = useState('');
   const [trackAudioDataUrl, setTrackAudioDataUrl] = useState('');
@@ -296,6 +297,7 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
 
   // Forms state
   const [newPasskey, setNewPasskey] = useState('');
+  const [videoEntryCoinsInput, setVideoEntryCoinsInput] = useState<number>(0);
   const [dailyInput, setDailyInput] = useState('250,400,600,850,1200,1600,3000');
   const [spinInput, setSpinInput] = useState('200,500,350,1000,250,750');
   const [timerSec, setTimerSec] = useState(15);
@@ -391,6 +393,7 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
       setConfig(dash.config);
       setTimerSec(dash.config?.turnDurationSec || 15);
       setAnnouncement(dash.config?.announcement || '');
+      setVideoEntryCoinsInput(Number(dash.config?.videoEntryCoins || 0));
       if (Array.isArray(dash.config?.dailyRewards)) {
         setDailyInput(dash.config.dailyRewards.join(','));
       }
@@ -2959,6 +2962,40 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
           {/* ---------------- ROYAL MUSIC LIBRARY & SLOT UPLOAD (ADMIN + SUPER ADMIN) ---------------- */}
           {activeTab === 'music' && canManageMusic && (
             <div className="space-y-6">
+              {isOwner && config && (
+                <div className="rounded-2xl bg-[#0c0e1a] border border-purple-500/35 p-4 flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <div className="text-sm font-extrabold text-white">
+                      Global Game Music Control (Super Admin Choice)
+                    </div>
+                    <div className="text-[11px] text-slate-400">
+                      Turn off ALL music &amp; Royal Music Store across the game or re-enable anytime.
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const nextOn = config.features?.musicStore === false;
+                      const r = await apiFetch('/api/admin/settings', {
+                        method: 'POST',
+                        body: JSON.stringify({ features: { musicStore: nextOn } }),
+                      });
+                      if (r.ok) {
+                        setConfig(r.config);
+                        showNotice(`Game Music & Store ${nextOn ? 'ENABLED' : 'DISABLED'} globally`);
+                      }
+                    }}
+                    className={`px-4 py-2 rounded-xl font-extrabold text-xs border ${
+                      config.features?.musicStore === false
+                        ? 'bg-red-500/20 border-red-400/50 text-red-300'
+                        : 'bg-emerald-500/20 border-emerald-400/50 text-emerald-300'
+                    }`}
+                  >
+                    {config.features?.musicStore === false ? '🔇 Music DISABLED (Click to Enable)' : '🎵 Music ENABLED (Click to Disable)'}
+                  </button>
+                </div>
+              )}
+
               {/* Multi-Track Royal Music Library Uploader / Editor */}
               <div className="rounded-2xl bg-[#0c0e1a] border border-purple-500/35 p-5 space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -2979,6 +3016,7 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
                         setTrackTitle('');
                         setTrackArtist('');
                         setTrackCategory('Royal');
+                        setTrackPrice(0);
                         setTrackCover('');
                         setTrackExternalUrl('');
                         setTrackAudioDataUrl('');
@@ -2991,7 +3029,7 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
                   )}
                 </div>
 
-                <div className="grid sm:grid-cols-3 gap-3">
+                <div className="grid sm:grid-cols-4 gap-3">
                   <input
                     type="text"
                     maxLength={64}
@@ -3019,6 +3057,20 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
                       </option>
                     ))}
                   </select>
+                  <div className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#06070f] border border-amber-400/35">
+                    <span className="text-xs">🪙</span>
+                    <input
+                      type="number"
+                      min={0}
+                      max={100000}
+                      step={50}
+                      value={trackPrice}
+                      onChange={(e) => setTrackPrice(Math.max(0, Math.min(100000, Number(e.target.value) || 0)))}
+                      placeholder="Price (0=Free)"
+                      className="w-full bg-transparent text-xs font-extrabold text-amber-300 focus:outline-none"
+                      title="Custom Coin Price (0 = Free)"
+                    />
+                  </div>
                 </div>
 
                 <div className="grid sm:grid-cols-2 gap-3">
@@ -3164,6 +3216,7 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
                         title: trackTitle.trim(),
                         artist: trackArtist.trim() || 'Royal Artist',
                         category: trackCategory,
+                        price: Math.max(0, Math.trunc(Number(trackPrice || 0))),
                         coverImage: trackCover.trim(),
                       };
                       if (trackAudioDataUrl) payload.dataUrl = trackAudioDataUrl;
@@ -3202,6 +3255,7 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
                         setTrackTitle('');
                         setTrackArtist('');
                         setTrackCategory('Royal');
+                        setTrackPrice(0);
                         setTrackCover('');
                         setTrackExternalUrl('');
                         setTrackAudioDataUrl('');
@@ -3257,7 +3311,12 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
                               <div className="min-w-0 flex-1">
                                 <div className="text-xs font-extrabold text-white truncate">{trk.title}</div>
                                 <div className="text-[11px] text-slate-400 truncate">
-                                  {trk.artist} • <span className="text-sky-300">{trk.category}</span>
+                                  {trk.artist} • <span className="text-sky-300">{trk.category}</span> •{' '}
+                                  <span className="text-amber-300 font-bold">
+                                    {Number(trk.price || 0) > 0
+                                      ? `🪙 ${Number(trk.price).toLocaleString()}`
+                                      : '🆓 Free'}
+                                  </span>
                                 </div>
                               </div>
                               <span
@@ -3281,6 +3340,7 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
                                   setTrackTitle(trk.title || '');
                                   setTrackArtist(trk.artist || '');
                                   setTrackCategory(trk.category || 'Royal');
+                                  setTrackPrice(Number(trk.price || 0));
                                   setTrackCover(trk.coverImage || '');
                                   setTrackExternalUrl(trk.isExternal ? trk.audioUrl : '');
                                   setTrackAudioDataUrl('');
@@ -4786,6 +4846,122 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
                     Save Passkey
                   </button>
                 </div>
+
+                {/* Super Admin Passkey Requirement & Free-to-Play vs Pay-to-Play Control */}
+                <div className="pt-3 border-t border-white/10 space-y-3">
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const nextReq = config.videoPasskeyRequired === false;
+                      const r = await apiFetch('/api/admin/video-voice', {
+                        method: 'POST',
+                        body: JSON.stringify({ videoPasskeyRequired: nextReq }),
+                      });
+                      if (r.ok) {
+                        setConfig(r.config);
+                        showNotice(
+                          nextReq
+                            ? 'Video Calls now REQUIRE Passkey 🔒'
+                            : 'Video Calls are now DIRECT START (No Passkey Needed) 🔓'
+                        );
+                      }
+                    }}
+                    className="w-full p-3 rounded-xl bg-white/5 hover:bg-white/10 flex items-center justify-between text-xs font-bold"
+                  >
+                    <span>Require Passkey for Video Call Rooms</span>
+                    <span className={config.videoPasskeyRequired !== false ? 'text-amber-300' : 'text-emerald-400'}>
+                      {config.videoPasskeyRequired !== false ? '🔒 REQUIRED' : '🔓 OFF (Direct Start)'}
+                    </span>
+                  </button>
+
+                  <div className="space-y-2 p-3 rounded-xl bg-white/5">
+                    <div className="flex items-center justify-between text-xs font-bold">
+                      <span>Video Call Entry Mode</span>
+                      <span className={Number(config.videoEntryCoins || 0) > 0 ? 'text-amber-300' : 'text-emerald-400'}>
+                        {Number(config.videoEntryCoins || 0) > 0
+                          ? `🪙 Pay ${Number(config.videoEntryCoins).toLocaleString()} Coins`
+                          : '🆓 Free to Play'}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          setVideoEntryCoinsInput(0);
+                          const r = await apiFetch('/api/admin/video-voice', {
+                            method: 'POST',
+                            body: JSON.stringify({ videoEntryCoins: 0 }),
+                          });
+                          if (r.ok) {
+                            setConfig(r.config);
+                            showNotice('Video Calls set to FREE to Play!');
+                          }
+                        }}
+                        className={`py-2 rounded-xl text-xs font-extrabold border ${
+                          Number(config.videoEntryCoins || 0) === 0
+                            ? 'bg-emerald-500/25 border-emerald-400 text-emerald-200'
+                            : 'bg-white/5 border-white/10 text-slate-300'
+                        }`}
+                      >
+                        🆓 Free to Play
+                      </button>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const amt = Math.max(100, videoEntryCoinsInput || 500);
+                          setVideoEntryCoinsInput(amt);
+                          const r = await apiFetch('/api/admin/video-voice', {
+                            method: 'POST',
+                            body: JSON.stringify({ videoEntryCoins: amt }),
+                          });
+                          if (r.ok) {
+                            setConfig(r.config);
+                            showNotice(`Video Calls set to Pay ${amt.toLocaleString()} Coins!`);
+                          }
+                        }}
+                        className={`py-2 rounded-xl text-xs font-extrabold border ${
+                          Number(config.videoEntryCoins || 0) > 0
+                            ? 'bg-amber-500/25 border-amber-400 text-amber-200'
+                            : 'bg-white/5 border-white/10 text-slate-300'
+                        }`}
+                      >
+                        🪙 Pay to Play
+                      </button>
+                    </div>
+                    <div className="flex gap-2">
+                      <input
+                        type="number"
+                        min={0}
+                        max={100000}
+                        step={50}
+                        value={videoEntryCoinsInput}
+                        onChange={(e) => setVideoEntryCoinsInput(Math.max(0, Math.min(100000, Number(e.target.value) || 0)))}
+                        placeholder="Entry Coins (0 = Free)"
+                        className="flex-1 px-3 py-1.5 rounded-xl bg-[#06070f] border border-purple-500/30 text-xs font-bold text-amber-300"
+                      />
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const r = await apiFetch('/api/admin/video-voice', {
+                            method: 'POST',
+                            body: JSON.stringify({ videoEntryCoins: videoEntryCoinsInput }),
+                          });
+                          if (r.ok) {
+                            setConfig(r.config);
+                            showNotice(
+                              videoEntryCoinsInput > 0
+                                ? `Video entry set to ${videoEntryCoinsInput.toLocaleString()} coins`
+                                : 'Video Calls set to Free to Play'
+                            );
+                          }
+                        }}
+                        className="px-3 py-1.5 rounded-xl bg-purple-600 hover:bg-purple-500 text-white text-xs font-extrabold"
+                      >
+                        Apply Fee
+                      </button>
+                    </div>
+                  </div>
+                </div>
               </div>
 
               <div className="rounded-2xl bg-[#0c0e1a] border border-purple-500/30 p-5 space-y-3">
@@ -5182,6 +5358,7 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
                     { key: 'friendsMode', label: 'Play With Friends Mode', group: 'features' },
                     { key: 'snakesMode', label: 'Snakes & Ladders Mode', group: 'features' },
                     { key: 'tournamentsMode', label: 'Royal Tournaments', group: 'features' },
+                    { key: 'musicStore', label: 'Music & Royal Music Store', group: 'features' },
                     { key: 'videoRooms', label: 'Video Call Rooms', group: 'features' },
                     { key: 'voiceChat', label: 'Voice Chat', group: 'features' },
                     { key: 'gifts', label: 'Popping Emoji Gifts', group: 'features' },

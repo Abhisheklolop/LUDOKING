@@ -4,6 +4,7 @@ export interface LibraryTrack {
   artist: string;
   category: string;
   coverImage?: string;
+  price?: number;
   audioUrl: string;
   durationSec?: number;
   isExternal?: boolean;

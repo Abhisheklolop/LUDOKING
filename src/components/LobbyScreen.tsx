@@ -83,11 +83,14 @@ interface LobbyScreenProps {
     friendsMode?: boolean;
     snakesMode?: boolean;
     tournamentsMode?: boolean;
+    musicStore?: boolean;
     videoRooms?: boolean;
     voiceChat?: boolean;
     gifts?: boolean;
     chat?: boolean;
   } | null;
+  videoPasskeyRequired?: boolean;
+  videoEntryCoins?: number;
 }
 
 const AVATARS = ['👑', '😎', '🦁', '🦊', '🐼', '🐯', '🚀', '💎', '🦋', '🔥'];
@@ -125,6 +128,8 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
   onRejoinSavedMatch,
   onAbandonSavedMatch,
   features,
+  videoPasskeyRequired = true,
+  videoEntryCoins = 0,
 }) => {
   const [activeSheet, setActiveSheet] = useState<'none' | 'online' | 'friends' | 'computer' | 'passplay'>('none');
   const [playerCount, setPlayerCount] = useState<2 | 3 | 4 | 6 | 8>(4);
@@ -182,6 +187,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
   const friendsDisabled = features?.friendsMode === false;
   const snakesDisabled = features?.snakesMode === false;
   const tournamentsDisabled = features?.tournamentsMode === false;
+  const musicDisabled = features?.musicStore === false;
   const videoRoomsDisabled = features?.videoRooms === false;
 
   useEffect(() => {
@@ -282,15 +288,28 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
           </button>
           <button
             type="button"
-            onClick={() =>
-              onOpenMusicModal
-                ? onOpenMusicModal()
-                : onUpdateProfile({ musicEnabled: !profile.musicEnabled })
-            }
-            title="Royal Music Store — Choose & Play Songs"
-            className="w-10 h-10 rounded-2xl ludo-pod-frame flex items-center justify-center hover:brightness-110 relative"
+            onClick={() => {
+              if (musicDisabled) {
+                notifyDisabled('Music & Royal Music Store is temporarily disabled by Admin.');
+                return;
+              }
+              if (onOpenMusicModal) onOpenMusicModal();
+              else onUpdateProfile({ musicEnabled: !profile.musicEnabled });
+            }}
+            title={musicDisabled ? 'Music disabled by Admin' : 'Royal Music Store — Choose & Play Songs'}
+            className={`w-10 h-10 rounded-2xl ludo-pod-frame flex items-center justify-center hover:brightness-110 relative ${
+              musicDisabled ? 'opacity-50' : ''
+            }`}
           >
-            <Music className={`w-4 h-4 ${profile.musicEnabled ? 'text-emerald-300' : 'text-slate-400 opacity-60'}`} />
+            <Music
+              className={`w-4 h-4 ${
+                musicDisabled
+                  ? 'text-red-400'
+                  : profile.musicEnabled
+                    ? 'text-emerald-300'
+                    : 'text-slate-400 opacity-60'
+              }`}
+            />
           </button>
           <div className="px-3.5 py-2 rounded-2xl ludo-pod-frame flex items-center gap-2 text-sm font-extrabold">
             <span>🪙</span>
@@ -404,7 +423,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                 </button>
               ))}
             </div>
-            {onOpenMusicModal && (
+            {onOpenMusicModal && !musicDisabled && (
               <button
                 type="button"
                 onClick={() => {
@@ -876,25 +895,38 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                         : 'bg-blue-950/70 text-white border-blue-400/30'
                     }`}
                   >
-                    <Video className="w-3.5 h-3.5" /> {videoRoomsDisabled ? 'Video Off' : 'Video Call'}
+                    <Video className="w-3.5 h-3.5" />
+                    {videoRoomsDisabled
+                      ? 'Video Off'
+                      : videoEntryCoins > 0
+                        ? `Video (🪙 ${videoEntryCoins})`
+                        : 'Video Call'}
                   </button>
                 </div>
 
-                {roomType === 'video' && (
-                  <div className="p-3 rounded-2xl bg-blue-950/80 border border-sky-400/40">
-                    <label className="block text-[11px] font-bold text-sky-200 mb-1.5 flex items-center gap-1">
-                      <Lock className="w-3 h-3" /> Video Room Passkey Required
-                    </label>
-                    <input
-                      type="password"
-                      maxLength={12}
-                      value={videoPasskey}
-                      onChange={(e) => setVideoPasskey(e.target.value)}
-                      placeholder="Enter Passkey"
-                      className="w-full px-3 py-2 rounded-xl bg-blue-900 border border-blue-400/40 text-white font-bold text-sm tracking-widest focus:outline-none focus:border-sky-300"
-                    />
-                  </div>
-                )}
+                {roomType === 'video' &&
+                  (videoPasskeyRequired ? (
+                    <div className="p-3 rounded-2xl bg-blue-950/80 border border-sky-400/40">
+                      <label className="block text-[11px] font-bold text-sky-200 mb-1.5 flex items-center gap-1">
+                        <Lock className="w-3 h-3" /> Video Room Passkey Required
+                      </label>
+                      <input
+                        type="password"
+                        maxLength={12}
+                        value={videoPasskey}
+                        onChange={(e) => setVideoPasskey(e.target.value)}
+                        placeholder="Enter Passkey"
+                        className="w-full px-3 py-2 rounded-xl bg-blue-900 border border-blue-400/40 text-white font-bold text-sm tracking-widest focus:outline-none focus:border-sky-300"
+                      />
+                    </div>
+                  ) : (
+                    <div className="p-3 rounded-2xl bg-emerald-950/75 border border-emerald-400/50 text-xs font-extrabold text-emerald-200 flex items-center justify-between gap-2">
+                      <span>🔓 No Passkey Needed — Start Video Call Directly!</span>
+                      <span className="px-2 py-0.5 rounded-full bg-emerald-400/20 text-emerald-200 text-[10px] shrink-0">
+                        {videoEntryCoins > 0 ? `🪙 ${videoEntryCoins} Entry` : 'Free to Play'}
+                      </span>
+                    </div>
+                  ))}
 
                 {/* Friends Coin Stake Challenge Option */}
                 <div className="p-3 rounded-2xl bg-blue-950/70 border border-amber-400/35 space-y-2">
@@ -937,7 +969,10 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
 
                 <button
                   type="button"
-                  disabled={Boolean(pendingMatchLabel) || (roomType === 'video' && videoPasskey.trim().length === 0)}
+                  disabled={
+                    Boolean(pendingMatchLabel) ||
+                    (roomType === 'video' && videoPasskeyRequired && videoPasskey.trim().length === 0)
+                  }
                   onClick={() => {
                     onCreateFriendRoom(
                       playerCount,

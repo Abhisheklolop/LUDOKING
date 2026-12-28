@@ -31,6 +31,8 @@ export function verifyPassword(password, storedHash) {
 export function defaultServerConfig(initialPasskey = '2007') {
   return {
     videoPasskey: String(initialPasskey || '2007').trim() || '2007',
+    videoPasskeyRequired: true,
+    videoEntryCoins: 0,
     videoEnabled: true,
     voiceEnabled: true,
     callPermission: 'everyone', // 'everyone' | 'hosts_only' | 'disabled'
@@ -44,6 +46,7 @@ export function defaultServerConfig(initialPasskey = '2007') {
       friendsMode: true,
       snakesMode: true,
       tournamentsMode: true,
+      musicStore: true,
       videoRooms: true,
       voiceChat: true,
       gifts: true,
@@ -129,6 +132,9 @@ export class DataStore {
     if (!this.state.config.music || typeof this.state.config.music !== 'object') {
       this.state.config.music = { home: null, game: null };
     }
+    if (this.state.config.videoPasskeyRequired === undefined) {
+      this.state.config.videoPasskeyRequired = true;
+    }
     for (const adm of this.state.admins || []) {
       if (adm && adm.role === 'super_admin') {
         adm.permissions = {
@@ -180,6 +186,7 @@ export class DataStore {
         maxSeq = Math.max(maxSeq, Number(m[1]));
       }
       if (!Array.isArray(pl.ownedAvatars)) pl.ownedAvatars = [];
+      if (!Array.isArray(pl.ownedSongs)) pl.ownedSongs = [];
       if (pl.equippedAvatarId === undefined) pl.equippedAvatarId = null;
       if (!Array.isArray(pl.unlockedThemes) || !pl.unlockedThemes.includes(DEFAULT_THEME_ID)) {
         pl.unlockedThemes = Array.from(
