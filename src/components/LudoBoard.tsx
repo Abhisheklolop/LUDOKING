@@ -763,15 +763,7 @@ const LudoBoardComponent: React.FC<LudoBoardProps> = ({
               </div>
             )}
 
-            {/* Consistent Upright Center Crown Seal (same across all players!) */}
-          <div
-            className="absolute top-1/2 left-1/2 w-[11%] h-[11%] rounded-full bg-amber-300/95 border-2 border-amber-800 shadow-lg flex items-center justify-center pointer-events-none z-20"
-            style={{ transform: `translate(-50%, -50%) rotate(${-rotationDeg}deg)` }}
-          >
-            <Crown className="w-4 h-4 sm:w-5 sm:h-5 text-amber-900" />
-          </div>
-
-          {/* All Themed Corks / Tokens (GPU-composited translate3d for zero-jank movement) */}
+            {/* All Themed Corks / Tokens (GPU-composited translate3d for zero-jank movement) */}
             {positionedTokens.map((t) => {
               const xPct = (t.col + t.offsetCol) * 100;
               const yPct = (t.row + t.offsetRow) * 100;
