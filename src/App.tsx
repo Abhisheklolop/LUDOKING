@@ -1040,6 +1040,7 @@ export function App() {
     const isSnakes = curr.gameType === 'snakes';
     const { roll, nextDryRolls } = rollDiceWithYardAssist({
       colorTokens: curr.tokens[curr.turnColor],
+      activeColors: curr.activeColors,
       dryRolls: localYardDryRollsRef.current[curr.turnColor] || 0,
       consecutiveSixes: curr.consecutiveSixes,
     });

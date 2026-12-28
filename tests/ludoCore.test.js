@@ -91,26 +91,37 @@ test('home stretch coordinates lead cleanly toward center 3x3', () => {
   assert.deepEqual({ row: blueLast.row, col: blueLast.col }, { row: 9, col: 7 });
 });
 
-test('rollDiceWithYardAssist returns pure natural random rolls without forcing 6', () => {
+test('rollDiceWithYardAssist stays pure random normally and prevents extreme yard lockout after 8 dry rolls', () => {
   let dryRolls = 0;
-  for (let i = 0; i < 20; i += 1) {
+  for (let i = 0; i < 6; i += 1) {
     const res = rollDiceWithYardAssist({
       colorTokens: [-1, -1, -1, -1],
       dryRolls,
       consecutiveSixes: 0,
-      randomIntFn: () => 3,
+      randomIntFn: () => 4,
     });
-    assert.equal(res.roll, 3);
-    assert.equal(res.nextDryRolls, 0);
+    assert.equal(res.roll, 4);
+    assert.equal(res.nextDryRolls, i + 1);
     dryRolls = res.nextDryRolls;
   }
 
-  const sixRoll = rollDiceWithYardAssist({
+  // At 8+ consecutive dry rolls with ALL corks still inside yard, fairly guarantees a 6
+  const rescue = rollDiceWithYardAssist({
     colorTokens: [-1, -1, -1, -1],
-    dryRolls: 0,
+    dryRolls: 8,
     consecutiveSixes: 0,
-    randomIntFn: () => 6,
+    randomIntFn: () => 2,
   });
-  assert.equal(sixRoll.roll, 6);
-  assert.equal(sixRoll.nextDryRolls, 0);
+  assert.equal(rescue.roll, 6);
+  assert.equal(rescue.nextDryRolls, 0);
+
+  // Once at least one cork is out on the board, rolls remain 100% pure random
+  const onBoard = rollDiceWithYardAssist({
+    colorTokens: [5, -1, -1, -1],
+    dryRolls: 15,
+    consecutiveSixes: 0,
+    randomIntFn: () => 2,
+  });
+  assert.equal(onBoard.roll, 2);
+  assert.equal(onBoard.nextDryRolls, 0);
 });

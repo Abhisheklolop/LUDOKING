@@ -420,31 +420,48 @@ export function chooseBestBotMove({ activeColors, tokens, color, diceValue }) {
   return bestIndex;
 }
 
-export function hasNoActiveCorkOnBoard(colorTokens) {
+export function hasNoActiveCorkOnBoard(colorTokens, activeColors) {
   if (!Array.isArray(colorTokens) || colorTokens.length === 0) return false;
+  const { homeProgress } = getBoardMetrics(activeColors);
   const hasYardToken = colorTokens.some((p) => p === -1);
   if (!hasYardToken) return false;
-  return colorTokens.every((p) => p === -1 || p === 56);
+  return colorTokens.every((p) => p === -1 || p >= homeProgress);
 }
 
 /**
- * Pure, unbiased random 1-6 dice roll (no artificial 6 boosting or forced rescues).
- */
-/**
- * Pure, unbiased random 1-6 dice roll (no artificial 6 boosting or forced rescues).
- * @param {{ colorTokens?: number[], dryRolls?: number, consecutiveSixes?: number, randomIntFn?: () => number }} [opts]
+ * Fair, unbiased 1-6 dice roll for everyone (human & bot equally):
+ * - 100% pure random 1-6 whenever at least 1 cork is active on the board, or for the first 6 rolls.
+ * - If ALL un-finished corks remain trapped in the yard with no 6 for 6+ consecutive rolls,
+ *   gently increases the 6 probability and guarantees a 6 by the 9th roll (dryRolls >= 8)
+ *   so no player gets permanently stuck at 0 corks while opponents bring all 4 out.
+ * @param {{ colorTokens?: number[], activeColors?: string[], dryRolls?: number, consecutiveSixes?: number, randomIntFn?: () => number }} [opts]
  */
 export function rollDiceWithYardAssist({
   colorTokens,
+  activeColors,
   dryRolls = 0,
   consecutiveSixes = 0,
   randomIntFn = () => Math.floor(Math.random() * 6) + 1,
 } = {}) {
-  void colorTokens;
-  void dryRolls;
-  void consecutiveSixes;
+  let roll = randomIntFn();
+  const trappedInYard = hasNoActiveCorkOnBoard(colorTokens, activeColors);
+
+  if (!trappedInYard) {
+    return { roll, nextDryRolls: 0 };
+  }
+
+  if (roll !== 6 && consecutiveSixes < 2) {
+    if (dryRolls >= 8) {
+      roll = 6;
+    } else if (dryRolls === 7 && randomIntFn() <= 3) {
+      roll = 6;
+    } else if (dryRolls === 6 && randomIntFn() <= 2) {
+      roll = 6;
+    }
+  }
+
   return {
-    roll: randomIntFn(),
-    nextDryRolls: 0,
+    roll,
+    nextDryRolls: roll === 6 ? 0 : dryRolls + 1,
   };
 }

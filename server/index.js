@@ -505,6 +505,7 @@ function handleRoll(room, player) {
 
   const { roll, nextDryRolls } = rollDiceWithYardAssist({
     colorTokens: room.tokens[player.color],
+    activeColors: room.activeColors,
     dryRolls: room.yardDryRolls?.[player.color] || 0,
     consecutiveSixes: room.consecutiveSixes,
     randomIntFn: () => secureRandomInt(1, 7),
@@ -915,6 +916,7 @@ async function startRoomMatch(room, fillWithBots = true) {
   room.phase = 'ROLL';
   room.diceValue = null;
   room.consecutiveSixes = 0;
+  room.yardDryRolls = {};
   room.rankings = [];
   room.lastEvent = { type: 'MATCH_STARTED', at: Date.now() };
 
