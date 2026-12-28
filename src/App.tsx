@@ -44,11 +44,12 @@ import {
   DEFAULT_THEME_ID,
   isDefaultFreeTheme,
 } from '../shared/themeCatalog.js';
-import { soundEngine } from './utils/soundEngine';
+import { soundEngine, type LibraryTrack } from './utils/soundEngine';
 import { useVoiceChat } from './hooks/useVoiceChat';
 import { LobbyScreen } from './components/LobbyScreen';
 import { PlayerIdentityScreen } from './components/PlayerIdentityScreen';
 import { StoreModal, type StoreSectionTab } from './components/StoreModal';
+import { MusicLibraryModal } from './components/MusicLibraryModal';
 import { WaitingRoomModal } from './components/WaitingRoomModal';
 import { GameArena } from './components/GameArena';
 import { TournamentsModal } from './components/TournamentsModal';
@@ -200,8 +201,11 @@ export function App() {
   const [leaveSignal, setLeaveSignal] = useState(0);
 
   const [modal, setModal] = useState<
-    'none' | 'daily' | 'store' | 'stats' | 'settings' | 'feedback' | 'tournaments'
+    'none' | 'daily' | 'store' | 'music' | 'stats' | 'settings' | 'feedback' | 'tournaments'
   >('none');
+  const [musicLibrary, setMusicLibrary] = useState<LibraryTrack[]>([]);
+  const [musicLibraryLoading, setMusicLibraryLoading] = useState(false);
+  const [musicLibraryError, setMusicLibraryError] = useState<string | null>(null);
   const [storeTab, setStoreTab] = useState<StoreSectionTab>('avatars');
   const [verifiedVideoPasskey, setVerifiedVideoPasskey] = useState<string | null>(null);
   const [passkeyPrompt, setPasskeyPrompt] = useState<{ code: string; error?: string } | null>(null);
@@ -231,6 +235,42 @@ export function App() {
   useEffect(() => {
     soundEngine.setMusicEnabled(profile.musicEnabled);
   }, [profile.musicEnabled]);
+
+  useEffect(() => {
+    soundEngine.setMusicVolume(profile.musicVolume ?? 0.45);
+  }, [profile.musicVolume]);
+
+  const selectedTrackIdRef = useRef<string | null>(profile.selectedTrackId ?? null);
+  selectedTrackIdRef.current = profile.selectedTrackId ?? null;
+
+  const fetchMusicLibrary = useCallback(async () => {
+    if (!hasBackendServer()) return;
+    setMusicLibraryLoading(true);
+    setMusicLibraryError(null);
+    const base = getConfiguredBackendUrl().replace(/\/+$/, '');
+    try {
+      const res = await fetch(`${base}/api/music/library`).then((r) => r.json());
+      if (res?.ok && Array.isArray(res.tracks)) {
+        const resolved: LibraryTrack[] = res.tracks.map((t: any) => ({
+          ...t,
+          audioUrl: String(t.audioUrl || '').startsWith('/') ? `${base}${t.audioUrl}` : String(t.audioUrl || ''),
+        }));
+        setMusicLibrary(resolved);
+        soundEngine.setLibraryTracks(resolved, selectedTrackIdRef.current);
+      } else {
+        setMusicLibraryError(res?.error || 'Could not load music catalog.');
+      }
+    } catch {
+      setMusicLibraryError('Cannot reach music library right now.');
+    } finally {
+      setMusicLibraryLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (isAdminRoute) return;
+    fetchMusicLibrary();
+  }, [fetchMusicLibrary, isAdminRoute]);
 
   useEffect(() => {
     const base = getConfiguredBackendUrl().replace(/\/+$/, '');
@@ -653,6 +693,18 @@ export function App() {
 
     socket.on('server_config_update', (cfg: any) => {
       if (cfg) setServerConfig(cfg);
+    });
+
+    socket.on('music_library_update', (data: { tracks?: LibraryTrack[] }) => {
+      if (Array.isArray(data?.tracks)) {
+        const base = getConfiguredBackendUrl().replace(/\/+$/, '');
+        const resolved = data.tracks.map((t) => ({
+          ...t,
+          audioUrl: String(t.audioUrl || '').startsWith('/') ? `${base}${t.audioUrl}` : String(t.audioUrl || ''),
+        }));
+        setMusicLibrary(resolved);
+        soundEngine.setLibraryTracks(resolved);
+      }
     });
 
     socket.on(
@@ -2057,6 +2109,10 @@ export function App() {
         onStartComputer={(cnt, tId, gType) => startLocalMode('computer', cnt, tId, gType)}
         onStartPassPlay={(cnt, tId, gType) => startLocalMode('passplay', cnt, tId, gType)}
         onOpenDailyModal={() => setModal('daily')}
+        onOpenMusicModal={() => {
+          fetchMusicLibrary();
+          setModal('music');
+        }}
         onOpenTournamentsModal={() => setModal('tournaments')}
         onOpenStatsModal={() => setModal('stats')}
         onOpenSettingsModal={() => setModal('settings')}
@@ -2156,6 +2212,21 @@ export function App() {
           onEquipAvatar={handleEquipAvatar}
           onBuyTheme={handleBuyTheme}
           onEquipTheme={handleEquipTheme}
+          onClose={() => setModal('none')}
+        />
+      )}
+
+      {modal === 'music' && (
+        <MusicLibraryModal
+          tracks={musicLibrary}
+          loading={musicLibraryLoading}
+          error={musicLibraryError}
+          musicEnabled={profile.musicEnabled}
+          selectedTrackId={profile.selectedTrackId ?? null}
+          onToggleMusicEnabled={() => updateProfile({ musicEnabled: !profile.musicEnabled })}
+          onSelectTrack={(trackId) => updateProfile({ selectedTrackId: trackId })}
+          onChangeVolume={(vol) => updateProfile({ musicVolume: vol })}
+          onRefresh={fetchMusicLibrary}
           onClose={() => setModal('none')}
         />
       )}

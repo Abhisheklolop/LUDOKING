@@ -40,6 +40,8 @@ export interface PlayerProfile {
   autoMoveSingle: boolean;
   cameraPreferredOn: boolean;
   nightMode?: boolean;
+  selectedTrackId?: string | null;
+  musicVolume?: number;
 }
 
 export interface ThemeCatalogItem {
@@ -201,6 +203,11 @@ export function loadProfile(): PlayerProfile {
         autoMoveSingle: parsed.autoMoveSingle !== false,
         cameraPreferredOn: parsed.cameraPreferredOn !== false,
         nightMode: Boolean(parsed.nightMode),
+        selectedTrackId: typeof parsed.selectedTrackId === 'string' ? parsed.selectedTrackId : null,
+        musicVolume:
+          typeof parsed.musicVolume === 'number' && Number.isFinite(parsed.musicVolume)
+            ? Math.max(0, Math.min(1, parsed.musicVolume))
+            : 0.45,
       };
     }
   } catch {
@@ -243,6 +250,8 @@ export function loadProfile(): PlayerProfile {
     autoMoveSingle: true,
     cameraPreferredOn: true,
     nightMode: false,
+    selectedTrackId: null,
+    musicVolume: 0.45,
   };
   saveProfile(fresh);
   return fresh;

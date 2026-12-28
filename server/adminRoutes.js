@@ -39,6 +39,7 @@ function formatAdminProfile(admin) {
   const perms = { ...(admin.permissions || {}) };
   if (admin.role === 'admin') {
     perms.manageFeatures = perms.manageFeatures !== false;
+    perms.manageMusic = perms.manageMusic !== false;
   }
   return {
     id: admin.id,
@@ -107,6 +108,82 @@ function getMusicSummary(db) {
     home: toPublicMusicSlot('home', m.home),
     game: toPublicMusicSlot('game', m.game),
   };
+}
+
+function toPublicLibraryTrack(track) {
+  if (!track) return null;
+  const isExternal = Boolean(track.externalUrl);
+  return {
+    id: track.id,
+    title: String(track.title || 'Untitled Track'),
+    artist: String(track.artist || 'Royal Artist'),
+    category: String(track.category || 'Royal'),
+    coverImage: track.coverImage || '',
+    audioUrl: isExternal
+      ? track.externalUrl
+      : `/api/music/track/${encodeURIComponent(track.id)}/audio?v=${track.updatedAt || track.createdAt || 1}`,
+    isExternal,
+    mimeType: String(track.mimeType || 'audio/mpeg'),
+    sizeBytes: Number(track.sizeBytes || 0),
+    durationSec: Number(track.durationSec || 0),
+    enabled: track.enabled !== false,
+    uploadedBy: track.uploadedBy || 'Admin',
+    createdAt: track.createdAt || Date.now(),
+    updatedAt: track.updatedAt || track.createdAt || Date.now(),
+  };
+}
+
+function getPublicMusicLibrary(db, includeDisabled = false) {
+  const list = Array.isArray(db.state.musicLibrary) ? db.state.musicLibrary : [];
+  return list
+    .filter((t) => includeDisabled || t.enabled !== false)
+    .map(toPublicLibraryTrack)
+    .filter(Boolean);
+}
+
+function sanitizeMusicCoverImage(raw) {
+  const str = String(raw || '').trim();
+  if (!str) return '';
+  if (/^data:image\/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=\s]+$/i.test(str) && str.length <= 420000) {
+    return str.replace(/\s+/g, '');
+  }
+  if (/^https:\/\/[^\s"'<>]{6,500}$/i.test(str)) {
+    return str;
+  }
+  return '';
+}
+
+function streamAudioBuffer(req, res, entry) {
+  res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+  if (entry.externalUrl) {
+    return res.redirect(302, entry.externalUrl);
+  }
+  if (!entry.audioBase64) {
+    return res.status(404).json({ ok: false, error: 'Audio data missing.' });
+  }
+  const buf = Buffer.from(entry.audioBase64, 'base64');
+  const mime = entry.mimeType || 'audio/mpeg';
+  const total = buf.length;
+  res.setHeader('Content-Type', mime);
+  res.setHeader('Accept-Ranges', 'bytes');
+  res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+
+  const range = req.headers.range;
+  if (range) {
+    const m = /^bytes=(\d+)-(\d*)$/.exec(String(range));
+    if (m) {
+      const start = Math.min(total - 1, Number(m[1]));
+      const end = m[2] ? Math.min(total - 1, Number(m[2])) : total - 1;
+      if (end >= start && start >= 0) {
+        res.status(206);
+        res.setHeader('Content-Range', `bytes ${start}-${end}/${total}`);
+        res.setHeader('Content-Length', String(end - start + 1));
+        return res.end(buf.subarray(start, end + 1));
+      }
+    }
+  }
+  res.setHeader('Content-Length', String(total));
+  return res.end(buf);
 }
 
 export function getTodayKey() {
@@ -255,41 +332,28 @@ export function createApiRouter({
     });
   });
 
+  router.get('/music/library', (_req, res) => {
+    res.json({
+      ok: true,
+      tracks: getPublicMusicLibrary(db, false),
+    });
+  });
+
+  router.get('/music/track/:id/audio', (req, res) => {
+    const id = String(req.params.id || '').trim();
+    const track = (db.state.musicLibrary || []).find((t) => t.id === id);
+    if (!track || track.enabled === false) {
+      return res.status(404).json({ ok: false, error: 'Track not found or disabled.' });
+    }
+    return streamAudioBuffer(req, res, track);
+  });
+
   router.get('/music/:slot', (req, res) => {
     const slot = req.params.slot === 'home' ? 'home' : req.params.slot === 'game' ? 'game' : null;
     if (!slot) return res.status(404).json({ ok: false, error: 'Invalid music slot.' });
     const entry = db.state.music?.[slot];
     if (!entry) return res.status(404).json({ ok: false, error: 'No custom song uploaded for this slot.' });
-    res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
-    if (entry.externalUrl) {
-      return res.redirect(302, entry.externalUrl);
-    }
-    if (!entry.audioBase64) {
-      return res.status(404).json({ ok: false, error: 'Audio data missing.' });
-    }
-    const buf = Buffer.from(entry.audioBase64, 'base64');
-    const mime = entry.mimeType || 'audio/mpeg';
-    const total = buf.length;
-    res.setHeader('Content-Type', mime);
-    res.setHeader('Accept-Ranges', 'bytes');
-    res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
-
-    const range = req.headers.range;
-    if (range) {
-      const m = /^bytes=(\d+)-(\d*)$/.exec(String(range));
-      if (m) {
-        const start = Math.min(total - 1, Number(m[1]));
-        const end = m[2] ? Math.min(total - 1, Number(m[2])) : total - 1;
-        if (end >= start && start >= 0) {
-          res.status(206);
-          res.setHeader('Content-Range', `bytes ${start}-${end}/${total}`);
-          res.setHeader('Content-Length', String(end - start + 1));
-          return res.end(buf.subarray(start, end + 1));
-        }
-      }
-    }
-    res.setHeader('Content-Length', String(total));
-    return res.end(buf);
+    return streamAudioBuffer(req, res, entry);
   });
 
   router.get('/avatars', (_req, res) => {
@@ -1692,6 +1756,7 @@ export function createApiRouter({
           manageEconomy: true,
           manageAnnouncement: true,
           manageFeatures: req.body?.permissions?.manageFeatures !== false,
+          manageMusic: req.body?.permissions?.manageMusic !== false,
         }
       : {
           viewRooms: req.body?.permissions?.viewRooms !== false,
@@ -1701,7 +1766,7 @@ export function createApiRouter({
           renamePlayers: Boolean(req.body?.permissions?.renamePlayers),
           adjustCoins: false,
           resetProgress: false,
-          manageMusic: false,
+          manageMusic: Boolean(req.body?.permissions?.manageMusic),
           manageAvatars: false,
           manageEconomy: false,
           manageAnnouncement: false,
@@ -1756,7 +1821,14 @@ export function createApiRouter({
     if (account.role === 'admin' && req.body?.permissions && typeof req.body.permissions === 'object') {
       account.permissions = {
         ...account.permissions,
-        manageFeatures: req.body.permissions.manageFeatures !== false,
+        manageFeatures:
+          req.body.permissions.manageFeatures !== undefined
+            ? Boolean(req.body.permissions.manageFeatures)
+            : account.permissions?.manageFeatures !== false,
+        manageMusic:
+          req.body.permissions.manageMusic !== undefined
+            ? Boolean(req.body.permissions.manageMusic)
+            : account.permissions?.manageMusic !== false,
       };
     }
     if (account.role === 'moderator' && req.body?.permissions && typeof req.body.permissions === 'object') {
@@ -1768,7 +1840,7 @@ export function createApiRouter({
         renamePlayers: Boolean(req.body.permissions.renamePlayers),
         adjustCoins: false,
         resetProgress: false,
-        manageMusic: false,
+        manageMusic: Boolean(req.body.permissions.manageMusic),
         manageAvatars: false,
         manageEconomy: false,
         manageAnnouncement: false,
@@ -2063,9 +2135,161 @@ export function createApiRouter({
     res.json({ ok: true, theme });
   });
 
-  /* ---------------- ADMIN & SUPER ADMIN: CUSTOM HOME / GAME MUSIC ---------------- */
+  /* ---------------- ADMIN & SUPER ADMIN: ROYAL MUSIC LIBRARY + SLOT MUSIC ---------------- */
   router.get('/admin/music', requireAdminAuth, requirePerm('manageMusic'), (_req, res) => {
-    res.json({ ok: true, music: getMusicSummary(db) });
+    res.json({
+      ok: true,
+      music: getMusicSummary(db),
+      tracks: getPublicMusicLibrary(db, true),
+    });
+  });
+
+  router.post('/admin/music/library', requireAdminAuth, requirePerm('manageMusic'), async (req, res) => {
+    const title = String(req.body?.title || '').trim().slice(0, 64);
+    const artist = String(req.body?.artist || 'Royal Artist').trim().slice(0, 48) || 'Royal Artist';
+    const category = String(req.body?.category || 'Royal').trim().slice(0, 28) || 'Royal';
+    const coverImage = sanitizeMusicCoverImage(req.body?.coverImage);
+    const durationSec = Math.max(0, Math.min(3600, Math.round(Number(req.body?.durationSec || 0))));
+    const rawDataUrl = typeof req.body?.dataUrl === 'string' ? req.body.dataUrl.trim() : '';
+    const rawExternalUrl = typeof req.body?.externalUrl === 'string' ? req.body.externalUrl.trim() : '';
+
+    if (title.length < 2) {
+      return res.status(400).json({ ok: false, error: 'Song title (min 2 characters) is required.' });
+    }
+
+    const now = Date.now();
+    const id = `trk_${crypto.randomBytes(6).toString('hex')}`;
+    let record;
+
+    if (rawDataUrl) {
+      const m = /^data:([^;,]+);base64,([A-Za-z0-9+/=\r\n]+)$/.exec(rawDataUrl);
+      if (!m) {
+        return res.status(400).json({ ok: false, error: 'Invalid audio file data. Use MP3, WAV, OGG, M4A, or WebM.' });
+      }
+      const mimeType = m[1].toLowerCase().trim();
+      if (!ALLOWED_AUDIO_MIMES.has(mimeType)) {
+        return res.status(400).json({ ok: false, error: `Unsupported audio format (${mimeType}).` });
+      }
+      const cleanBase64 = m[2].replace(/\s+/g, '');
+      const buf = Buffer.from(cleanBase64, 'base64');
+      if (buf.length < 128) {
+        return res.status(400).json({ ok: false, error: 'Uploaded audio file is empty or too small.' });
+      }
+      if (buf.length > MAX_MUSIC_BYTES) {
+        return res.status(400).json({ ok: false, error: 'Audio file must be 8 MB or smaller.' });
+      }
+      record = {
+        id,
+        title,
+        artist,
+        category,
+        coverImage,
+        mimeType,
+        sizeBytes: buf.length,
+        durationSec,
+        audioBase64: cleanBase64,
+        externalUrl: null,
+        enabled: req.body?.enabled !== false,
+        uploadedBy: req.admin.username,
+        createdAt: now,
+        updatedAt: now,
+      };
+    } else if (rawExternalUrl) {
+      if (!/^https:\/\/[^\s"'<>]{6,500}$/i.test(rawExternalUrl)) {
+        return res.status(400).json({ ok: false, error: 'Audio URL must start with https://' });
+      }
+      record = {
+        id,
+        title,
+        artist,
+        category,
+        coverImage,
+        mimeType: 'audio/mpeg',
+        sizeBytes: 0,
+        durationSec,
+        audioBase64: null,
+        externalUrl: rawExternalUrl,
+        enabled: req.body?.enabled !== false,
+        uploadedBy: req.admin.username,
+        createdAt: now,
+        updatedAt: now,
+      };
+    } else {
+      return res.status(400).json({ ok: false, error: 'Please select an audio file or provide an https:// URL.' });
+    }
+
+    if (!Array.isArray(db.state.musicLibrary)) db.state.musicLibrary = [];
+    db.state.musicLibrary.unshift(record);
+    await db.saveKey('musicLibrary');
+    io?.emit('music_library_update', { tracks: getPublicMusicLibrary(db, false) });
+    await audit(req, 'ADD_MUSIC_TRACK', id, `${title} — ${artist} [${category}]`);
+    res.json({ ok: true, track: toPublicLibraryTrack(record), tracks: getPublicMusicLibrary(db, true) });
+  });
+
+  router.patch('/admin/music/library/:id', requireAdminAuth, requirePerm('manageMusic'), async (req, res) => {
+    const id = String(req.params.id || '').trim();
+    const track = (db.state.musicLibrary || []).find((t) => t.id === id);
+    if (!track) return res.status(404).json({ ok: false, error: 'Song not found.' });
+
+    if (typeof req.body?.title === 'string') {
+      const cleanTitle = req.body.title.trim().slice(0, 64);
+      if (cleanTitle.length < 2) return res.status(400).json({ ok: false, error: 'Title must be at least 2 characters.' });
+      track.title = cleanTitle;
+    }
+    if (typeof req.body?.artist === 'string') {
+      track.artist = req.body.artist.trim().slice(0, 48) || 'Royal Artist';
+    }
+    if (typeof req.body?.category === 'string') {
+      track.category = req.body.category.trim().slice(0, 28) || 'Royal';
+    }
+    if (req.body?.coverImage !== undefined) {
+      track.coverImage = sanitizeMusicCoverImage(req.body.coverImage);
+    }
+    if (typeof req.body?.enabled === 'boolean') {
+      track.enabled = req.body.enabled;
+    }
+    if (typeof req.body?.externalUrl === 'string' && req.body.externalUrl.trim()) {
+      const cleanUrl = req.body.externalUrl.trim();
+      if (!/^https:\/\/[^\s"'<>]{6,500}$/i.test(cleanUrl)) {
+        return res.status(400).json({ ok: false, error: 'Audio URL must start with https://' });
+      }
+      track.externalUrl = cleanUrl;
+      track.audioBase64 = null;
+      track.sizeBytes = 0;
+    } else if (typeof req.body?.dataUrl === 'string' && req.body.dataUrl.trim()) {
+      const m = /^data:([^;,]+);base64,([A-Za-z0-9+/=\r\n]+)$/.exec(req.body.dataUrl.trim());
+      if (!m) return res.status(400).json({ ok: false, error: 'Invalid audio file data.' });
+      const mimeType = m[1].toLowerCase().trim();
+      if (!ALLOWED_AUDIO_MIMES.has(mimeType)) {
+        return res.status(400).json({ ok: false, error: `Unsupported audio format (${mimeType}).` });
+      }
+      const cleanBase64 = m[2].replace(/\s+/g, '');
+      const buf = Buffer.from(cleanBase64, 'base64');
+      if (buf.length < 128 || buf.length > MAX_MUSIC_BYTES) {
+        return res.status(400).json({ ok: false, error: 'Audio file must be between 128B and 8 MB.' });
+      }
+      track.audioBase64 = cleanBase64;
+      track.mimeType = mimeType;
+      track.sizeBytes = buf.length;
+      track.externalUrl = null;
+    }
+    track.updatedAt = Date.now();
+    await db.saveKey('musicLibrary');
+    io?.emit('music_library_update', { tracks: getPublicMusicLibrary(db, false) });
+    await audit(req, 'EDIT_MUSIC_TRACK', id, `${track.title} — ${track.artist} (enabled=${track.enabled !== false})`);
+    res.json({ ok: true, track: toPublicLibraryTrack(track), tracks: getPublicMusicLibrary(db, true) });
+  });
+
+  router.delete('/admin/music/library/:id', requireAdminAuth, requirePerm('manageMusic'), async (req, res) => {
+    const id = String(req.params.id || '').trim();
+    const list = db.state.musicLibrary || [];
+    const idx = list.findIndex((t) => t.id === id);
+    if (idx === -1) return res.status(404).json({ ok: false, error: 'Song not found.' });
+    const [removed] = list.splice(idx, 1);
+    await db.saveKey('musicLibrary');
+    io?.emit('music_library_update', { tracks: getPublicMusicLibrary(db, false) });
+    await audit(req, 'DELETE_MUSIC_TRACK', id, removed.title);
+    res.json({ ok: true, tracks: getPublicMusicLibrary(db, true) });
   });
 
   router.post('/admin/music/:slot', requireAdminAuth, requirePerm('manageMusic'), async (req, res) => {

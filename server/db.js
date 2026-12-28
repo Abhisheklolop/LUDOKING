@@ -88,6 +88,7 @@ export class DataStore {
       avatars: createDefaultAvatarCatalog(),
       themes: createDefaultThemeCatalog(),
       music: { home: null, game: null },
+      musicLibrary: [],
       meta: { nextPlayerSeq: 1 },
       config: defaultServerConfig(initialVideoPasskey),
     };
@@ -119,6 +120,9 @@ export class DataStore {
     if (!this.state.music || typeof this.state.music !== 'object') {
       this.state.music = { home: null, game: null };
     }
+    if (!Array.isArray(this.state.musicLibrary)) {
+      this.state.musicLibrary = [];
+    }
     if (!this.state.config || typeof this.state.config !== 'object') {
       this.state.config = defaultServerConfig();
     }
@@ -133,14 +137,16 @@ export class DataStore {
           manageAvatars: true,
           manageEconomy: true,
           manageAnnouncement: true,
+          manageFeatures: true,
         };
       } else if (adm && adm.role === 'admin') {
         adm.permissions = {
           ...(adm.permissions || {}),
-          manageMusic: true,
+          manageMusic: adm.permissions?.manageMusic !== false,
           manageAvatars: true,
           manageEconomy: true,
           manageAnnouncement: true,
+          manageFeatures: adm.permissions?.manageFeatures !== false,
         };
         if (!Number.isFinite(Number(adm.coinBudget))) {
           adm.coinBudget = 10000;

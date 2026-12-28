@@ -268,6 +268,17 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
   const [musicState, setMusicState] = useState<{ home: any | null; game: any | null }>({ home: null, game: null });
   const [musicUploading, setMusicUploading] = useState<{ home?: boolean; game?: boolean }>({});
   const [musicUrlDraft, setMusicUrlDraft] = useState<{ home: string; game: string }>({ home: '', game: '' });
+  const [libraryTracks, setLibraryTracks] = useState<any[]>([]);
+  const [editingTrackId, setEditingTrackId] = useState<string | null>(null);
+  const [trackTitle, setTrackTitle] = useState('');
+  const [trackArtist, setTrackArtist] = useState('');
+  const [trackCategory, setTrackCategory] = useState('Royal');
+  const [trackCover, setTrackCover] = useState('');
+  const [trackExternalUrl, setTrackExternalUrl] = useState('');
+  const [trackAudioDataUrl, setTrackAudioDataUrl] = useState('');
+  const [trackAudioFileName, setTrackAudioFileName] = useState('');
+  const [trackUploadProgress, setTrackUploadProgress] = useState<number | null>(null);
+  const [trackBusy, setTrackBusy] = useState(false);
   const [staffMessages, setStaffMessages] = useState<any[]>([]);
   const [staffChatText, setStaffChatText] = useState('');
   const [staffChatImage, setStaffChatImage] = useState('');
@@ -298,6 +309,7 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
     muteSuspend: true,
     closeRooms: true,
     renamePlayers: false,
+    manageMusic: false,
   });
   const [credCurrentPw, setCredCurrentPw] = useState('');
   const [credNewUser, setCredNewUser] = useState('');
@@ -437,7 +449,10 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
       }
     } else if (activeTab === 'music') {
       const res = await apiFetch('/api/admin/music');
-      if (res.ok && res.music) setMusicState(res.music);
+      if (res.ok) {
+        if (res.music) setMusicState(res.music);
+        if (Array.isArray(res.tracks)) setLibraryTracks(res.tracks);
+      }
     } else if (activeTab === 'economy' && (isOwner || admin.role === 'admin' || admin.permissions?.manageEconomy)) {
       const res = await apiFetch('/api/admin/transactions');
       if (res.ok) {
@@ -1070,7 +1085,9 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
   const canResetProgress = isOwner || Boolean(admin.permissions?.resetProgress);
   const canViewRooms = isOwner || Boolean(admin.permissions?.viewRooms);
   const canManageReports = isOwner || Boolean(admin.permissions?.manageReports);
-  const canManageMusic = isOwner || isNormalAdmin || Boolean(admin.permissions?.manageMusic);
+  const canManageMusic =
+    isOwner ||
+    (isNormalAdmin ? admin.permissions?.manageMusic !== false : Boolean(admin.permissions?.manageMusic));
   const canManageAvatars = isOwner || isNormalAdmin || Boolean(admin.permissions?.manageAvatars);
   const canManageEconomy = isOwner || isNormalAdmin || Boolean(admin.permissions?.manageEconomy);
   const canManageAnnouncement = isOwner || isNormalAdmin || Boolean(admin.permissions?.manageAnnouncement);
@@ -2939,11 +2956,382 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
             </div>
           )}
 
-          {/* ---------------- MUSIC UPLOAD (ADMIN + SUPER ADMIN) ---------------- */}
+          {/* ---------------- ROYAL MUSIC LIBRARY & SLOT UPLOAD (ADMIN + SUPER ADMIN) ---------------- */}
           {activeTab === 'music' && canManageMusic && (
-            <div className="space-y-4">
+            <div className="space-y-6">
+              {/* Multi-Track Royal Music Library Uploader / Editor */}
+              <div className="rounded-2xl bg-[#0c0e1a] border border-purple-500/35 p-5 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="font-display text-base sm:text-lg font-extrabold text-amber-300 flex items-center gap-2">
+                      <Music className="w-4 h-4 text-sky-400" />
+                      {editingTrackId ? 'Edit Song in Royal Music Store' : 'Add Song to Royal Music Store'}
+                    </h3>
+                    <p className="text-[11px] text-slate-400 mt-0.5">
+                      Players can browse, search, play &amp; control these songs from Home / Profile and listen continuously during Ludo &amp; Snakes!
+                    </p>
+                  </div>
+                  {editingTrackId && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingTrackId(null);
+                        setTrackTitle('');
+                        setTrackArtist('');
+                        setTrackCategory('Royal');
+                        setTrackCover('');
+                        setTrackExternalUrl('');
+                        setTrackAudioDataUrl('');
+                        setTrackAudioFileName('');
+                      }}
+                      className="px-3 py-1 rounded-xl bg-white/10 hover:bg-white/15 text-xs font-bold text-slate-200"
+                    >
+                      Cancel Edit
+                    </button>
+                  )}
+                </div>
+
+                <div className="grid sm:grid-cols-3 gap-3">
+                  <input
+                    type="text"
+                    maxLength={64}
+                    value={trackTitle}
+                    onChange={(e) => setTrackTitle(e.target.value)}
+                    placeholder="Song Title (e.g. Royal Victory Beat)"
+                    className="px-3 py-2 rounded-xl bg-[#06070f] border border-purple-500/30 text-xs text-white"
+                  />
+                  <input
+                    type="text"
+                    maxLength={48}
+                    value={trackArtist}
+                    onChange={(e) => setTrackArtist(e.target.value)}
+                    placeholder="Artist Name (e.g. DJ Royale)"
+                    className="px-3 py-2 rounded-xl bg-[#06070f] border border-purple-500/30 text-xs text-white"
+                  />
+                  <select
+                    value={trackCategory}
+                    onChange={(e) => setTrackCategory(e.target.value)}
+                    className="px-3 py-2 rounded-xl bg-[#06070f] border border-purple-500/30 text-xs text-white"
+                  >
+                    {['Royal', 'Action', 'Chill', 'Party', 'Lo-Fi', 'Devotional', 'Classic'].map((cat) => (
+                      <option key={cat} value={cat}>
+                        {cat}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="grid sm:grid-cols-2 gap-3">
+                  {/* Cover Image Upload or URL */}
+                  <div className="space-y-2">
+                    <div className="flex gap-2">
+                      <input
+                        type="url"
+                        value={trackCover}
+                        onChange={(e) => setTrackCover(e.target.value)}
+                        placeholder="Cover Image URL (https://...) or Upload →"
+                        className="flex-1 px-3 py-2 rounded-xl bg-[#06070f] border border-purple-500/30 text-xs text-white"
+                      />
+                      <label className="px-3 py-2 rounded-xl bg-purple-600/30 hover:bg-purple-600/45 border border-purple-400/40 text-purple-200 text-xs font-bold cursor-pointer flex items-center gap-1 shrink-0">
+                        <ImagePlus className="w-3.5 h-3.5" /> Cover
+                        <input
+                          type="file"
+                          accept="image/*"
+                          className="hidden"
+                          onChange={(e) => {
+                            const file = e.target.files?.[0];
+                            e.target.value = '';
+                            if (!file) return;
+                            const img = new Image();
+                            const objUrl = URL.createObjectURL(file);
+                            img.onload = () => {
+                              const canvas = document.createElement('canvas');
+                              canvas.width = 256;
+                              canvas.height = 256;
+                              const ctx = canvas.getContext('2d');
+                              if (ctx) {
+                                const side = Math.min(img.width, img.height);
+                                const sx = (img.width - side) / 2;
+                                const sy = (img.height - side) / 2;
+                                ctx.drawImage(img, sx, sy, side, side, 0, 0, 256, 256);
+                                setTrackCover(canvas.toDataURL('image/jpeg', 0.82));
+                              }
+                              URL.revokeObjectURL(objUrl);
+                            };
+                            img.onerror = () => {
+                              URL.revokeObjectURL(objUrl);
+                              showNotice('Could not read cover image.');
+                            };
+                            img.src = objUrl;
+                          }}
+                        />
+                      </label>
+                    </div>
+                    {trackCover && (
+                      <div className="flex items-center gap-2 text-[11px] text-slate-300">
+                        <img src={trackCover} alt="Cover" className="w-10 h-10 rounded-lg object-cover border border-sky-400/40" />
+                        <span>Cover image ready</span>
+                        <button type="button" onClick={() => setTrackCover('')} className="text-red-300 underline ml-auto">
+                          Clear
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Audio Upload or Cloud URL */}
+                  <div className="space-y-2">
+                    <div className="flex gap-2">
+                      <input
+                        type="url"
+                        value={trackExternalUrl}
+                        onChange={(e) => {
+                          setTrackExternalUrl(e.target.value);
+                          if (e.target.value.trim()) {
+                            setTrackAudioDataUrl('');
+                            setTrackAudioFileName('');
+                          }
+                        }}
+                        placeholder="Cloud Audio URL (https://...) or Upload MP3 →"
+                        className="flex-1 px-3 py-2 rounded-xl bg-[#06070f] border border-purple-500/30 text-xs text-white"
+                      />
+                      <label className="px-3 py-2 rounded-xl bg-sky-500/25 hover:bg-sky-500/35 border border-sky-400/45 text-sky-200 text-xs font-bold cursor-pointer flex items-center gap-1 shrink-0">
+                        <Upload className="w-3.5 h-3.5" /> MP3
+                        <input
+                          type="file"
+                          accept="audio/*"
+                          className="hidden"
+                          onChange={(e) => {
+                            const file = e.target.files?.[0];
+                            e.target.value = '';
+                            if (!file) return;
+                            if (file.size > 8 * 1024 * 1024) {
+                              showNotice('Audio file must be 8 MB or smaller.');
+                              return;
+                            }
+                            const reader = new FileReader();
+                            reader.onload = () => {
+                              setTrackAudioDataUrl(String(reader.result || ''));
+                              setTrackAudioFileName(file.name);
+                              setTrackExternalUrl('');
+                              if (!trackTitle.trim()) {
+                                setTrackTitle(file.name.replace(/\.[^.]+$/, '').slice(0, 60));
+                              }
+                            };
+                            reader.onerror = () => showNotice('Failed to read selected audio file.');
+                            reader.readAsDataURL(file);
+                          }}
+                        />
+                      </label>
+                    </div>
+                    {trackAudioFileName && (
+                      <div className="text-[11px] text-emerald-300 font-bold truncate">
+                        ✓ File staged: {trackAudioFileName}
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {trackUploadProgress !== null && (
+                  <div className="space-y-1">
+                    <div className="h-2 rounded-full bg-slate-900 overflow-hidden border border-sky-400/30">
+                      <div
+                        className="h-full bg-gradient-to-r from-purple-500 to-sky-400 transition-all"
+                        style={{ width: `${trackUploadProgress}%` }}
+                      />
+                    </div>
+                    <div className="text-[11px] text-sky-300 font-bold">
+                      Uploading... {trackUploadProgress}%
+                    </div>
+                  </div>
+                )}
+
+                <button
+                  type="button"
+                  disabled={trackBusy}
+                  onClick={async () => {
+                    if (trackTitle.trim().length < 2) {
+                      showNotice('Please enter a song title (min 2 chars).');
+                      return;
+                    }
+                    if (!editingTrackId && !trackAudioDataUrl && !trackExternalUrl.trim()) {
+                      showNotice('Please select an MP3/audio file or paste an https:// audio URL.');
+                      return;
+                    }
+                    setTrackBusy(true);
+                    setTrackUploadProgress(trackAudioDataUrl ? 5 : null);
+                    try {
+                      const payload: any = {
+                        title: trackTitle.trim(),
+                        artist: trackArtist.trim() || 'Royal Artist',
+                        category: trackCategory,
+                        coverImage: trackCover.trim(),
+                      };
+                      if (trackAudioDataUrl) payload.dataUrl = trackAudioDataUrl;
+                      if (trackExternalUrl.trim()) payload.externalUrl = trackExternalUrl.trim();
+
+                      const path = editingTrackId
+                        ? `/api/admin/music/library/${encodeURIComponent(editingTrackId)}`
+                        : '/api/admin/music/library';
+                      const method = editingTrackId ? 'PATCH' : 'POST';
+
+                      const res: any = await new Promise((resolve, reject) => {
+                        const xhr = new XMLHttpRequest();
+                        xhr.open(method, `${apiBase}${path}`);
+                        xhr.setRequestHeader('Content-Type', 'application/json');
+                        if (token) xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+                        xhr.upload.onprogress = (ev) => {
+                          if (ev.lengthComputable) {
+                            setTrackUploadProgress(Math.min(99, Math.round((ev.loaded / ev.total) * 100)));
+                          }
+                        };
+                        xhr.onload = () => {
+                          try {
+                            resolve(JSON.parse(xhr.responseText || '{}'));
+                          } catch {
+                            reject(new Error('Invalid server response.'));
+                          }
+                        };
+                        xhr.onerror = () => reject(new Error('Network error while uploading song.'));
+                        xhr.send(JSON.stringify(payload));
+                      });
+
+                      if (res?.ok) {
+                        setLibraryTracks(res.tracks || []);
+                        showNotice(editingTrackId ? 'Song updated!' : `Added "${payload.title}" to Royal Music Store!`);
+                        setEditingTrackId(null);
+                        setTrackTitle('');
+                        setTrackArtist('');
+                        setTrackCategory('Royal');
+                        setTrackCover('');
+                        setTrackExternalUrl('');
+                        setTrackAudioDataUrl('');
+                        setTrackAudioFileName('');
+                      } else {
+                        showNotice(res?.error || 'Could not save song.');
+                      }
+                    } catch (err: any) {
+                      showNotice(err?.message || 'Upload failed.');
+                    } finally {
+                      setTrackBusy(false);
+                      setTrackUploadProgress(null);
+                    }
+                  }}
+                  className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-purple-600 to-sky-500 hover:brightness-110 disabled:opacity-50 text-white font-extrabold text-xs flex items-center gap-2"
+                >
+                  <Upload className="w-4 h-4" />
+                  {trackBusy
+                    ? 'Saving Song...'
+                    : editingTrackId
+                      ? 'Save Song Changes'
+                      : 'Publish Song to Royal Music Store'}
+                </button>
+
+                {/* Existing Songs Catalog */}
+                <div className="pt-3 border-t border-white/10 space-y-2.5">
+                  <div className="text-xs font-extrabold text-sky-300">
+                    Uploaded Library Songs ({libraryTracks.length})
+                  </div>
+                  {libraryTracks.length === 0 ? (
+                    <div className="text-xs text-slate-400">
+                      No library songs uploaded yet. Add your first song above!
+                    </div>
+                  ) : (
+                    <div className="grid md:grid-cols-2 gap-3">
+                      {libraryTracks.map((trk) => {
+                        const src = trk.audioUrl?.startsWith('/')
+                          ? `${apiBase}${trk.audioUrl}`
+                          : trk.audioUrl;
+                        return (
+                          <div
+                            key={trk.id}
+                            className="rounded-xl bg-[#070913] border border-purple-500/25 p-3 space-y-2"
+                          >
+                            <div className="flex items-center gap-3">
+                              <div className="w-11 h-11 rounded-lg bg-purple-950/60 border border-purple-400/30 overflow-hidden flex items-center justify-center shrink-0">
+                                {trk.coverImage ? (
+                                  <img src={trk.coverImage} alt={trk.title} className="w-full h-full object-cover" />
+                                ) : (
+                                  <Music className="w-5 h-5 text-sky-300" />
+                                )}
+                              </div>
+                              <div className="min-w-0 flex-1">
+                                <div className="text-xs font-extrabold text-white truncate">{trk.title}</div>
+                                <div className="text-[11px] text-slate-400 truncate">
+                                  {trk.artist} • <span className="text-sky-300">{trk.category}</span>
+                                </div>
+                              </div>
+                              <span
+                                className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                  trk.enabled !== false
+                                    ? 'bg-emerald-500/20 text-emerald-300'
+                                    : 'bg-red-500/20 text-red-300'
+                                }`}
+                              >
+                                {trk.enabled !== false ? 'Active' : 'Hidden'}
+                              </span>
+                            </div>
+
+                            {src && <audio controls src={src} className="w-full h-8" />}
+
+                            <div className="flex flex-wrap gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingTrackId(trk.id);
+                                  setTrackTitle(trk.title || '');
+                                  setTrackArtist(trk.artist || '');
+                                  setTrackCategory(trk.category || 'Royal');
+                                  setTrackCover(trk.coverImage || '');
+                                  setTrackExternalUrl(trk.isExternal ? trk.audioUrl : '');
+                                  setTrackAudioDataUrl('');
+                                  setTrackAudioFileName('');
+                                }}
+                                className="px-2.5 py-1 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 text-sky-200 text-[11px] font-bold flex items-center gap-1"
+                              >
+                                <Edit3 className="w-3 h-3" /> Edit
+                              </button>
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  const r = await apiFetch(`/api/admin/music/library/${encodeURIComponent(trk.id)}`, {
+                                    method: 'PATCH',
+                                    body: JSON.stringify({ enabled: trk.enabled === false }),
+                                  });
+                                  if (r.ok) {
+                                    setLibraryTracks(r.tracks || []);
+                                    showNotice(trk.enabled === false ? `Enabled "${trk.title}"` : `Hidden "${trk.title}"`);
+                                  }
+                                }}
+                                className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/15 text-slate-200 text-[11px] font-bold"
+                              >
+                                {trk.enabled === false ? 'Enable' : 'Hide'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  const r = await apiFetch(`/api/admin/music/library/${encodeURIComponent(trk.id)}`, {
+                                    method: 'DELETE',
+                                  });
+                                  if (r.ok) {
+                                    setLibraryTracks(r.tracks || []);
+                                    showNotice(`Deleted "${trk.title}"`);
+                                  }
+                                }}
+                                className="px-2.5 py-1 rounded-lg bg-red-500/20 hover:bg-red-500/30 text-red-300 text-[11px] font-bold flex items-center gap-1 ml-auto"
+                              >
+                                <Trash2 className="w-3 h-3" /> Delete
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              </div>
+
               <div className="rounded-2xl bg-[#0c0e1a] border border-sky-400/30 p-4 text-xs text-slate-300">
-                Upload your downloaded MP3, WAV, OGG, or M4A song files (up to 8 MB each) or paste a direct <span className="font-mono text-sky-300">https://</span> audio link. Changes go live immediately for players on Home Screen and during Matches!
+                <strong>Default Background Slots:</strong> Used automatically when a player hasn&apos;t picked a specific song from Royal Music Store.
               </div>
 
               <div className="grid md:grid-cols-2 gap-4">
@@ -4984,6 +5372,7 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
                           ['muteSuspend', 'Mute / Suspend'],
                           ['closeRooms', 'Close Rooms'],
                           ['renamePlayers', 'Force Rename Players'],
+                          ['manageMusic', 'Music Library'],
                         ] as const
                       ).map(([k, label]) => (
                         <label key={k} className="flex items-center gap-1.5 cursor-pointer">
@@ -5050,26 +5439,48 @@ export const AdminPanel: React.FC<{ onExitToGame: () => void }> = ({ onExitToGam
                       {a.role !== 'super_admin' && (
                         <div className="flex flex-wrap gap-2">
                           {a.role === 'admin' && (
-                            <button
-                              type="button"
-                              onClick={async () => {
-                                const currentOn = a.permissions?.manageFeatures !== false;
-                                await apiFetch(`/api/admin/security/moderators/${a.id}`, {
-                                  method: 'PATCH',
-                                  body: JSON.stringify({
-                                    permissions: { ...a.permissions, manageFeatures: !currentOn },
-                                  }),
-                                });
-                                loadTabData();
-                              }}
-                              className={`px-2.5 py-1 rounded-lg text-xs font-bold border ${
-                                a.permissions?.manageFeatures !== false
-                                  ? 'bg-emerald-500/20 border-emerald-400/40 text-emerald-300'
-                                  : 'bg-white/5 border-white/15 text-slate-400'
-                              }`}
-                            >
-                              {a.permissions?.manageFeatures !== false ? 'Features: ON' : 'Features: OFF'}
-                            </button>
+                            <>
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  const currentOn = a.permissions?.manageFeatures !== false;
+                                  await apiFetch(`/api/admin/security/moderators/${a.id}`, {
+                                    method: 'PATCH',
+                                    body: JSON.stringify({
+                                      permissions: { ...a.permissions, manageFeatures: !currentOn },
+                                    }),
+                                  });
+                                  loadTabData();
+                                }}
+                                className={`px-2.5 py-1 rounded-lg text-xs font-bold border ${
+                                  a.permissions?.manageFeatures !== false
+                                    ? 'bg-emerald-500/20 border-emerald-400/40 text-emerald-300'
+                                    : 'bg-white/5 border-white/15 text-slate-400'
+                                }`}
+                              >
+                                {a.permissions?.manageFeatures !== false ? 'Features: ON' : 'Features: OFF'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  const currentOn = a.permissions?.manageMusic !== false;
+                                  await apiFetch(`/api/admin/security/moderators/${a.id}`, {
+                                    method: 'PATCH',
+                                    body: JSON.stringify({
+                                      permissions: { ...a.permissions, manageMusic: !currentOn },
+                                    }),
+                                  });
+                                  loadTabData();
+                                }}
+                                className={`px-2.5 py-1 rounded-lg text-xs font-bold border ${
+                                  a.permissions?.manageMusic !== false
+                                    ? 'bg-purple-500/25 border-purple-400/45 text-purple-200'
+                                    : 'bg-white/5 border-white/15 text-slate-400'
+                                }`}
+                              >
+                                {a.permissions?.manageMusic !== false ? 'Music: ON' : 'Music: OFF'}
+                              </button>
+                            </>
                           )}
                           {a.role === 'moderator' && (
                             <button

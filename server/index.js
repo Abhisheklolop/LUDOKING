@@ -108,7 +108,7 @@ app.use(
   })
 );
 
-app.use('/api/admin/music', express.json({ limit: '12mb' }));
+app.use('/api/admin/music', express.json({ limit: '14mb' }));
 app.use('/api/admin', express.json({ limit: '450kb' }));
 app.use(express.json({ limit: '32kb' }));
 

@@ -1,3 +1,27 @@
+export interface LibraryTrack {
+  id: string;
+  title: string;
+  artist: string;
+  category: string;
+  coverImage?: string;
+  audioUrl: string;
+  durationSec?: number;
+  isExternal?: boolean;
+  sizeBytes?: number;
+  uploadedBy?: string;
+}
+
+export interface LibraryPlayerSnapshot {
+  tracks: LibraryTrack[];
+  currentTrackId: string | null;
+  isPlaying: boolean;
+  currentTime: number;
+  duration: number;
+  volume: number;
+  repeatMode: 'all' | 'one';
+  errorMessage: string | null;
+}
+
 class SoundEngine {
   private ctx: AudioContext | null = null;
   public enabled = true;
@@ -10,6 +34,16 @@ class SoundEngine {
   private customUrls: { home: string | null; game: string | null } = { home: null, game: null };
   private audioEls: Partial<Record<'home' | 'game', HTMLAudioElement>> = {};
   private failedCustomUrl: Set<string> = new Set();
+
+  // Persistent Royal Music Library Player (continuous across Lobby & Ludo/Snakes matches)
+  private libraryTracks: LibraryTrack[] = [];
+  private activeLibraryTrackId: string | null = null;
+  private libraryAudioEl: HTMLAudioElement | null = null;
+  private libraryLoadedUrl: string | null = null;
+  private libraryVolume = 0.45;
+  private libraryRepeatMode: 'all' | 'one' = 'all';
+  private libraryError: string | null = null;
+  private libraryListeners = new Set<(snap: LibraryPlayerSnapshot) => void>();
 
   setTheme(themeId?: string) {
     this.themeId = String(themeId || 'classic').toLowerCase();
@@ -45,9 +79,15 @@ class SoundEngine {
         ctx.resume().catch(() => {});
       }
       if (this.musicEnabled && this.activeTrack !== 'none') {
-        const curEl = this.audioEls[this.activeTrack];
-        if (curEl && curEl.paused) {
-          curEl.play().catch(() => {});
+        if (this.activeLibraryTrackId && this.libraryAudioEl) {
+          if (this.libraryAudioEl.paused) {
+            this.libraryAudioEl.play().catch(() => {});
+          }
+        } else {
+          const curEl = this.audioEls[this.activeTrack];
+          if (curEl && curEl.paused) {
+            curEl.play().catch(() => {});
+          }
         }
       }
     };
@@ -59,18 +99,207 @@ class SoundEngine {
           this.ctx.suspend().catch(() => {});
         }
         Object.values(this.audioEls).forEach((el) => el?.pause());
+        this.libraryAudioEl?.pause();
       } else {
         if (this.ctx && this.ctx.state === 'suspended' && (this.musicEnabled || this.enabled)) {
           this.ctx.resume().catch(() => {});
         }
         if (this.musicEnabled && this.activeTrack !== 'none') {
-          const curEl = this.audioEls[this.activeTrack];
-          if (curEl && curEl.paused) {
-            curEl.play().catch(() => {});
+          if (this.activeLibraryTrackId && this.libraryAudioEl) {
+            if (this.libraryAudioEl.paused) {
+              this.libraryAudioEl.play().catch(() => {});
+            }
+          } else {
+            const curEl = this.audioEls[this.activeTrack];
+            if (curEl && curEl.paused) {
+              curEl.play().catch(() => {});
+            }
           }
         }
       }
     });
+  }
+
+  private emitLibrarySnapshot() {
+    if (this.libraryListeners.size === 0) return;
+    const snap = this.getLibrarySnapshot();
+    this.libraryListeners.forEach((fn) => fn(snap));
+  }
+
+  getLibrarySnapshot(): LibraryPlayerSnapshot {
+    const el = this.libraryAudioEl;
+    return {
+      tracks: this.libraryTracks,
+      currentTrackId: this.activeLibraryTrackId,
+      isPlaying: Boolean(this.musicEnabled && this.activeLibraryTrackId && el && !el.paused),
+      currentTime: el && Number.isFinite(el.currentTime) ? el.currentTime : 0,
+      duration: el && Number.isFinite(el.duration) ? el.duration : 0,
+      volume: this.libraryVolume,
+      repeatMode: this.libraryRepeatMode,
+      errorMessage: this.libraryError,
+    };
+  }
+
+  subscribeLibrary(listener: (snap: LibraryPlayerSnapshot) => void): () => void {
+    this.libraryListeners.add(listener);
+    listener(this.getLibrarySnapshot());
+    return () => {
+      this.libraryListeners.delete(listener);
+    };
+  }
+
+  private ensureLibraryAudio(): HTMLAudioElement | null {
+    if (typeof window === 'undefined') return null;
+    if (this.libraryAudioEl) return this.libraryAudioEl;
+    const el = new Audio();
+    el.crossOrigin = 'anonymous';
+    el.preload = 'auto';
+    el.volume = this.libraryVolume;
+    el.addEventListener('timeupdate', () => this.emitLibrarySnapshot());
+    el.addEventListener('loadedmetadata', () => this.emitLibrarySnapshot());
+    el.addEventListener('play', () => this.emitLibrarySnapshot());
+    el.addEventListener('pause', () => this.emitLibrarySnapshot());
+    el.addEventListener('ended', () => {
+      if (this.libraryRepeatMode === 'one') {
+        el.currentTime = 0;
+        el.play().catch(() => {});
+        return;
+      }
+      this.nextLibraryTrack();
+    });
+    el.addEventListener('error', () => {
+      this.libraryError = 'Could not play this audio track (file unavailable or blocked).';
+      this.emitLibrarySnapshot();
+    });
+    this.libraryAudioEl = el;
+    return el;
+  }
+
+  setLibraryTracks(tracks: LibraryTrack[], preferredTrackId?: string | null) {
+    this.libraryTracks = Array.isArray(tracks) ? tracks : [];
+    const targetId = preferredTrackId !== undefined ? preferredTrackId : this.activeLibraryTrackId;
+    if (targetId && this.libraryTracks.some((t) => t.id === targetId)) {
+      this.activeLibraryTrackId = targetId;
+      const track = this.libraryTracks.find((t) => t.id === targetId)!;
+      if (this.musicEnabled && this.activeTrack !== 'none' && this.libraryLoadedUrl !== track.audioUrl) {
+        this.playLibraryTrack(track.id, false);
+      }
+    } else if (this.activeLibraryTrackId && !this.libraryTracks.some((t) => t.id === this.activeLibraryTrackId)) {
+      this.clearLibraryTrack();
+    }
+    this.emitLibrarySnapshot();
+  }
+
+  playLibraryTrack(trackId: string, autoplay = true) {
+    const track = this.libraryTracks.find((t) => t.id === trackId);
+    if (!track || typeof window === 'undefined') return;
+    this.bindUnlockOnce();
+    this.libraryError = null;
+    this.activeLibraryTrackId = track.id;
+
+    // Stop built-in synth or legacy slot audio so library music takes over cleanly
+    if (this.musicTimerId !== null) {
+      window.clearInterval(this.musicTimerId);
+      this.musicTimerId = null;
+    }
+    this.pauseAllCustomAudio(false);
+
+    const el = this.ensureLibraryAudio();
+    if (!el) return;
+    if (this.libraryLoadedUrl !== track.audioUrl) {
+      this.libraryLoadedUrl = track.audioUrl;
+      el.src = track.audioUrl;
+      el.load();
+    }
+    el.volume = this.libraryVolume;
+    if (autoplay && this.musicEnabled) {
+      if (this.activeTrack === 'none') this.activeTrack = 'home';
+      el.play().catch(() => {
+        // Browser will resume on next user tap
+      });
+    }
+    this.emitLibrarySnapshot();
+  }
+
+  clearLibraryTrack() {
+    this.activeLibraryTrackId = null;
+    this.libraryLoadedUrl = null;
+    this.libraryError = null;
+    if (this.libraryAudioEl) {
+      this.libraryAudioEl.pause();
+      try {
+        this.libraryAudioEl.currentTime = 0;
+      } catch {
+        // ignore
+      }
+    }
+    this.emitLibrarySnapshot();
+    if (this.musicEnabled && this.activeTrack !== 'none') {
+      const slot = this.activeTrack;
+      this.activeTrack = 'none';
+      this.startMusic(slot);
+    }
+  }
+
+  toggleLibraryPlayPause() {
+    const el = this.libraryAudioEl;
+    if (!this.activeLibraryTrackId) {
+      if (this.libraryTracks.length > 0) {
+        this.playLibraryTrack(this.libraryTracks[0].id, true);
+      }
+      return;
+    }
+    if (!el) return;
+    if (el.paused) {
+      this.musicEnabled = true;
+      if (this.activeTrack === 'none') this.activeTrack = 'home';
+      el.play().catch(() => {});
+    } else {
+      el.pause();
+    }
+    this.emitLibrarySnapshot();
+  }
+
+  nextLibraryTrack() {
+    if (this.libraryTracks.length === 0) return;
+    const idx = this.libraryTracks.findIndex((t) => t.id === this.activeLibraryTrackId);
+    const nextIdx = idx === -1 ? 0 : (idx + 1) % this.libraryTracks.length;
+    this.playLibraryTrack(this.libraryTracks[nextIdx].id, true);
+  }
+
+  prevLibraryTrack() {
+    if (this.libraryTracks.length === 0) return;
+    const idx = this.libraryTracks.findIndex((t) => t.id === this.activeLibraryTrackId);
+    const prevIdx = idx <= 0 ? this.libraryTracks.length - 1 : idx - 1;
+    this.playLibraryTrack(this.libraryTracks[prevIdx].id, true);
+  }
+
+  seekLibrary(seconds: number) {
+    const el = this.libraryAudioEl;
+    if (!el || !Number.isFinite(seconds)) return;
+    try {
+      el.currentTime = Math.max(0, Math.min(el.duration || seconds, seconds));
+      this.emitLibrarySnapshot();
+    } catch {
+      // ignore
+    }
+  }
+
+  setMusicVolume(vol: number) {
+    const clamped = Math.max(0, Math.min(1, Number(vol) || 0));
+    this.libraryVolume = clamped;
+    if (this.libraryAudioEl) {
+      this.libraryAudioEl.volume = clamped;
+    }
+    Object.values(this.audioEls).forEach((el) => {
+      if (el) el.volume = clamped;
+    });
+    this.emitLibrarySnapshot();
+  }
+
+  toggleRepeatMode() {
+    this.libraryRepeatMode = this.libraryRepeatMode === 'all' ? 'one' : 'all';
+    this.emitLibrarySnapshot();
   }
 
   private playMusicNote(freq: number, duration: number, type: OscillatorType, volume: number) {
@@ -139,6 +368,11 @@ class SoundEngine {
         this.musicTimerId = null;
       }
       this.pauseAllCustomAudio(false);
+      this.libraryAudioEl?.pause();
+      this.emitLibrarySnapshot();
+    } else if (this.activeLibraryTrackId && this.libraryTracks.some((t) => t.id === this.activeLibraryTrackId)) {
+      if (this.activeTrack === 'none') this.activeTrack = 'home';
+      this.playLibraryTrack(this.activeLibraryTrackId, true);
     } else if (this.activeTrack !== 'none') {
       const track = this.activeTrack;
       this.activeTrack = 'none';
@@ -153,11 +387,41 @@ class SoundEngine {
       this.musicTimerId = null;
     }
     this.pauseAllCustomAudio(true);
+    this.libraryAudioEl?.pause();
+    this.emitLibrarySnapshot();
   }
 
   startMusic(track: 'home' | 'game') {
     if (typeof window === 'undefined') return;
     this.bindUnlockOnce();
+
+    // If user chose a Royal Music Library song, keep it playing continuously across Home <-> Match!
+    if (this.activeLibraryTrackId) {
+      const chosen = this.libraryTracks.find((t) => t.id === this.activeLibraryTrackId);
+      if (chosen) {
+        this.activeTrack = track;
+        if (this.musicTimerId !== null) {
+          window.clearInterval(this.musicTimerId);
+          this.musicTimerId = null;
+        }
+        this.pauseAllCustomAudio(false);
+        if (!this.musicEnabled) return;
+        const el = this.ensureLibraryAudio();
+        if (el) {
+          if (this.libraryLoadedUrl !== chosen.audioUrl) {
+            this.libraryLoadedUrl = chosen.audioUrl;
+            el.src = chosen.audioUrl;
+            el.load();
+          }
+          el.volume = this.libraryVolume;
+          if (el.paused) {
+            el.play().catch(() => {});
+          }
+        }
+        return;
+      }
+    }
+
     const customUrl = this.customUrls[track];
     const hasPlayableCustom = Boolean(customUrl && !this.failedCustomUrl.has(customUrl));
     if (

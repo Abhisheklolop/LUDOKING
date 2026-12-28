@@ -60,6 +60,7 @@ interface LobbyScreenProps {
   onStartComputer: (playerCount: 2 | 3 | 4 | 6 | 8, themeId?: string, gameType?: 'ludo' | 'snakes') => void;
   onStartPassPlay: (playerCount: 2 | 3 | 4 | 6 | 8, themeId?: string, gameType?: 'ludo' | 'snakes') => void;
   onOpenDailyModal: () => void;
+  onOpenMusicModal?: () => void;
   onOpenTournamentsModal?: () => void;
   onOpenStatsModal: () => void;
   onOpenSettingsModal: () => void;
@@ -107,6 +108,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
   onStartComputer,
   onStartPassPlay,
   onOpenDailyModal,
+  onOpenMusicModal,
   onOpenTournamentsModal,
   onOpenShopModal,
   onOpenStatsModal,
@@ -280,9 +282,13 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
           </button>
           <button
             type="button"
-            onClick={() => onUpdateProfile({ musicEnabled: !profile.musicEnabled })}
-            title={profile.musicEnabled ? 'Mute Home Music' : 'Play Home Music'}
-            className="w-10 h-10 rounded-2xl ludo-pod-frame flex items-center justify-center hover:brightness-110"
+            onClick={() =>
+              onOpenMusicModal
+                ? onOpenMusicModal()
+                : onUpdateProfile({ musicEnabled: !profile.musicEnabled })
+            }
+            title="Royal Music Store — Choose & Play Songs"
+            className="w-10 h-10 rounded-2xl ludo-pod-frame flex items-center justify-center hover:brightness-110 relative"
           >
             <Music className={`w-4 h-4 ${profile.musicEnabled ? 'text-emerald-300' : 'text-slate-400 opacity-60'}`} />
           </button>
@@ -398,6 +404,18 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                 </button>
               ))}
             </div>
+            {onOpenMusicModal && (
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingProfile(false);
+                  onOpenMusicModal();
+                }}
+                className="w-full mt-2 py-2 rounded-xl bg-gradient-to-r from-purple-600/80 to-sky-500/80 hover:brightness-110 border border-purple-400/50 text-white text-xs font-extrabold flex items-center justify-center gap-1.5"
+              >
+                <Music className="w-3.5 h-3.5" /> Open Royal Music Store
+              </button>
+            )}
           </div>
         </div>
       )}
